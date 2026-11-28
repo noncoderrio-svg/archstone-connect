@@ -210,7 +210,7 @@ export default function Leads() {
   const [assignee, setAssignee] = useState('');
   const { busy, run } = useAction();
 
-  useEffect(() => localStorage.setItem('leadsView', view), [view]);
+  useEffect(() => { localStorage.setItem('leadsView', view); }, [view]);
 
   const filterKey = JSON.stringify(f);
   useEffect(() => setPage(1), [filterKey]);

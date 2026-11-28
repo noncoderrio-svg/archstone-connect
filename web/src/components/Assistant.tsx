@@ -31,7 +31,8 @@ export function Assistant() {
     window.addEventListener('assistant-open', onOpen);
     return () => window.removeEventListener('assistant-open', onOpen);
   }, []);
-  useEffect(() => end.current?.scrollIntoView({ block: 'end' }), [lines, busy]);
+  // Braces matter: newer browsers return a Promise from scrollIntoView, and React treats a returned value as a clean-up.
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [lines, busy]);
 
   if (!can('ai.use')) return null;
 
@@ -70,7 +71,7 @@ export function Assistant() {
             <IconButton label="Close assistant" onClick={() => setOpen(false)} className="text-white hover:bg-white/10"><X size={18} /></IconButton>
           </div>
           <div className="scroll-thin flex-1 space-y-2 overflow-y-auto p-3">
-            {!aiEnabled && <p className="rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">AI is off until your admin adds a Gemini key.</p>}
+            {!aiEnabled && <p className="rounded-lg bg-amber-50 px-3 py-2 text-[13px] text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">AI is off until your admin adds a Claude or Gemini key in Settings, Integrations.</p>}
             {!lines.length && aiEnabled && SUGGESTIONS.map((s) => (
               <button key={s} onClick={() => ask(s)} className="block w-full rounded-lg border border-line px-3 py-2 text-left text-[13px] hover:bg-surface-2">{s}</button>
             ))}
