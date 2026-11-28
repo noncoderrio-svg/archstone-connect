@@ -702,3 +702,8 @@ main .grid > .card:nth-child(n + 7), .card > ul > li:nth-child(n + 7), .card > o
   .bulletin-track { animation: none; }
   .bulletin-track > [aria-hidden] { display: none; }
 }
+
+/* ---------- Pinned menu items ---------- */
+@keyframes pin-in { from { opacity: 0; transform: translateX(-10px); } }
+.pin-in { animation: pin-in 200ms var(--motion-out) backwards; }
+@media (prefers-reduced-motion: reduce) { .pin-in { animation: none; } }

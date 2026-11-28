@@ -1,6 +1,6 @@
 import {
   Check, Palette, Activity, AlarmClock, Award, BadgeCheck, Bell, Building2, CalendarCheck, CalendarDays, ChartColumn, FolderOpen, Handshake, Landmark, LayoutDashboard, LogOut, Megaphone, Menu, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, ReceiptIndianRupee, Route, Search, Settings, Sparkles, Sun, Users, UserCog, Wallet, WifiOff, X,
-  CalendarClock, Ellipsis, UserPlus,
+  CalendarClock, Ellipsis, UserPlus, ArrowDown, ArrowUp, Pin, PinOff,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -16,7 +16,8 @@ import { COLOR_THEMES, useColorTheme } from '../lib/theme.ts';
 import { Assistant, openAssistant } from './Assistant.tsx';
 import { BulletinBar } from './Bulletin.tsx';
 import { CommandPalette } from './Palette.tsx';
-import { Button, Card, Empty, IconButton, Input, Logo, cx } from './ui.tsx';
+import { MAX_PINS } from '../../../shared/pins.ts';
+import { Button, Card, ContextMenu, Empty, IconButton, Input, Logo, cx, useToast } from './ui.tsx';
 
 type NavGroup = 'Daily work' | 'Sales' | 'Growth' | 'Admin';
 /** `feature`: the Settings → Features switch this page belongs to. While it is off the page is hidden everywhere. */
@@ -166,7 +167,81 @@ function useRailTip(enabled: boolean) {
   return { bind, node };
 }
 
-function Sidebar({ items, counts, onNavigate, collapsed = false, onToggle }: { items: NavItem[]; counts: Counts; onNavigate?: () => void; collapsed?: boolean; onToggle?: () => void }) {
+/** What the menu needs to show and change this person's pinned pages. */
+interface PinsApi {
+  pinned: NavItem[]; ids: Set<string>; fresh: string; tip: boolean; dismissTip: () => void;
+  pin: (i: NavItem) => void; unpin: (i: NavItem) => void; move: (i: NavItem, by: -1 | 1) => void; reorder: (from: NavItem, to: NavItem) => void;
+}
+
+/**
+ * The pages this person pinned, kept on the server so they follow the person to every device. `items` is what they can open right now:
+ * a pinned page they cannot open (a permission or a switch) is hidden but stays in the saved list, so it comes back when allowed again.
+ */
+function usePins(items: NavItem[]): PinsApi {
+  const toast = useToast();
+  const [stored, setStored] = useState<string[] | null>(null);
+  const live = useRef<string[] | null>(null);
+  const [fresh, setFresh] = useState('');
+  const [tipSeen, setTipSeen] = useState(() => localStorage.getItem('pins-tip-seen') === '1');
+  const apply = (next: string[] | null) => { live.current = next; setStored(next); };
+  const load = useCallback(() => { api.get('/account/pins').then((r) => apply(r.pins)).catch(() => undefined); }, []);
+  useEffect(() => {
+    load();
+    // The administrator's "reset everyone" button asks this screen to read the pins again.
+    window.addEventListener('pins-changed', load);
+    return () => window.removeEventListener('pins-changed', load);
+  }, [load]);
+  const dismissTip = useCallback(() => { localStorage.setItem('pins-tip-seen', '1'); setTipSeen(true); }, []);
+
+  /** Shows the new list at once, saves it, and puts the old one back if the save fails. */
+  const commit = (next: string[]) => {
+    const before = live.current;
+    apply(next);
+    api.put('/account/pins', { pins: next }).catch((e: Error) => { apply(before); toast(e.message, true); });
+  };
+  const show = (to: string) => items.some((i) => i.to === to);
+  const pin = (item: NavItem) => {
+    const list = live.current;
+    if (!list) return toast('Pins are not ready yet. Try again in a moment.', true);
+    if (list.includes(item.to)) return;
+    if (list.length >= MAX_PINS) return toast(`You can pin up to ${MAX_PINS} pages. Unpin one first.`, true);
+    commit([...list, item.to]);
+    dismissTip();
+    setFresh(item.to);
+    window.setTimeout(() => setFresh(''), 600);
+    toast(`${item.label} pinned`, { action: { label: 'Undo', onClick: () => live.current && commit(live.current.filter((p) => p !== item.to)) } });
+  };
+  const unpin = (item: NavItem) => {
+    const list = live.current;
+    const at = list?.indexOf(item.to) ?? -1;
+    if (!list || at < 0) return;
+    commit(list.filter((p) => p !== item.to));
+    toast(`${item.label} unpinned`, { action: { label: 'Undo', onClick: () => { const now = live.current; if (now && !now.includes(item.to)) commit([...now.slice(0, at), item.to, ...now.slice(at)]); } } });
+  };
+  const reorder = (from: NavItem, to: NavItem) => {
+    const list = live.current;
+    if (!list || from.to === to.to) return;
+    const rest = list.filter((p) => p !== from.to);
+    rest.splice(list.indexOf(to.to), 0, from.to);
+    commit(rest);
+  };
+  const move = (item: NavItem, by: -1 | 1) => {
+    const list = live.current;
+    if (!list) return;
+    // Skip over pins that are hidden for this person, so every press moves the page one step on screen.
+    let at = list.indexOf(item.to) + by;
+    while (at >= 0 && at < list.length && !show(list[at])) at += by;
+    if (at < 0 || at >= list.length) return;
+    const next = list.filter((p) => p !== item.to);
+    next.splice(at, 0, item.to);
+    commit(next);
+  };
+
+  const pinned = (stored ?? []).map((to) => items.find((i) => i.to === to)).filter((i): i is NavItem => Boolean(i));
+  return { pinned, ids: new Set(stored ?? []), fresh, tip: stored !== null && !pinned.length && !tipSeen, dismissTip, pin, unpin, move, reorder };
+}
+
+function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle }: { items: NavItem[]; counts: Counts; pins: PinsApi; onNavigate?: () => void; collapsed?: boolean; onToggle?: () => void }) {
   const { user, logout, can } = useAuth();
   const { bind, node: tipNode } = useRailTip(collapsed);
   const overdue = counts?.overdue ?? 0;
@@ -178,6 +253,87 @@ function Sidebar({ items, counts, onNavigate, collapsed = false, onToggle }: { i
     '/visits': { n: counts?.visits_today ?? 0, cls: 'bg-white/15 text-white', activeCls: 'bg-slate-900/10 text-slate-900', what: 'today' },
   };
   const groups = GROUPS.map((g) => [g, items.filter((i) => i.group === g)] as const).filter(([, list]) => list.length);
+  const { pathname } = useLocation();
+  const [menu, setMenu] = useState<{ item: NavItem; anchor: HTMLElement } | null>(null);
+  const [drag, setDrag] = useState<{ from: string; over: string } | null>(null);
+  const hold = useRef<{ timer?: number; fired: boolean }>({ fired: false });
+  const stopHold = () => { window.clearTimeout(hold.current.timer); };
+  /** One menu entry. In the Pinned section it can be dragged to a new place; everywhere it has a pin button, a right-click menu and a long-press menu. */
+  const row = (item: NavItem, inPinned: boolean) => {
+    const badge = badges[item.to]?.n ? badges[item.to] : null;
+    const pinned = pins.ids.has(item.to);
+    const current = item.to === '/' ? pathname === '/' : pathname === item.to || pathname.startsWith(`${item.to}/`);
+    const openMenu = (anchor: HTMLElement) => setMenu({ item, anchor });
+    return (
+      <div
+        key={item.to}
+        className={cx('group/row relative select-none [-webkit-touch-callout:none]', inPinned && pins.fresh === item.to && 'pin-in', drag?.over === item.to && drag.from !== item.to && 'rounded-xl ring-2 ring-white/50')}
+        draggable={inPinned && !collapsed}
+        onDragStart={inPinned ? (e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', item.to); setDrag({ from: item.to, over: item.to }); } : undefined}
+        onDragOver={inPinned && drag ? (e) => { e.preventDefault(); if (drag.over !== item.to) setDrag({ ...drag, over: item.to }); } : undefined}
+        onDrop={inPinned && drag ? (e) => { e.preventDefault(); const from = pins.pinned.find((p) => p.to === drag.from); setDrag(null); if (from) pins.reorder(from, item); } : undefined}
+        onDragEnd={() => setDrag(null)}
+        onContextMenu={(e) => { e.preventDefault(); openMenu(e.currentTarget); }}
+        onTouchStart={(e) => {
+          if (e.touches.length !== 1) return;
+          const anchor = e.currentTarget;
+          hold.current.fired = false;
+          stopHold();
+          hold.current.timer = window.setTimeout(() => { hold.current.fired = true; openMenu(anchor); }, 450);
+        }}
+        onTouchMove={stopHold}
+        onTouchEnd={stopHold}
+        onTouchCancel={stopHold}
+        // The tap that ends a long press must not also open the page.
+        onClickCapture={(e) => { if (hold.current.fired) { hold.current.fired = false; e.preventDefault(); e.stopPropagation(); } }}
+      >
+        <NavLink
+          to={item.to}
+          end={item.to === '/'}
+          draggable={false}
+          onClick={onNavigate}
+          aria-label={collapsed ? item.label : undefined}
+          {...bind(item.label + (badge ? ` · ${badge.n} ${badge.what}` : ''))}
+          className={({ isActive }) =>
+            cx(
+              'group relative flex h-10 items-center rounded-xl text-sm transition-colors duration-150',
+              collapsed ? 'justify-center' : 'gap-3 px-3',
+              isActive ? 'bg-white font-semibold text-slate-900 shadow-[0_6px_16px_-8px_rgb(0_0_0/0.6)]' : 'hover:bg-white/8 hover:text-white',
+            )
+          }
+        >
+          {({ isActive }) => (
+            <>
+              <span className={cx('relative shrink-0 transition-transform duration-150 group-hover:translate-x-0.5', isActive && 'text-[var(--brand-strong)] dark:text-[var(--banner-from)]')}>
+                {item.icon}
+                {collapsed && badge && (item.to === '/followups' || item.to === '/inbox') && (
+                  <span className={cx('absolute -top-1 -right-1.5 size-2.5 rounded-full ring-2 ring-[var(--nav-ring)]', item.to === '/inbox' ? 'bg-wa' : 'bg-danger-solid')} aria-hidden="true" />
+                )}
+              </span>
+              {!collapsed && <span className="truncate">{item.label}</span>}
+              {!collapsed && badge && (
+                <span className={cx('nav-count ml-auto transition-opacity lg:group-focus-within/row:opacity-0 lg:group-hover/row:opacity-0', (isActive && badge.activeCls) || badge.cls)} title={`${badge.n} ${badge.what}`}>{badge.n > 99 ? '99+' : badge.n}</span>
+              )}
+            </>
+          )}
+        </NavLink>
+        {!collapsed && (
+          <button
+            type="button"
+            onClick={() => (pinned ? pins.unpin(item) : pins.pin(item))}
+            aria-label={`${pinned ? 'Unpin' : 'Pin'} ${item.label}`}
+            title={pinned ? 'Unpin' : 'Pin to top'}
+            className={cx(
+              'absolute top-0 right-0 flex size-10 items-center justify-center rounded-xl opacity-0 transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none max-lg:hidden group-hover/row:opacity-100',
+              current ? 'text-slate-500 hover:bg-slate-900/10 hover:text-slate-900' : 'text-nav-muted hover:bg-white/10 hover:text-white',
+            )}
+          >
+            {pinned ? <PinOff size={15} /> : <Pin size={15} />}
+          </button>
+        )}
+      </div>
+    );
+  };
   return (
     <div className="sidebar flex h-full flex-col overflow-hidden text-nav-ink lg:rounded-3xl lg:shadow-[0_18px_40px_-18px_rgb(0_0_0/0.55)] lg:ring-1 lg:ring-white/5">
       <div className={cx('flex items-start', collapsed ? 'flex-col items-center gap-2 px-2 pt-4 pb-3' : 'justify-between px-5 pt-5 pb-4')}>
@@ -205,48 +361,40 @@ function Sidebar({ items, counts, onNavigate, collapsed = false, onToggle }: { i
         )}
       </div>
       <nav className={cx('scroll-thin flex-1 overflow-x-hidden overflow-y-auto py-1', collapsed ? 'px-2' : 'px-2.5')} aria-label="Main">
+        {pins.tip && !collapsed && (
+          <div className="mx-0.5 mb-3 rounded-xl bg-white/8 px-3 py-2 text-[12.5px] leading-snug">
+            <p className="flex items-start gap-2"><Pin size={14} className="mt-0.5 shrink-0" aria-hidden="true" /><span>Tip: pin the pages you use most. Point at a page and tap the pin, or press and hold it.</span></p>
+            <button type="button" onClick={pins.dismissTip} className="mt-1 -mb-1 -ml-1 min-h-10 rounded-lg px-2 text-[12.5px] font-semibold text-white hover:bg-white/10">Got it</button>
+          </div>
+        )}
+        {pins.pinned.length > 0 && (
+          <div className="mb-3">
+            {!collapsed && <p className="px-3 pb-1.5 text-[10.5px] font-semibold tracking-[0.18em] text-nav-muted uppercase">Pinned</p>}
+            <div className="space-y-0.5">{pins.pinned.map((item) => row(item, true))}</div>
+            {collapsed && <div className="mx-auto mt-3 h-px w-8 bg-white/10" aria-hidden="true" />}
+          </div>
+        )}
         {groups.map(([group, list], gi) => (
           <div key={group} className={cx(gi > 0 && 'mt-3')}>
             {collapsed
               ? gi > 0 && <div className="mx-auto mb-3 h-px w-8 bg-white/10" aria-hidden="true" />
               : <p className="px-3 pb-1.5 text-[10.5px] font-semibold tracking-[0.18em] text-nav-muted uppercase">{group}</p>}
-            <div className="space-y-0.5">
-              {list.map((item) => { const badge = badges[item.to]?.n ? badges[item.to] : null; return (
-                <NavLink
-                  key={item.to}
-                  to={item.to}
-                  end={item.to === '/'}
-                  onClick={onNavigate}
-                  aria-label={collapsed ? item.label : undefined}
-                  {...bind(item.label + (badge ? ` · ${badge.n} ${badge.what}` : ''))}
-                  className={({ isActive }) =>
-                    cx(
-                      'group relative flex h-10 items-center rounded-xl text-sm transition-colors duration-150',
-                      collapsed ? 'justify-center' : 'gap-3 px-3',
-                      isActive ? 'bg-white font-semibold text-slate-900 shadow-[0_6px_16px_-8px_rgb(0_0_0/0.6)]' : 'hover:bg-white/8 hover:text-white',
-                    )
-                  }
-                >
-                  {({ isActive }) => (
-                    <>
-                      <span className={cx('relative shrink-0 transition-transform duration-150 group-hover:translate-x-0.5', isActive && 'text-[var(--brand-strong)] dark:text-[var(--banner-from)]')}>
-                        {item.icon}
-                        {collapsed && badge && (item.to === '/followups' || item.to === '/inbox') && (
-                          <span className={cx('absolute -top-1 -right-1.5 size-2.5 rounded-full ring-2 ring-[var(--nav-ring)]', item.to === '/inbox' ? 'bg-wa' : 'bg-danger-solid')} aria-hidden="true" />
-                        )}
-                      </span>
-                      {!collapsed && <span className="truncate">{item.label}</span>}
-                      {!collapsed && badge && (
-                        <span className={cx('nav-count ml-auto', (isActive && badge.activeCls) || badge.cls)} title={`${badge.n} ${badge.what}`}>{badge.n > 99 ? '99+' : badge.n}</span>
-                      )}
-                    </>
-                  )}
-                </NavLink>
-              ); })}
-            </div>
+            <div className="space-y-0.5">{list.map((item) => row(item, false))}</div>
           </div>
         ))}
       </nav>
+      {menu && (
+        <ContextMenu label={menu.item.label} anchor={menu.anchor} onClose={() => setMenu(null)}
+          items={(() => {
+            const at = pins.pinned.findIndex((p) => p.to === menu.item.to);
+            if (at < 0) return [{ label: 'Pin to top', icon: <Pin size={16} />, onClick: () => pins.pin(menu.item) }];
+            return [
+              { label: 'Move up', icon: <ArrowUp size={16} />, disabled: at === 0, onClick: () => pins.move(menu.item, -1) },
+              { label: 'Move down', icon: <ArrowDown size={16} />, disabled: at === pins.pinned.length - 1, onClick: () => pins.move(menu.item, 1) },
+              { label: 'Unpin', icon: <PinOff size={16} />, onClick: () => pins.unpin(menu.item) },
+            ];
+          })()} />
+      )}
       <div className={cx('flex items-center border-t border-white/10 py-3', collapsed ? 'flex-col gap-2 px-2' : 'gap-2.5 px-3.5')}>
         <Link to="/account" onClick={onNavigate} className={cx('flex min-w-0 items-center gap-2.5 rounded-lg hover:opacity-85', !collapsed && 'flex-1')} aria-label="My Account" {...bind(`${user?.name ?? 'My Account'}${user ? ` · ${ROLE_LABELS[user.role]}` : ''}`)}>
           <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[var(--banner-from)] text-[13px] font-semibold text-white ring-2 ring-white/15">{initials(user?.name ?? '')}</span>
@@ -423,9 +571,12 @@ export function Layout() {
   // One fetch for the counts on the menu and the phone tab bar.
   const { data: counts } = useApi('/followups/summary', ['leads', 'notifications', 'inbox', 'approvals', 'visits']);
   const segment = `/${location.pathname.split('/')[1]}`;
-  // Phone tab bar: four everyday pages for this role, then More. A page this person cannot open is left out.
-  const tabs = (user!.role === 'telecaller' ? ['/', '/dial', '/followups', '/inbox'] : ['/', '/leads', '/inbox', '/visits'])
-    .map((to) => items.find((i) => i.to === to)).filter((i): i is NavItem => Boolean(i));
+  const pins = usePins(items);
+  // Phone tab bar: the first four pins, then More. With no pins, four everyday pages for this role. A page this person cannot open is left out.
+  const tabs = pins.pinned.length
+    ? pins.pinned.slice(0, 4)
+    : (user!.role === 'telecaller' ? ['/', '/dial', '/followups', '/inbox'] : ['/', '/leads', '/inbox', '/visits'])
+      .map((to) => items.find((i) => i.to === to)).filter((i): i is NavItem => Boolean(i));
   const tabIndex = tabs.findIndex((t) => t.to === segment);
   const tabDot: Record<string, number> = { '/followups': counts?.overdue ?? 0, '/inbox': counts?.unread ?? 0 };
 
@@ -448,13 +599,13 @@ export function Layout() {
   return (
     <div className="flex h-dvh">
       <aside className={cx('hidden shrink-0 py-3 pl-3 transition-[width] duration-200 ease-out lg:block', sidebar.collapsed ? 'w-[84px]' : 'w-64')}>
-        <Sidebar items={items} counts={counts} collapsed={sidebar.collapsed} onToggle={sidebar.toggle} />
+        <Sidebar items={items} counts={counts} pins={pins} collapsed={sidebar.collapsed} onToggle={sidebar.toggle} />
       </aside>
       {menuOpen && (
         // Above the header (z-40), so the open menu is never covered by it.
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
           <div className="absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]" onClick={() => setMenuOpen(false)} />
-          <div className="dialog relative h-full w-[min(18rem,82vw)] overflow-hidden rounded-r-3xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl"><Sidebar items={items} counts={counts} onNavigate={() => setMenuOpen(false)} /></div>
+          <div className="dialog relative h-full w-[min(18rem,82vw)] overflow-hidden rounded-r-3xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl"><Sidebar items={items} counts={counts} pins={pins} onNavigate={() => setMenuOpen(false)} /></div>
           <IconButton label="Close menu" className="absolute top-[calc(env(safe-area-inset-top)+0.75rem)] right-3 bg-surface shadow-md" onClick={() => setMenuOpen(false)}><X size={18} /></IconButton>
         </div>
       )}

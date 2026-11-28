@@ -1,4 +1,5 @@
 import { isViewOnly } from '../../shared/domain.ts';
+import { MAX_PINS, PIN_PATHS, defaultPins } from '../../shared/pins.ts';
 import { randomBytes, createHash } from 'node:crypto';
 import { Router } from 'express';
 import QRCode from 'qrcode';
@@ -36,6 +37,46 @@ account.get('/account', (req, res) => {
     app_devices: deviceCount(req.user.id),
     quiet: quietStatus(),
   });
+});
+
+// ---------- Menu pins ----------
+const PIN_SET = new Set<string>(PIN_PATHS);
+const pinsBody = z.object({
+  pins: z.array(z.string().refine((p) => PIN_SET.has(p), 'That page cannot be pinned.'))
+    .max(MAX_PINS, `You can pin up to ${MAX_PINS} pages. Unpin one first.`)
+    .refine((list) => new Set(list).size === list.length, 'A page can be pinned only once.'),
+});
+
+/** What the person chose, or null when they never did. A damaged value counts as never chosen. */
+function savedPins(userId: number): string[] | null {
+  const raw = get<{ nav_pins: string | null }>('SELECT nav_pins FROM users WHERE id = ?', userId)?.nav_pins;
+  if (raw === null || raw === undefined) return null;
+  try {
+    const list = JSON.parse(raw);
+    return Array.isArray(list) ? list.filter((p) => typeof p === 'string' && PIN_SET.has(p)).slice(0, MAX_PINS) : null;
+  } catch { return null; }
+}
+
+account.get('/account/pins', (req, res) => {
+  const saved = savedPins(req.user.id);
+  const defaults = defaultPins(req.user.role);
+  res.json({ pins: saved ?? defaults, defaults, is_default: saved === null, max: MAX_PINS });
+});
+
+account.put('/account/pins', (req, res) => {
+  const { pins } = pinsBody.parse(req.body);
+  run('UPDATE users SET nav_pins = ? WHERE id = ?', JSON.stringify(pins), req.user.id);
+  res.json({ pins, is_default: false });
+});
+
+/** Administrators only: everyone goes back to the starting pins for their role. Nobody's other settings are touched. */
+account.post('/account/pins/reset-all', (req, res) => {
+  if (req.user.role !== 'admin') throw new HttpError(403, 'Only an administrator can reset everyone\'s pins.');
+  z.object({ confirm: z.literal(true, 'Please confirm first.') }).parse(req.body);
+  const n = get<{ n: number }>('SELECT COUNT(*) AS n FROM users WHERE nav_pins IS NOT NULL')!.n;
+  run('UPDATE users SET nav_pins = NULL');
+  audit(req, 'pins.reset_all', 'user', '', `Menu pins reset to the role defaults for ${n} ${n === 1 ? 'person' : 'people'}`);
+  res.json({ ok: true, reset: n });
 });
 
 // ---------- Two-factor login ----------

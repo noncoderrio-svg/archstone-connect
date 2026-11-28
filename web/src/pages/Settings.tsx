@@ -6,7 +6,7 @@ import { FEATURES, FEATURE_GROUPS, ROLES, ROLE_LABELS, SOURCES, STAGES, type Fea
 import { DatePill, FilterBar, FilterPill, SearchBox, dateBounds, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { LABEL_COLORS, LabelChip } from '../components/Labels.tsx';
-import { Badge, Button, Card, CardHeader, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Segmented, SelectField, Spinner, Switch, TextField, cx, useAction } from '../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Segmented, SelectField, Spinner, Switch, TextField, cx, useAction, useConfirm } from '../components/ui.tsx';
 import { api, uploadWithProgress, useApi } from '../lib/api.ts';
 import { dateTime } from '../lib/format.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -148,6 +148,32 @@ function AlertRules({ initial, onSaved }: { initial: any; onSaved: () => void })
   );
 }
 
+/** Puts everyone's pinned menu pages back to the starting pins for their role. Asks first, and the server writes it to the audit log. */
+function ResetPins() {
+  const confirm = useConfirm();
+  const { busy, run } = useAction();
+  const reset = async () => {
+    const ok = await confirm({
+      title: 'Reset everyone\'s pins?',
+      body: 'Every person\'s pinned menu pages go back to the starting pins for their role. Anyone who pinned their own pages loses that choice. Nothing else changes. This is written to the audit log.',
+      confirmLabel: 'Reset pins',
+      danger: true,
+    });
+    if (!ok) return;
+    const done = await run(() => api.post('/account/pins/reset-all', { confirm: true }), 'Everyone\'s pins were reset');
+    if (done) window.dispatchEvent(new Event('pins-changed'));
+  };
+  return (
+    <Card>
+      <CardHeader title="Menu pins" />
+      <div className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-3">
+        <p className="min-w-0 flex-1 text-[13px] text-muted">Each person can pin up to 8 pages to the top of their menu. Use this to start everyone again from the default pins for their role.</p>
+        <Button busy={busy} onClick={() => void reset()}>Reset everyone&apos;s pins to the default</Button>
+      </div>
+    </Card>
+  );
+}
+
 /**
  * Company-wide on/off switches, one per row in groups. Who may see and use each one is set on the Permissions screen.
  * Before saving, a summary lists what is being switched off. Nothing is deleted by a switch.
@@ -218,6 +244,7 @@ function FeatureSwitches() {
         {changed && <Button variant="ghost" onClick={() => setF(saved)}>Undo changes</Button>}
         {!changed && <span className="text-[13px] text-muted">No changes yet.</span>}
       </div>
+      <ResetPins />
       {confirming && (
         <Modal title="Save feature switches?" onClose={() => setConfirming(false)}>
           <div className="space-y-2 text-sm">

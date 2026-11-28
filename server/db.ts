@@ -410,6 +410,8 @@ addColumn('users', 'totp_last_step', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('users', 'recovery_codes', `TEXT NOT NULL DEFAULT '[]'`);
 addColumn('users', 'google_tokens', `TEXT NOT NULL DEFAULT ''`);
 addColumn('users', 'google_email', `TEXT NOT NULL DEFAULT ''`);
+// The pages a person pinned to the top of their menu, as JSON. NULL means they never chose, so the starting pins for their role apply.
+addColumn('users', 'nav_pins', 'TEXT');
 addColumn('projects', 'gst_percent', 'REAL');
 addColumn('projects', 'stamp_duty_percent', 'REAL');
 addColumn('projects', 'registration_lakhs', 'REAL');

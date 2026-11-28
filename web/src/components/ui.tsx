@@ -796,6 +796,11 @@ export function Menu({ label, icon, children, align = 'right', items }: { label:
   );
 }
 
+/** The same list of actions, opened from a right-click or a long press instead of a button. It sits beside `anchor`. */
+export function ContextMenu({ label, items, anchor, onClose }: { label: string; items: MenuItem[]; anchor: HTMLElement; onClose: () => void }) {
+  return <MenuList label={label} items={items} anchor={anchor} align="left" onClose={onClose} />;
+}
+
 // ---------- Toasts, confirm and prompt ----------
 type ToastOpts = boolean | { bad?: boolean; action?: { label: string; onClick: () => void }; duration?: number };
 type Toast = { id: number; text: string; bad?: boolean; action?: { label: string; onClick: () => void } };
