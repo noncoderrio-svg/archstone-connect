@@ -97,7 +97,7 @@ admin.get('/auth/me', (req, res) => {
     demoMode: config.demoMode,
     whatsappLive: whatsappLive(),
     telephonyLive: telephonyLive(),
-    aiEnabled: Boolean(config.gemini.key),
+    aiEnabled: Boolean(config.gemini.key || config.anthropic.key),
     mustSetupTwoFactor: adminNeedsTwoFactor(req.user),
     features: features(),
   });
