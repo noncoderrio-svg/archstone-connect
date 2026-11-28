@@ -31,6 +31,7 @@ import { workplace } from './routes/workplace.ts';
 import { appPublic, mobileApp } from './routes/mobileApp.ts';
 import { config } from './config.ts';
 import { tickOnce } from './services/scheduler.ts';
+import { featureGate } from './services/featureGate.ts';
 
 /** A simple per-address limit for each minute, to blunt scripted abuse. */
 function rateLimit(perMinute: number): RequestHandler {
@@ -94,7 +95,8 @@ export function createApp() {
   // A browser that is not signed in gets a plain "sign in first" page here; everyone else goes on to the normal check.
   app.get('/api/call-app/download', callAppSignInPage);
   app.use('/public', rateLimit(600), publicMedia, publicBuyer);
-  app.use('/api', requireAuth, erase, admin, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, sales, messaging, workplace, mobileApp, marketing, recordings, callMonitor, callDelete, callAi);
+  // featureGate: a part switched off in Settings → Features answers 404 here, before any of its routes.
+  app.use('/api', requireAuth, featureGate, erase, admin, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, sales, messaging, workplace, mobileApp, marketing, recordings, callMonitor, callDelete, callAi);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found.')));
 
   const dist = resolve('dist');

@@ -5,7 +5,7 @@ import { COMPANY, HANDOVER_STAGES } from '../../../shared/domain.ts';
 import { ConfirmErase, EraseBooking, EraseButton } from '../components/Erase.tsx';
 import { DatePill, FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, toOptions, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, IconButton, Input, Logo, Modal, Notice, PageHeader, SelectField, Spinner, Stat, TextField, useAction, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, Empty, ErrorNote, IconButton, Input, Logo, Modal, Notice, PageHeader, SelectField, Spinner, Stat, TextField, cx, useAction, useToast } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, fullRupees, isOverdue, lakhs } from '../lib/format.ts';
@@ -48,7 +48,7 @@ function ScheduleEditor({ booking, payments, plan, onClose }: { booking: any; pa
 }
 
 function BookingModal({ id, onClose }: { id: number; onClose: () => void }) {
-  const { can, user } = useAuth();
+  const { can, on, user } = useAuth();
   const { data, reload } = useApi(`/bookings/${id}`, ['bookings']);
   const [editing, setEditing] = useState(false);
   const [paying, setPaying] = useState<any>(null);
@@ -93,6 +93,8 @@ function BookingModal({ id, onClose }: { id: number; onClose: () => void }) {
           {HANDOVER_STAGES.map((s) => <option key={s}>{s}</option>)}
         </SelectField>
       </div>
+      {/* Payment follow-up switched off: the payment section is hidden. The payments are kept. */}
+      {on('payments') && <>
       <div className="mt-4 flex items-center justify-between">
         <h3 className="text-[15px] font-semibold">Payments</h3>
         {manage && <Button size="sm" onClick={() => setEditing(true)}>{payments.length ? 'Edit schedule' : 'Create schedule'}</Button>}
@@ -114,10 +116,11 @@ function BookingModal({ id, onClose }: { id: number; onClose: () => void }) {
           </li>
         ))}
       </ul>
+      </>}
       {manage && (
         <div className="mt-4 rounded-lg border border-line p-3">
           <h3 className="text-[15px] font-semibold">Buyer page</h3>
-          <p className="text-[13px] text-muted">A private link where the buyer sees their payments and handover progress, with no login. Creating a new link stops the old one.</p>
+          <p className="text-[13px] text-muted">{on('payments') ? 'A private link where the buyer sees their payments and handover progress, with no login.' : 'A private link where the buyer sees their handover progress, with no login.'} Creating a new link stops the old one.</p>
           {portal && <p className="mt-2 rounded bg-surface-2 p-2 text-xs break-all text-ink">{portal}</p>}
           <div className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" busy={busy} onClick={makePortal}>{booking.portal_hash ? 'Create new link' : 'Create link'}</Button>
@@ -189,6 +192,8 @@ export function Receipt() {
 }
 
 export default function Bookings() {
+  const { on } = useAuth();
+  const pay = on('payments');
   const { data, error, loading, reload } = useApi('/bookings', ['bookings']);
   const [urlParams] = useSearchParams();
   const [open, setOpen] = useState<number | null>(Number(urlParams.get('open')) || null);
@@ -211,19 +216,19 @@ export default function Bookings() {
   const overdue = active.filter((b: any) => b.overdue > 0).length;
   return (
     <Page>
-      <PageHeader title="Bookings" subtitle="Payment schedules, receipts and handover" />
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+      <PageHeader title="Bookings" subtitle={pay ? 'Payment schedules, receipts and handover' : 'Bookings and handover'} />
+      <div className={cx('mb-4 grid grid-cols-2 gap-3', pay && 'lg:grid-cols-4')}>
         <Stat label="Active bookings" value={active.length} />
         <Stat label="Booking value" value={lakhs(value)} />
-        <Stat label="Collected" value={lakhs(collected)} />
-        <Stat label="With overdue payments" value={overdue} tone={overdue ? 'alert' : undefined} />
+        {pay && <Stat label="Collected" value={lakhs(collected)} />}
+        {pay && <Stat label="With overdue payments" value={overdue} tone={overdue ? 'alert' : undefined} />}
       </div>
       <FilterBar search={<SearchBox placeholder="Search customer, project or unit" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={rows.length} total={data.bookings.length} noun="bookings">
         <DatePill label="Booked" preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => set({ date, from, to })} />
         <FilterPill label="Status" value={f.status} options={optionsFrom<any>(data.bookings, (b) => b.status)} onChange={(status) => set({ status })} />
         <FilterPill label="Project" value={f.project} options={optionsFrom<any>(data.bookings, (b) => b.project_name)} onChange={(project) => set({ project })} />
         <FilterPill label="Handover" value={f.handover} options={toOptions(HANDOVER_STAGES)} onChange={(handover) => set({ handover })} />
-        <FilterPill label="Payments" value={f.payment} options={[{ value: 'overdue', label: 'Overdue' }, { value: 'clear', label: 'On track' }, { value: 'none', label: 'No schedule' }]} onChange={(payment) => set({ payment })} />
+        {pay && <FilterPill label="Payments" value={f.payment} options={[{ value: 'overdue', label: 'Overdue' }, { value: 'clear', label: 'On track' }, { value: 'none', label: 'No schedule' }]} onChange={(payment) => set({ payment })} />}
         <FilterPill label="Sort" value={f.sort} options={[{ value: '', label: 'Newest first' }, { value: 'value', label: 'Highest value' }, { value: 'balance', label: 'Largest balance' }]} onChange={(sort) => set({ sort })} clearable={false} />
       </FilterBar>
       <Card>
@@ -238,10 +243,10 @@ export default function Bookings() {
                   <span className="block text-[13px] text-muted">{b.project_name} · Tower {b.tower} · {b.unit_number}</span>
                 </span>
                 {b.status === 'cancelled' && <Badge tone="red">Cancelled</Badge>}
-                {b.overdue > 0 && <Badge tone="red">{b.overdue} overdue</Badge>}
-                {!b.milestones && b.status === 'active' && <Badge tone="amber">No schedule</Badge>}
+                {pay && b.overdue > 0 && <Badge tone="red">{b.overdue} overdue</Badge>}
+                {pay && !b.milestones && b.status === 'active' && <Badge tone="amber">No schedule</Badge>}
                 <Badge tone="brand">{b.handover_status}</Badge>
-                <span className="text-sm tabular-nums">{lakhs(b.collected_lakhs)} of {lakhs(b.amount_lakhs)}</span>
+                <span className="text-sm tabular-nums">{pay ? `${lakhs(b.collected_lakhs)} of ${lakhs(b.amount_lakhs)}` : lakhs(b.amount_lakhs)}</span>
               </button>
             </li>
           ))}

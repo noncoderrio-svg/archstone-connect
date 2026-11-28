@@ -11,6 +11,7 @@ import { audit, broadcast, leadScope, visibleLead, workableLead } from '../servi
 import { uploadToDrive } from '../services/google.ts';
 import { changeStage, logActivity } from '../services/leads.ts';
 import { dataDir, decrypt, encrypt } from '../services/secrets.ts';
+import { assertFeature, featureOn } from '../services/workplace.ts';
 
 export const postsales = Router();
 export const publicBuyer = Router();
@@ -19,6 +20,7 @@ const portalHash = (token: string) => createHash('sha256').update(token).digest(
 
 /** Only a hash is stored, so a copied database cannot open anyone's page. */
 publicBuyer.get('/buyer/:token', (req, res) => {
+  assertFeature('bookings');
   const b = get<any>(
     `SELECT b.id, b.amount_lakhs, b.handover_status, l.name AS buyer, u.tower, u.number AS unit, u.configuration, p.name AS project, p.location, p.rera_number, o.name AS contact
      FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id LEFT JOIN users o ON o.id = l.owner_id
@@ -26,7 +28,8 @@ publicBuyer.get('/buyer/:token', (req, res) => {
     portalHash(String(req.params.token)),
   );
   if (!b) throw new HttpError(404, 'This link is not available.');
-  const payments = all<any>('SELECT label, due_date, amount_lakhs, paid_at, receipt_number FROM payments WHERE booking_id = ? ORDER BY due_date', b.id);
+  // With Payment follow-up switched off the buyer sees no payment list. The payments themselves stay.
+  const payments = featureOn('payments') ? all<any>('SELECT label, due_date, amount_lakhs, paid_at, receipt_number FROM payments WHERE booking_id = ? ORDER BY due_date', b.id) : [];
   res.setHeader('Cache-Control', 'no-store');
   res.json({
     buyer: b.buyer.split(' ')[0], project: b.project, location: b.location, rera: b.rera_number, tower: b.tower, unit: b.unit, configuration: b.configuration,
@@ -60,6 +63,7 @@ const round = (v: number) => Math.round(v * 100000) / 100000;
 postsales.get('/leads/:id/cost-sheet', (req, res) => {
   const lead = workableLead(req.user, Number(req.params.id));
   const q = z.object({ unit_id: z.coerce.number().int(), discount: z.coerce.number().min(0).max(50).default(0) }).parse(req.query);
+  if (q.discount) assertFeature('discounts');
   const unit = get<any>('SELECT * FROM units WHERE id = ?', q.unit_id);
   if (!unit) throw new HttpError(404, 'Unit not found.');
   if (!unit.price_lakhs) throw new HttpError(422, 'This unit has no price yet.');
@@ -131,8 +135,9 @@ postsales.get('/bookings/:id', (req, res) => {
        JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id WHERE b.id = ?`,
       b.id,
     ),
-    payments: all('SELECT * FROM payments WHERE booking_id = ? ORDER BY due_date, id', b.id),
-    default_plan: getSetting('payment_plan', [] as { label: string; percent: number }[]),
+    // Payment follow-up switched off: the schedule is hidden, not deleted.
+    payments: featureOn('payments') ? all('SELECT * FROM payments WHERE booking_id = ? ORDER BY due_date, id', b.id) : [],
+    default_plan: featureOn('payments') ? getSetting('payment_plan', [] as { label: string; percent: number }[]) : [],
   });
 });
 

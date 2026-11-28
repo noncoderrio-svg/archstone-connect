@@ -19,6 +19,7 @@ import { purgeOldRecordings } from './recordings.ts';
 import { rematchUnmatched } from './phoneCalls.ts';
 import { callAiTick } from './callAi.ts';
 import { purgeOldTrash } from './callTrash.ts';
+import { featureOn } from './workplace.ts';
 
 export function releaseExpiredHolds() {
   const expired = all<any>(`SELECT id FROM units WHERE status = 'Hold' AND hold_until <= ?`, nowIso());
@@ -48,6 +49,7 @@ export function checkResponseSla() {
 }
 
 export async function sendVisitReminders() {
+  if (!featureOn('visits')) return; // Site visits switched off in Settings → Features.
   const due = all<any>(
     `SELECT l.*, v.scheduled_at, v.otp, v.id AS visit_id FROM site_visits v JOIN leads l ON l.id = v.lead_id
      WHERE v.status IN ('Scheduled','Confirmed') AND v.reminder_sent = 0 AND v.scheduled_at <= ? AND v.scheduled_at > ?`,
@@ -62,6 +64,7 @@ export async function sendVisitReminders() {
 
 /** Reminds customers 3 days before a milestone, and alerts the owner once it is overdue. */
 export async function sendPaymentReminders() {
+  if (!featureOn('payments')) return; // Payment follow-up (or Bookings) switched off. The payments stay.
   const today = nowIso().slice(0, 10);
   const soon = minutesFromNow(3 * 1440).slice(0, 10);
   const due = all<any>(
@@ -87,6 +90,7 @@ export async function sendPaymentReminders() {
 }
 
 export async function launchScheduledCampaigns() {
+  if (!featureOn('campaigns')) return; // Broadcasts switched off: scheduled ones wait, they are not deleted.
   const due = all<any>(`SELECT id FROM wa_campaigns WHERE status = 'approved' AND scheduled_at IS NOT NULL AND scheduled_at <= ?`, nowIso());
   for (const c of due) {
     try {
@@ -268,6 +272,7 @@ export async function sendReportTo(userId: number, period: 'daily' | 'weekly') {
 export const REPORT_DEFAULTS = { daily: false, weekly: false, hour: 9, email: true, whatsapp: false };
 
 export async function runScheduledReports() {
+  if (!featureOn('reports')) return;
   const schedule = getSetting('report_schedule', REPORT_DEFAULTS);
   const now = istNow();
   if (now.getUTCHours() < schedule.hour) return;
@@ -322,7 +327,7 @@ export async function tick() {
   try { purgeOldRecordings(); } catch (e) { console.error('Recording clean-up failed:', (e as Error).message); }
   try { rematchUnmatched(); } catch (e) { console.error('Call re-match failed:', (e as Error).message); }
   try { purgeOldTrash(); } catch (e) { console.error('Call trash clean-up failed:', (e as Error).message); }
-  void callAiTick().catch((e) => console.error('Call AI failed:', e.message));
+  if (featureOn('calls')) void callAiTick().catch((e) => console.error('Call AI failed:', e.message));
   void marketingTick().catch((e) => console.error('Marketing team failed:', e.message));
   void checkPendingTemplates().catch((e) => console.error('Template status check failed:', e.message));
   await sendVisitReminders();

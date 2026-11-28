@@ -1,8 +1,8 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { ApiError, api } from './api.ts';
+import { ApiError, api, liveUpdates } from './api.ts';
 import { unregisterDevice } from './device.ts';
 import { clearOfflineData } from './offline.ts';
-import { FEATURE_DEFAULTS, type Action, type FeatureKey, type FeatureSwitches, type Role } from '../../../shared/domain.ts';
+import { ACTION_FEATURE, FEATURE_DEFAULTS, effectiveFeatures, type Action, type FeatureKey, type FeatureSwitches, type Role } from '../../../shared/domain.ts';
 
 export interface User {
   id: number;
@@ -64,7 +64,19 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     setState((s) => ({ ...s, user: null }));
   };
 
-  const can = (action: Action) => Boolean(state.user?.permissions?.includes(action));
-  const on = (feature: FeatureKey) => Boolean((state.features ?? FEATURE_DEFAULTS)[feature]);
-  return <Ctx.Provider value={{ ...state, refresh, logout, can, on }}>{children}</Ctx.Provider>;
+  // When an admin changes Settings → Features, everyone's menu follows at once.
+  useEffect(() => {
+    const handler = (e: Event) => { if ((e as CustomEvent).detail === 'features') void refresh(); };
+    liveUpdates.addEventListener('change', handler);
+    return () => liveUpdates.removeEventListener('change', handler);
+  }, []);
+
+  const on = (feature: FeatureKey) => Boolean(effectiveFeatures({ ...FEATURE_DEFAULTS, ...state.features })[feature]);
+  // A permission that belongs to a switched-off part counts as not granted, so its buttons hide everywhere.
+  const can = (action: Action) => {
+    const feature = ACTION_FEATURE[action];
+    return Boolean(state.user?.permissions?.includes(action)) && (!feature || on(feature));
+  };
+  // The AI assistant switch also hides every AI button that checks aiEnabled.
+  return <Ctx.Provider value={{ ...state, aiEnabled: state.aiEnabled && on('ai'), refresh, logout, can, on }}>{children}</Ctx.Provider>;
 }

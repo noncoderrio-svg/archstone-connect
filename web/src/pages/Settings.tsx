@@ -1,11 +1,12 @@
 import { AuditLog } from '../components/AuditLog.tsx';
 import { CircleCheck, CircleDashed, Copy, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
-import { ROLES, ROLE_LABELS, SOURCES, STAGES } from '../../../shared/domain.ts';
+import { useSearchParams } from 'react-router-dom';
+import { FEATURES, FEATURE_GROUPS, ROLES, ROLE_LABELS, SOURCES, STAGES, type FeatureDef } from '../../../shared/domain.ts';
 import { DatePill, FilterBar, FilterPill, SearchBox, dateBounds, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { LABEL_COLORS, LabelChip } from '../components/Labels.tsx';
-import { Badge, Button, Card, CardHeader, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Segmented, SelectField, Spinner, TextField, cx, useAction } from '../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Segmented, SelectField, Spinner, Switch, TextField, cx, useAction } from '../components/ui.tsx';
 import { api, uploadWithProgress, useApi } from '../lib/api.ts';
 import { dateTime } from '../lib/format.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -147,32 +148,91 @@ function AlertRules({ initial, onSaved }: { initial: any; onSaved: () => void })
   );
 }
 
-/** Company-wide on/off switches. Who may see and use each one is set on the Permissions screen. */
+/**
+ * Company-wide on/off switches, one per row in groups. Who may see and use each one is set on the Permissions screen.
+ * Before saving, a summary lists what is being switched off. Nothing is deleted by a switch.
+ */
 function FeatureSwitches() {
   const { refresh } = useAuth();
-  const { data, error, loading } = useApi('/features');
+  const { data, error, loading, reload } = useApi<{ features: Record<string, boolean>; catalog: FeatureDef[] }>('/features');
   const [f, setF] = useState<Record<string, boolean> | null>(null);
+  const [confirming, setConfirming] = useState(false);
   const { busy, run } = useAction();
   useEffect(() => { if (data && !f) setF(data.features); }, [data, f]);
   if (loading || (!f && !error)) return <Spinner />;
-  if (error || !f) return <ErrorNote>{error}</ErrorNote>;
+  if (error || !f || !data) return <ErrorNote>{error}</ErrorNote>;
+  const saved = data.features;
+  // The server's list, with the group and dependency from this screen's own copy filled in for any entry that lacks them.
+  const catalog = data.catalog.map((c): FeatureDef => {
+    const mine = FEATURES.find((x) => x.key === c.key);
+    return { ...mine, ...c, group: c.group ?? mine?.group ?? 'Team and admin options', needs: c.needs ?? mine?.needs };
+  });
+  const label = (key: string) => catalog.find((c) => c.key === key)?.label ?? key;
+  /** On only when its own switch is on and what it needs is on too. */
+  const live = (values: Record<string, boolean>, c: FeatureDef) => values[c.key] && (!c.needs || values[c.needs]);
+  const goingOff = catalog.filter((c) => live(saved, c) && !live(f, c));
+  const goingOn = catalog.filter((c) => !live(saved, c) && live(f, c));
+  const changed = catalog.some((c) => saved[c.key] !== f[c.key]);
+  const save = async () => {
+    if (await run(() => api.put('/features', f), 'Features saved')) {
+      setConfirming(false);
+      setF(null);
+      await Promise.all([reload(), refresh()]);
+    }
+  };
+  const names = (list: FeatureDef[]) => list.map((c) => (c.needs && f[c.key] && !f[c.needs] ? `${c.label} (because ${label(c.needs)} is off)` : c.label)).join(', ');
   return (
-    <Card className="max-w-2xl p-4">
-      <p className="mb-3 text-sm text-muted">Switch each feature on or off for the whole company. Then choose who can see and use it in Team → Permissions, by role or for one person. A switched-off feature is hidden and refused by the server too.</p>
-      <div className="divide-y divide-line">
-        {data.catalog.map((c: any) => (
-          <label key={c.key} className="flex cursor-pointer items-start gap-3 py-3">
-            <input type="checkbox" className="mt-1 size-4 accent-[var(--brand)]" checked={f[c.key]} onChange={(e) => setF({ ...f, [c.key]: e.target.checked })} />
-            <span className="min-w-0 flex-1">
-              <span className="block text-sm font-medium text-ink">{c.label}</span>
-              <span className="block text-[13px] text-muted">{c.hint}</span>
-            </span>
-            <Badge tone={f[c.key] ? 'green' : 'neutral'}>{f[c.key] ? 'On' : 'Off'}</Badge>
-          </label>
-        ))}
+    <div className="max-w-3xl space-y-3">
+      <p className="text-sm text-muted">Switch parts of the CRM on or off for the whole company. A part that is off is hidden from the menu and the dashboard, and the server refuses it too. No data is deleted: switching it back on brings everything back. Who can use a part that is on is still set in Team → Permissions.</p>
+      {FEATURE_GROUPS.map((group) => {
+        const rows = catalog.filter((c) => c.group === group);
+        if (!rows.length) return null;
+        return (
+          <Card key={group}>
+            <CardHeader title={group} />
+            <ul className="divide-y divide-line border-t border-line">
+              {rows.map((c) => {
+                const waiting = Boolean(c.needs && !f[c.needs]);
+                const dependants = catalog.filter((d) => d.needs === c.key);
+                return (
+                  <li key={c.key} className={cx('flex items-start gap-3 px-4 py-3', waiting && 'opacity-60')}>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-medium text-ink">{c.label}</span>
+                      <span className="block text-[13px] text-muted">{c.hint}</span>
+                      {waiting && <span className="mt-1 block text-[13px] font-medium text-warn-ink">Unavailable while {label(c.needs!)} is off. Your choice here is kept for when it comes back on.</span>}
+                      {!waiting && dependants.length > 0 && <span className="mt-1 block text-[13px] text-muted">Switching this off also hides {dependants.map((d) => d.label).join(', ')}.</span>}
+                    </span>
+                    <span className="flex shrink-0 items-center gap-2 pt-0.5">
+                      <span className="w-7 text-right text-xs font-medium text-muted">{live(f, c) ? 'On' : 'Off'}</span>
+                      <Switch checked={Boolean(f[c.key])} disabled={waiting} label={`${c.label}: ${f[c.key] ? 'on' : 'off'}`} onChange={(next) => setF({ ...f, [c.key]: next })} />
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          </Card>
+        );
+      })}
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="primary" busy={busy} disabled={!changed} onClick={() => setConfirming(true)}>Save</Button>
+        {changed && <Button variant="ghost" onClick={() => setF(saved)}>Undo changes</Button>}
+        {!changed && <span className="text-[13px] text-muted">No changes yet.</span>}
       </div>
-      <Button variant="primary" className="mt-3" busy={busy} onClick={async () => { if (await run(() => api.put('/features', f), 'Features saved')) await refresh(); }}>Save</Button>
-    </Card>
+      {confirming && (
+        <Modal title="Save feature switches?" onClose={() => setConfirming(false)}>
+          <div className="space-y-2 text-sm">
+            {goingOff.length > 0 && <p className="text-ink"><b>You are switching off:</b> {names(goingOff)}.</p>}
+            {goingOn.length > 0 && <p className="text-ink"><b>You are switching on:</b> {names(goingOn)}.</p>}
+            {!goingOff.length && !goingOn.length && <p className="text-ink">Your choices are saved. Nothing changes for anyone yet.</p>}
+            {goingOff.length > 0 && <p className="text-muted">These parts are hidden for everyone and the server refuses them. Their data is kept, and switching them back on brings everything back.</p>}
+          </div>
+          <div className="mt-4 flex justify-end gap-2">
+            <Button onClick={() => setConfirming(false)}>Go back</Button>
+            <Button variant="primary" busy={busy} onClick={save}>Save</Button>
+          </div>
+        </Modal>
+      )}
+    </div>
   );
 }
 
@@ -299,6 +359,7 @@ function LabelSettings() {
 }
 
 function Rules({ initial }: { initial: any }) {
+  const { on } = useAuth();
   const [f, setF] = useState(initial);
   const { busy, run } = useAction();
   useEffect(() => setF(initial), [initial]);
@@ -308,7 +369,8 @@ function Rules({ initial }: { initial: any }) {
       <div className="grid gap-3 sm:grid-cols-2">
         <TextField label="First response alert (minutes)" hint="Alerts the assigned person and managers." {...num('sla_minutes')} />
         <TextField label="Unit hold time (hours)" hint="Holds release automatically." {...num('hold_hours')} />
-        <TextField label="Site head discount limit (%)" hint="Above this needs admin approval." {...num('discount_limit_percent')} />
+        {/* Discount approvals switched off: the limit is hidden and kept as it is. */}
+        {on('discounts') && <TextField label="Site head discount limit (%)" hint="Above this needs admin approval." {...num('discount_limit_percent')} />}
         <div className="grid grid-cols-2 gap-3">
           <TextField label="Office opens (hour)" type="number" min="0" max="23" value={f.business_hours.start} onChange={(e) => setF({ ...f, business_hours: { ...f.business_hours, start: Number(e.target.value) } })} />
           <TextField label="Office closes (hour)" type="number" min="1" max="24" value={f.business_hours.end} onChange={(e) => setF({ ...f, business_hours: { ...f.business_hours, end: Number(e.target.value) } })} />
@@ -985,12 +1047,14 @@ function CallsAndAi({ onSaved, openConnections }: { onSaved: () => void; openCon
 }
 
 export default function Settings() {
-  const [tab, setTab] = useState<(typeof TABS)[number] | null>(null);
+  // ?tab=Features opens that tab, for example from the "switched off" page.
+  const [params] = useSearchParams();
+  const [tab, setTab] = useState<(typeof TABS)[number] | null>(() => TABS.find((t) => t === params.get('tab')) ?? null);
   const { data, error, loading, reload } = useApi('/settings');
   if (loading) return <Spinner />;
   if (error || !data) return <Page><ErrorNote>{error}</ErrorNote></Page>;
   const tabs = TABS.filter((t) => !['Features', 'Mobile app'].includes(t) || data.is_admin); // Administrators only.
-  const current = tab ?? tabs[0];
+  const current = tab && tabs.includes(tab) ? tab : tabs[0];
   return (
     <Page>
       <PageHeader title="Settings" />

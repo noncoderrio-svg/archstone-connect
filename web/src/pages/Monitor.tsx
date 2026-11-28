@@ -269,6 +269,7 @@ function Numbers({ onView }: { onView: (id: number) => void }) {
 }
 
 function Live() {
+  const { on } = useAuth();
   const { data, error } = useApi('/monitor', ['leads', 'inbox', 'campaigns']);
   const { f, set, clear, activeCount } = useFilters(['q', 'role', 'online'] as const);
   if (error) return <ErrorNote>{error}</ErrorNote>;
@@ -287,7 +288,7 @@ function Live() {
         <Stat label="Unanswered chats" value={totals.unanswered} tone={totals.unanswered ? 'alert' : undefined} />
         <Stat label="Failed today" value={totals.failed} tone={totals.failed ? 'alert' : undefined} />
       </div>
-      {!!pending_broadcasts.length && (
+      {!!pending_broadcasts.length && on('campaigns') && (
         <div className="mb-4"><Notice>{pending_broadcasts.length} broadcast{pending_broadcasts.length > 1 ? 's' : ''} waiting for approval. <Link to="/campaigns" className="underline">Review</Link></Notice></div>
       )}
       <FilterBar search={<SearchBox placeholder="Search staff or number" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={staff.length} total={data.staff.length} noun="staff">

@@ -56,7 +56,7 @@ export function Attachment({ m }: { m: any }) {
 function Thread({ leadId }: { leadId: number }) {
   // On a phone, notes fold away so the messages keep the screen.
   const [showExtras, setShowExtras] = useState(false);
-  const { aiEnabled, can, demoMode, whatsappLive, user } = useAuth();
+  const { aiEnabled, can, on, demoMode, whatsappLive, user } = useAuth();
   const { data, error, loading, reload } = useApi(`/inbox/${leadId}`, ['inbox']);
   const [text, setText] = useState('');
   const [simulate, setSimulate] = useState('');
@@ -185,7 +185,7 @@ function Thread({ leadId }: { leadId: number }) {
                   </>
                 )}
                 <Button size="sm" onClick={() => setPicking(true)}>Template</Button>
-                <Button size="sm" onClick={() => setAttaching(true)}><Paperclip size={14} /><span className="max-sm:hidden">Send file</span><span className="sm:hidden">File</span></Button>
+                {on('files') && <Button size="sm" onClick={() => setAttaching(true)}><Paperclip size={14} /><span className="max-sm:hidden">Send file</span><span className="sm:hidden">File</span></Button>}
                 <Button size="sm" className="sm:hidden" aria-expanded={showExtras} onClick={() => setShowExtras((v) => !v)}><StickyNote size={14} />Note</Button>
                 <Button variant="whatsapp" className="ml-auto" busy={busy} disabled={!text.trim()} onClick={send}><Send size={15} />Send</Button>
               </div>

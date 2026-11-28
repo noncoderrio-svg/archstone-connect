@@ -1,11 +1,14 @@
 // Company switches, duty (weekly offs, shifts, absences) and KYC number handling.
 import { createHmac, randomBytes } from 'node:crypto';
-import { FEATURE_DEFAULTS, type FeatureKey, type FeatureSwitches } from '../../shared/domain.ts';
+import { FEATURE_DEFAULTS, effectiveFeatures, type FeatureKey, type FeatureSwitches } from '../../shared/domain.ts';
 import { HttpError } from '../auth.ts';
 import { all, get, getSetting, setSetting } from '../db.ts';
 
 // ---------- Feature switches ----------
-export const features = (): FeatureSwitches => ({ ...FEATURE_DEFAULTS, ...getSetting<Partial<FeatureSwitches>>('features', {}) });
+/** What the admin saved. A switch added since then takes its default. */
+export const savedFeatures = (): FeatureSwitches => ({ ...FEATURE_DEFAULTS, ...getSetting<Partial<FeatureSwitches>>('features', {}) });
+/** What is really on: a switch is off while what it needs is off (Payment follow-up needs Bookings). */
+export const features = (): FeatureSwitches => effectiveFeatures(savedFeatures());
 export const featureOn = (key: FeatureKey) => features()[key];
 export function assertFeature(key: FeatureKey) {
   if (!featureOn(key)) throw new HttpError(404, 'This feature is switched off by the administrator.');

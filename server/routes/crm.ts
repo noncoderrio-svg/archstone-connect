@@ -213,12 +213,13 @@ crm.get('/leads/:id', (req, res) => {
        FROM calls c JOIN users u ON u.id = c.user_id WHERE c.lead_id = ? ORDER BY c.id DESC LIMIT 20`,
       lead.id,
     ),
-    documents: isViewOnly(req.user.role) ? [] : all(
+    // A part switched off in Settings → Features is left out here. Its data stays.
+    documents: isViewOnly(req.user.role) || !featureOn('kyc_docs') ? [] : all(
       `SELECT d.id, d.type, d.filename, d.size, d.status, d.drive_file_id != '' AS in_drive, d.created_at, u.name AS uploaded_by_name
        FROM documents d LEFT JOIN users u ON u.id = d.uploaded_by WHERE d.lead_id = ? ORDER BY d.id DESC`,
       lead.id,
     ),
-    booking: get(`SELECT id, status FROM bookings WHERE lead_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1`, lead.id) ?? null,
+    booking: featureOn('bookings') ? get(`SELECT id, status FROM bookings WHERE lead_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1`, lead.id) ?? null : null,
     timeline: all(
       `SELECT a.id, a.type, a.title, a.body, a.created_at, u.name AS actor FROM activities a LEFT JOIN users u ON u.id = a.actor_id
        WHERE a.lead_id = ? AND a.hidden_at IS NULL AND (a.type != 'manager_note' OR ?) ORDER BY a.id DESC LIMIT 200`,
@@ -228,12 +229,12 @@ crm.get('/leads/:id', (req, res) => {
       `SELECT t.*, u.name AS owner_name FROM tasks t JOIN users u ON u.id = t.owner_id WHERE t.lead_id = ? ORDER BY t.completed_at IS NOT NULL, t.due_at`,
       lead.id,
     ),
-    visits: all(
+    visits: !featureOn('visits') ? [] : all(
       `SELECT v.id, v.scheduled_at, v.status, v.rating, v.feedback, v.pickup, p.name AS project_name FROM site_visits v
        JOIN projects p ON p.id = v.project_id WHERE v.lead_id = ? ORDER BY v.scheduled_at DESC`,
       lead.id,
     ),
-    approvals: all('SELECT * FROM approvals WHERE lead_id = ? ORDER BY id DESC', lead.id),
+    approvals: !featureOn('approvals') ? [] : all(`SELECT * FROM approvals WHERE lead_id = ? ${featureOn('discounts') ? '' : `AND type != 'discount'`} ORDER BY id DESC`, lead.id),
   });
 });
 

@@ -14,7 +14,7 @@ import { alertRules, quietStatus } from '../services/alerts.ts';
 import { writeBackup } from '../services/backup.ts';
 import { connectionList, saveConnection } from '../services/connections.ts';
 import { AI_CHOICES, aiChoice, pickAi } from '../services/aiChoice.ts';
-import { features } from '../services/workplace.ts';
+import { featureOn, features } from '../services/workplace.ts';
 import { dataDir } from '../services/secrets.ts';
 import { audit, leadScope, subscribe } from '../services/core.ts';
 import {
@@ -176,7 +176,8 @@ admin.get('/dashboard', (req, res) => {
       ...scope.params, type, today,
     )!.n;
 
-  const visitsToday = all(
+  // A part switched off in Settings → Features gives the dashboard nothing to show for it.
+  const visitsToday = !featureOn('visits') ? [] : all(
     `SELECT v.id, v.lead_id, v.scheduled_at, v.status, l.name AS lead_name, p.name AS project_name, h.name AS host_name
      FROM site_visits v JOIN leads l ON l.id = v.lead_id JOIN projects p ON p.id = v.project_id LEFT JOIN users h ON h.id = v.host_id
      WHERE ${scope.sql} AND date(v.scheduled_at) = date(?) ORDER BY v.scheduled_at`,
@@ -235,7 +236,7 @@ admin.get('/dashboard', (req, res) => {
   const topTele = user.role === 'admin' ? topTelecallers(null) : user.role === 'site_head' ? topTelecallers(user.project_ids) : null;
 
   // Admin only: the newest bookings, each with an erase button on the dashboard.
-  const latestBookings = user.role === 'admin'
+  const latestBookings = user.role === 'admin' && featureOn('bookings')
     ? all(
         `SELECT b.id, b.status, b.amount_lakhs, b.created_at, l.id AS lead_id, l.name AS lead_name, u.tower, u.number AS unit_number, p.name AS project_name
          FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id
@@ -286,7 +287,7 @@ admin.get('/dashboard', (req, res) => {
         `SELECT COUNT(*) n FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE ${scope.sql} AND t.completed_at IS NULL AND t.due_at < ?`,
         ...scope.params, now,
       )!.n,
-      pendingApprovals: get<{ n: number }>(
+      pendingApprovals: !featureOn('approvals') ? 0 : get<{ n: number }>(
         `SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${scope.sql} AND a.status = 'pending'`,
         ...scope.params,
       )!.n,

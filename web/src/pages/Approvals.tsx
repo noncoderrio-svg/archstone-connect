@@ -9,7 +9,7 @@ import { useAuth } from '../lib/auth.tsx';
 import { dateTime, lakhs } from '../lib/format.ts';
 
 export default function Approvals() {
-  const { can, user } = useAuth();
+  const { can, on, user } = useAuth();
   const { data, error, loading, reload } = useApi('/approvals', ['approvals']);
   const { busy, run } = useAction();
   const [deleting, setDeleting] = useState<any>(null);
@@ -28,7 +28,8 @@ export default function Approvals() {
   };
   return (
     <Page>
-      <PageHeader title="Approvals" subtitle={review ? 'Bookings and discounts waiting for your decision' : 'Your booking and discount requests'} />
+      {/* The server already leaves discount requests out while Discount approvals is switched off. */}
+      <PageHeader title="Approvals" subtitle={on('discounts') ? (review ? 'Bookings and discounts waiting for your decision' : 'Your booking and discount requests') : (review ? 'Bookings waiting for your decision' : 'Your booking requests')} />
       <FilterBar search={<SearchBox placeholder="Search customer, project or unit" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={rows.length} total={data.approvals.length} noun="requests">
         <DatePill label="Requested" preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => set({ date, from, to })} />
         <FilterPill label="Status" value={f.status} options={optionsFrom<any>(data.approvals, (a) => a.status)} onChange={(status) => set({ status })} />

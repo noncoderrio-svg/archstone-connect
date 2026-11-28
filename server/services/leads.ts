@@ -3,7 +3,7 @@ import { all, get, getSetting, nowIso, run, tx } from '../db.ts';
 import { alertUser } from './alerts.ts';
 import { broadcast, normalizePhone, notify } from './core.ts';
 import { matchRoute, nextFromRoute } from './routing.ts';
-import { assignmentExclusions } from './workplace.ts';
+import { assignmentExclusions, featureOn } from './workplace.ts';
 import { runWorkflows } from './workflows.ts';
 
 export interface LeadInput {
@@ -119,7 +119,8 @@ export function ingestLead(input: LeadInput, actorId: number | null = null, opti
     }
 
     // A campaign mapping decides first. Anything unmapped falls back to the usual routing.
-    const route = input.owner_id ? undefined : matchRoute(input);
+    // Lead routing switched off: its rules are skipped and the lead is shared out the usual way. The rules are kept.
+    const route = input.owner_id || !featureOn('routing') ? undefined : matchRoute(input);
     const routed = route ? nextFromRoute(route) : null;
     const projectId = input.project_id ?? route?.project_id ?? null;
     const telecaller = input.owner_id || routed ? undefined : nextTelecaller(projectId);

@@ -14,6 +14,7 @@ import { clauseSql, leadFilters, leadSort } from '../services/filters.ts';
 import { nextBestAction } from '../services/insight.ts';
 import { buildReport, currentMonth, leadsWorkbook, readWorkbook, reportPdf, reportWorkbook, targetProgress } from '../services/reports.ts';
 import { windowOpen } from '../services/whatsapp.ts';
+import { featureOn } from '../services/workplace.ts';
 
 export const insights = Router();
 
@@ -83,7 +84,7 @@ function briefList(userId: number, userScope: ReturnType<typeof leadScope>): { t
     const waiting = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.first_response_at IS NULL AND l.stage = 'Not Contacted'`, ...userScope.params);
     if (waiting) items.push(`${waiting} lead${waiting > 1 ? 's are' : ' is'} still waiting for a first response.`, waitingLink);
     const approvals = count(`SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${userScope.sql} AND a.status = 'pending'`, ...userScope.params);
-    if (approvals) items.push(`Review ${approvals} pending approval${approvals > 1 ? 's' : ''}.`, '/approvals?status=pending');
+    if (approvals && featureOn('approvals')) items.push(`Review ${approvals} pending approval${approvals > 1 ? 's' : ''}.`, '/approvals?status=pending');
     const unanswered = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.unread_count > 0`, ...userScope.params);
     if (unanswered) items.push(`${unanswered} WhatsApp chat${unanswered > 1 ? 's are' : ' is'} unanswered across the team.`, '/inbox?view=unread');
   }
@@ -94,7 +95,7 @@ function briefList(userId: number, userScope: ReturnType<typeof leadScope>): { t
   const unread = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.unread_count > 0`, ...userScope.params, userId);
   if (unread) items.push(`Reply to ${unread} WhatsApp conversation${unread > 1 ? 's' : ''}.`, '/inbox?view=unread');
   const visits = count(`SELECT COUNT(*) n FROM site_visits v WHERE v.host_id = ? AND v.status IN ('Scheduled','Confirmed') AND date(v.scheduled_at) = date(?)`, userId, now);
-  if (visits) items.push(`Prepare for ${visits} site visit${visits > 1 ? 's' : ''} today.`, '/visits?view=list&date=today');
+  if (visits && featureOn('visits')) items.push(`Prepare for ${visits} site visit${visits > 1 ? 's' : ''} today.`, '/visits?view=list&date=today');
   const hot = all<{ name: string }>(
     `SELECT l.name FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.temperature = 'Hot' AND l.stage NOT IN ('Booked','Lost') ORDER BY l.score DESC LIMIT 3`,
     ...userScope.params, userId,
@@ -161,7 +162,8 @@ insights.get('/calendar', (req, res) => {
      WHERE ${scope.sql} ${mine} AND t.completed_at IS NULL AND t.type != 'Site Visit' AND t.due_at BETWEEN ? AND ?`,
     ...scope.params, ...(mine ? [req.user.id] : []), `${q.from} 00:00:00`, `${q.to} 23:59:59`,
   );
-  const visits = all(
+  // Site visits switched off: the calendar shows follow-ups only.
+  const visits = !featureOn('visits') ? [] : all(
     `SELECT v.id, v.lead_id, 'Site visit' AS title, v.scheduled_at AS at, l.name AS lead_name, p.name AS owner, 'visit' AS kind
      FROM site_visits v JOIN leads l ON l.id = v.lead_id JOIN projects p ON p.id = v.project_id
      WHERE ${scope.sql} AND v.status IN ('Scheduled','Confirmed','Checked In') AND v.scheduled_at BETWEEN ? AND ?`,

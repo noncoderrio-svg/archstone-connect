@@ -88,7 +88,7 @@ function Hero({ greeting, name, role, numbers, score, scoreTo, waiting, onAddLea
   greeting: string; name: string; role: string; numbers: { label: string; value: number; to?: string }[];
   score: number | null; scoreTo?: string; waiting: number; onAddLead?: () => void;
 }) {
-  const { can } = useAuth();
+  const { can, on } = useAuth();
   const canOpen = useCanOpen();
   const date = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' });
   const action = 'btn inline-flex h-10 items-center gap-1.5 rounded-xl bg-white/15 px-3.5 text-sm font-medium whitespace-nowrap text-white ring-1 ring-white/25 hover:bg-white/25 max-sm:h-11';
@@ -100,7 +100,7 @@ function Hero({ greeting, name, role, numbers, score, scoreTo, waiting, onAddLea
       <div className="flex items-start justify-between gap-4">
         <div className="min-w-0">
           <p className="text-[13px] font-medium text-white/80">
-            <Link to="/calendar" className="rounded underline-offset-2 hover:text-white hover:underline" title="Open the calendar">{date}</Link> · {ROLE_LABELS[role as keyof typeof ROLE_LABELS]}
+            {canOpen('/calendar') ? <Link to="/calendar" className="rounded underline-offset-2 hover:text-white hover:underline" title="Open the calendar">{date}</Link> : date} · {ROLE_LABELS[role as keyof typeof ROLE_LABELS]}
           </p>
           <h1 className="mt-0.5 font-display text-[28px] leading-tight font-semibold tracking-[-0.01em] text-white sm:text-[34px]">{greeting}, {name}</h1>
         </div>
@@ -127,9 +127,9 @@ function Hero({ greeting, name, role, numbers, score, scoreTo, waiting, onAddLea
         {works && canOpen('/dial') && <Link to="/dial?start=1" className={main}><Phone size={15} />Start calling{waiting > 0 ? ` · ${waiting} waiting` : ''}</Link>}
         {onAddLead && <button type="button" className={action} onClick={onAddLead}><Plus size={15} />Add lead</button>}
         {works && <Link to="/followups" className={action}><AlarmClock size={15} />Follow-ups</Link>}
-        {can('payment.followup') && <Link to="/payments" className={action}><Wallet size={15} />Payment follow-up</Link>}
-        {can('partner.manage') && <Link to="/partners" className={action}><Handshake size={15} />Partners</Link>}
-        {can('ai.use') && <button type="button" className={action} onClick={() => openAssistant('Give me a plan for today based on my priorities.')}><Sparkles size={15} />Plan my day</button>}
+        {canOpen('/payments') && <Link to="/payments" className={action}><Wallet size={15} />Payment follow-up</Link>}
+        {canOpen('/partners') && <Link to="/partners" className={action}><Handshake size={15} />Partners</Link>}
+        {on('ai') && can('ai.use') && <button type="button" className={action} onClick={() => openAssistant('Give me a plan for today based on my priorities.')}><Sparkles size={15} />Plan my day</button>}
       </div>
     </section>
   );
@@ -328,7 +328,7 @@ function LeadSources({ channels, sources, leadsTo, className }: { channels: any[
 }
 
 export default function Dashboard() {
-  const { user, can } = useAuth();
+  const { user, can, on } = useAuth();
   const canOpen = useCanOpen();
   const [adding, setAdding] = useState(false);
   const { f, set, clear, activeCount } = useFilters(['date', 'from', 'to', 'project', 'owner'] as const);
@@ -343,11 +343,11 @@ export default function Dashboard() {
   const { data: brief } = useApi('/brief', ['leads', 'visits', 'inbox']);
   const { data: projects } = useApi(manager ? '/projects' : null);
   const { data: directory } = useApi(manager ? '/directory' : null);
-  const showTeamPerformance = isManager(user!.role);
+  const showTeamPerformance = isManager(user!.role) && on('performance');
   const { data: performance, loading: perfLoading } = useApi(showTeamPerformance ? `/performance?${query}` : null, ['leads']);
   const { data: summary } = useApi('/followups/summary', ['leads', 'notifications']);
   const { data: bookings } = useApi(canOpen('/bookings') ? '/bookings' : null, ['bookings']);
-  const { data: payments } = useApi(user!.role === 'payment_followup' && can('payment.followup') ? '/payments/dashboard' : null, ['bookings']);
+  const { data: payments } = useApi(user!.role === 'payment_followup' && canOpen('/payments') ? '/payments/dashboard' : null, ['bookings']);
   const { data: marketing } = useApi(canOpen('/marketing') ? '/marketing/team' : null, ['marketing']);
   if (loading && !data) return <Spinner />;
   if (error || !data) return <Page><ErrorNote onRetry={() => void reload()}>{error || 'The dashboard could not load.'}</ErrorNote></Page>;
@@ -383,9 +383,9 @@ export default function Dashboard() {
     'Awaiting first response': waitingTo,
     'Unread WhatsApp': '/inbox?view=unread',
     'Unassigned leads': '/leads?owner=none',
-    'Visits to confirm today': '/visits?view=list&date=today&attention=confirm',
-    'Visits running late': '/visits?view=list&date=today&attention=late',
-    'Site visits today': '/visits?view=list&date=today',
+    'Visits to confirm today': open('/visits?view=list&date=today&attention=confirm'),
+    'Visits running late': open('/visits?view=list&date=today&attention=late'),
+    'Site visits today': open('/visits?view=list&date=today'),
     'Approvals waiting': open('/approvals?status=pending'),
     'Ad approvals': open('/marketing?tab=approvals'),
     'Team missed follow-ups': open(scoped('/performance?sort=missed')),
@@ -403,7 +403,8 @@ export default function Dashboard() {
 
   // ---------- The four main numbers for this role ----------
   type Kpi = { label: string; value: any; hint?: string; alert?: boolean; spark?: number[]; delta?: { value: number; label: string } };
-  const kpis: Kpi[] = (STATS[role] ?? STATS.default)(s);
+  // A tile for a part switched off in Settings → Features is left out.
+  const kpis: Kpi[] = (STATS[role] ?? STATS.default)(s).filter((k) => k.label !== 'Approvals waiting' || on('approvals'));
   if (role === 'payment_followup' && payments) {
     const project = payments.projects?.length > 1 ? payments.projects.find((p: any) => p.id === payments.project_id)?.name : undefined;
     kpis.push(
@@ -433,7 +434,7 @@ export default function Dashboard() {
         { label: 'Calls today', value: s.callsToday },
         { label: 'Site visits today', value: data.visitsToday.length },
         { label: 'Overdue follow-ups', value: s.overdueTasks },
-      ]).filter((n) => !kpiLabels.has(n.label)).map((n) => ({ ...n, to: DEST[n.label] }));
+      ]).filter((n) => !kpiLabels.has(n.label) && (n.label !== 'Site visits today' || on('visits'))).map((n) => ({ ...n, to: DEST[n.label] }));
 
   // ---------- Needs you now ----------
   const visits: any[] = data.visitsToday;
@@ -444,9 +445,9 @@ export default function Dashboard() {
     [role === 'telecaller' ? 'Awaiting first call' : 'Awaiting first response', s.awaitingResponse, role !== 'payment_followup', 'New leads nobody has called yet.', 'brand'],
     ['Unread WhatsApp', s.unread, true, 'Customers waiting for a reply.', 'brand'],
     ['Unassigned leads', s.unassigned, can('lead.reassign'), 'No owner yet. Assign them.', 'warn'],
-    ['Visits to confirm today', visits.filter((v) => visitToConfirm(v.status, v.scheduled_at)).length, true, 'The customer has not confirmed yet.', 'warn'],
-    ['Visits running late', visits.filter((v) => visitLate(v.status, v.scheduled_at)).length, true, 'The customer has not arrived.', 'danger'],
-    ['Approvals waiting', s.pendingApprovals, can('approval.review'), 'Bookings and discounts waiting for your decision.', 'warn'],
+    ['Visits to confirm today', visits.filter((v) => visitToConfirm(v.status, v.scheduled_at)).length, on('visits'), 'The customer has not confirmed yet.', 'warn'],
+    ['Visits running late', visits.filter((v) => visitLate(v.status, v.scheduled_at)).length, on('visits'), 'The customer has not arrived.', 'danger'],
+    ['Approvals waiting', s.pendingApprovals, can('approval.review') && on('approvals'), on('discounts') ? 'Bookings and discounts waiting for your decision.' : 'Bookings waiting for your decision.', 'warn'],
     ['Ad approvals', marketing?.pending ?? 0, canOpen('/marketing'), 'Ads waiting for your go-ahead.', 'warn'],
     ['Team missed follow-ups', performance?.totals.missed ?? 0, manager, 'Missed by your team in this period.', 'danger'],
   ] as [string, number, boolean, string, Tone][])
@@ -501,7 +502,7 @@ export default function Dashboard() {
       ),
     },
     {
-      key: 'visits', span: 4, show: true, render: (cls) => (
+      key: 'visits', span: 4, show: on('visits'), render: (cls) => (
         <Card className={cls}>
           <CardHeader title="Today's site visits" icon={<CalendarCheck size={16} />} count={visits.length || undefined} more={{ to: '/visits?view=list&date=today', label: 'View all' }} />
           {!visits.length && <Empty title="No visits today" art="calendar" />}
@@ -546,15 +547,15 @@ export default function Dashboard() {
               <span className="text-[13px] text-body">Active bookings</span>
               <span className="flex items-center gap-2"><span className="num text-xl font-semibold text-ink"><CountUp value={activeBookings.length} /></span><ArrowRight size={14} className="tile-go text-muted" aria-hidden="true" /></span>
             </Link>
-            <Link to="/bookings?status=active&sort=balance" className="tile-row block rounded-xl px-2 py-2 hover:bg-surface-2">
+            {on('payments') && <Link to="/bookings?status=active&sort=balance" className="tile-row block rounded-xl px-2 py-2 hover:bg-surface-2">
               <span className="mb-1.5 flex items-baseline justify-between gap-2 text-[13px]"><span className="text-body">Collected so far</span><span className="num font-semibold text-ink">{collectedPct}%</span></span>
               <Progress value={collectedPct} tone="ok" label={`Collected ${collectedPct}% of the booked amount`} />
               <span className="num mt-1 block text-xs text-muted">{lakhs(sum('collected_lakhs'))} of {lakhs(sum('amount_lakhs'))}</span>
-            </Link>
-            <Link to="/bookings?payment=overdue" className={cx(ROW, 'justify-between')}>
+            </Link>}
+            {on('payments') && <Link to="/bookings?payment=overdue" className={cx(ROW, 'justify-between')}>
               <span className="flex items-center gap-2 text-[13px] text-body"><StatusDot tone={withOverdue ? 'danger' : 'ok'} />With overdue payments</span>
               <span className="flex items-center gap-2"><span className={cx('num text-xl font-semibold', withOverdue ? 'text-danger' : 'text-ink')}><CountUp value={withOverdue} /></span><ArrowRight size={14} className="tile-go text-muted" aria-hidden="true" /></span>
-            </Link>
+            </Link>}
           </div>
         </Card>
       ),
@@ -627,7 +628,7 @@ export default function Dashboard() {
               const cells: [string, number, string | undefined][] = [
                 ['Leads', u.leads, `/leads?owner=${u.id}`],
                 ['Calls today', u.calls_today, canPerf ? `/performance?owner=${u.id}&date=today` : undefined],
-                ['Visits', u.visits_month, `/visits?view=list&host=${encodeURIComponent(u.name)}&date=this_month`],
+                ['Visits', u.visits_month, open(`/visits?view=list&host=${encodeURIComponent(u.name)}&date=this_month`)],
                 ['Booked', u.booked_month, `/leads?owner=${u.id}&stage=Booked`],
               ];
               return (

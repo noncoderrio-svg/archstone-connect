@@ -299,17 +299,72 @@ export const CALL_TASK_TYPES = ['Call back', 'Site Visit', 'Send documents', 'Wh
 /**
  * Features an admin switches on or off for the whole company in Settings → Features.
  * Who may see and use each one is then set on the Permissions screen.
+ * Switching one off hides it and blocks it on the server. No data is ever deleted, and switching it back on brings it back as it was.
+ * Dashboard, Leads, Follow-ups, WhatsApp Inbox, Team, Settings and Account have no switch: they are the core of the CRM.
  */
-export const FEATURES = [
-  { key: 'bulletin', label: 'Bulletin bar', hint: 'Scrolling messages under the top bar: targets, launches, offers, birthdays.', default: true },
-  { key: 'duty', label: 'Weekly offs, shifts and duty-aware assignment', hint: 'New leads go only to people on duty today. Absent people can hand their follow-ups to a teammate.', default: false },
-  { key: 'app', label: 'Mobile app download', hint: 'The /app download page with a QR code, and a download button on the sign-in page. Upload the app in Settings → Mobile app.', default: true },
-  { key: 'kyc', label: 'KYC number checks', hint: 'Aadhaar is checked and kept as the last 4 digits only. PAN is format-checked. Who opens a lead or a document is logged.', default: true },
-  { key: 'marketing', label: 'AI marketing team', hint: 'Eight AI agents that plan Meta campaigns, write ads, read results and report. Nothing reaches Meta or spends money without an approval.', default: false },
+export const FEATURE_GROUPS = ['Sales', 'Money', 'Growth', 'Calls and AI', 'Team and admin options'] as const;
+export type FeatureGroup = (typeof FEATURE_GROUPS)[number];
+const FEATURE_LIST = [
+  // Sales
+  { key: 'visits', group: 'Sales', label: 'Site visits', hint: 'The Site Visits page, booking a visit from a lead, check-in and visit reminders to customers.', default: true },
+  { key: 'calendar', group: 'Sales', label: 'Calendar', hint: 'The Calendar page with follow-ups and site visits by day.', default: true },
+  { key: 'projects', group: 'Sales', label: 'Projects and units', hint: 'The Projects & Units page, flat holds, matching flats on a lead and the cost sheet. Project names stay on leads.', default: true },
+  { key: 'files', group: 'Sales', label: 'Property files', hint: 'The Property Files library of brochures and price lists, and sending them from the WhatsApp inbox.', default: true },
+  { key: 'approvals', group: 'Sales', label: 'Approvals', hint: 'The Approvals page where managers approve booking requests.', default: true },
+  { key: 'kyc_docs', group: 'Sales', label: 'KYC documents', hint: 'The "KYC and documents" card on the lead page: upload and open PAN, Aadhaar and other files.', default: true },
+  { key: 'kyc', group: 'Sales', label: 'KYC number checks', hint: 'PAN and Aadhaar numbers on the lead page. Aadhaar is checked and kept as the last 4 digits only. PAN is format-checked. Who opens a lead or a document is logged.', default: true },
+  // Money
+  { key: 'bookings', group: 'Money', label: 'Bookings', hint: 'The Bookings page, booking a flat, handover stages and the buyer page link.', default: true },
+  { key: 'payments', group: 'Money', label: 'Payment follow-up', hint: 'The Payment Follow-up page, payment schedules on bookings, recording payments and payment reminders.', default: true, needs: 'bookings' },
+  { key: 'discounts', group: 'Money', label: 'Discount approvals', hint: 'Asking for a discount on a lead or cost sheet, discount approvals and the discount limit. Discounts already approved stay on their bookings.', default: true },
+  // Growth
+  { key: 'partners', group: 'Growth', label: 'Channel partners', hint: 'The Channel Partners page, partner leads and commissions.', default: true },
+  { key: 'campaigns', group: 'Growth', label: 'Broadcasts', hint: 'The Broadcasts page for WhatsApp campaigns, and scheduled broadcasts.', default: true },
+  { key: 'routing', group: 'Growth', label: 'Lead routing', hint: 'The Lead Routing page and its rules. When off, new leads are shared out the usual way. Leads still come in.', default: true },
+  { key: 'redevelopment', group: 'Growth', label: 'Redevelopment', hint: 'The Redevelopment page for society redevelopment deals.', default: true },
+  { key: 'marketing', group: 'Growth', label: 'AI marketing team', hint: 'Eight AI agents that plan Meta campaigns, write ads, read results and report. Nothing reaches Meta or spends money without an approval.', default: false },
+  // Calls and AI
+  { key: 'dialer', group: 'Calls and AI', label: 'Calling', hint: 'The Calling page with call lists and the next person to call.', default: true },
+  { key: 'calls', group: 'Calls and AI', label: 'Calls and recordings', hint: 'The Calls page, call history and recordings on leads, and call AI. Company phones keep sending calls, so nothing is lost.', default: true },
+  { key: 'ai', group: 'Calls and AI', label: 'AI assistant', hint: 'The floating AI assistant and the AI buttons, such as Plan my day, AI draft and AI summary.', default: true },
+  // Team and admin options
+  { key: 'performance', group: 'Team and admin options', label: 'Performance', hint: 'The Performance page with follow-up and call results per person.', default: true },
+  { key: 'reports', group: 'Team and admin options', label: 'Reports', hint: 'The Reports page, report downloads and scheduled report emails.', default: true },
+  { key: 'monitor', group: 'Team and admin options', label: 'Monitor', hint: 'The Monitor page for reading every WhatsApp number\'s chats.', default: true },
+  { key: 'bulletin', group: 'Team and admin options', label: 'Bulletin bar', hint: 'Scrolling messages under the top bar: targets, launches, offers, birthdays.', default: true },
+  { key: 'duty', group: 'Team and admin options', label: 'Weekly offs, shifts and duty-aware assignment', hint: 'New leads go only to people on duty today. Absent people can hand their follow-ups to a teammate.', default: false },
+  { key: 'app', group: 'Team and admin options', label: 'Mobile app download', hint: 'The /app download page with a QR code, and a download button on the sign-in page. Upload the app in Settings → Mobile app.', default: true },
 ] as const;
-export type FeatureKey = (typeof FEATURES)[number]['key'];
+export type FeatureKey = (typeof FEATURE_LIST)[number]['key'];
+/** `needs`: this switch only works while that one is on. Payment follow-up needs Bookings, because payments belong to bookings. */
+export interface FeatureDef { key: FeatureKey; group: FeatureGroup; label: string; hint: string; default: boolean; needs?: FeatureKey }
+export const FEATURES: readonly FeatureDef[] = FEATURE_LIST;
 export type FeatureSwitches = Record<FeatureKey, boolean>;
 export const FEATURE_DEFAULTS = Object.fromEntries(FEATURES.map((f) => [f.key, f.default])) as FeatureSwitches;
+/** What is really on: a switch whose `needs` is off counts as off, while its own saved value is kept for when that comes back on. */
+export function effectiveFeatures(saved: FeatureSwitches): FeatureSwitches {
+  const out = { ...saved };
+  for (const f of FEATURES) if (f.needs && !saved[f.needs]) out[f.key] = false;
+  return out;
+}
+/** Permissions that only make sense inside one switchable part. The screens treat them as not granted while that part is off. */
+export const ACTION_FEATURE: Partial<Record<Action, FeatureKey>> = {
+  'visit.checkin': 'visits',
+  'approval.review': 'approvals',
+  'payment.record': 'payments',
+  'payment.followup': 'payments',
+  'partner.manage': 'partners',
+  'redevelopment.manage': 'redevelopment',
+  'recording.listen': 'calls',
+  'recording.download': 'calls',
+  'recording.manage': 'calls',
+  'calls.monitor': 'calls',
+  'calls.delete': 'calls',
+  'media.manage': 'files',
+  'ai.use': 'ai',
+  'marketing.use': 'marketing',
+  'marketing.approve': 'marketing',
+};
 
 export const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'] as const;
 

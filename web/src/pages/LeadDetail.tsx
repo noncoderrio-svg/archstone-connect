@@ -119,7 +119,7 @@ function BookingModal({ lead, onClose }: { lead: any; onClose: () => void }) {
   const [f, setF] = useState({ unit_id: '', amount: '', discount: '0', note: '' });
   const { busy, run } = useAction();
   const toast = useToast();
-  const { user } = useAuth();
+  const { user, on } = useAuth();
   const units = data?.units.filter((u: any) => !u.pending_booking && (u.status === 'Available' || (u.status === 'Hold' && u.lead_id === lead.id))) ?? [];
   const pick = (unitId: string) => {
     const u = units.find((x: any) => String(x.id) === unitId);
@@ -139,9 +139,10 @@ function BookingModal({ lead, onClose }: { lead: any; onClose: () => void }) {
             <option value="">{units.length ? 'Choose an available unit' : 'No units available'}</option>
             {units.map((u: any) => <option key={u.id} value={u.id}>Tower {u.tower} · {u.number} · {u.configuration} · {lakhs(u.price_lakhs)}</option>)}
           </SelectField>
-          <div className="grid grid-cols-2 gap-3">
+          <div className={on('discounts') ? 'grid grid-cols-2 gap-3' : ''}>
             <TextField label="Amount (₹ Lakhs)" type="number" step="0.01" min="1" required value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} />
-            <TextField label="Discount (%)" type="number" step="0.1" min="0" max="50" value={f.discount} onChange={(e) => setF({ ...f, discount: e.target.value })} />
+            {/* Discount approvals switched off: no discount can be asked for. */}
+            {on('discounts') && <TextField label="Discount (%)" type="number" step="0.1" min="0" max="50" value={f.discount} onChange={(e) => setF({ ...f, discount: e.target.value })} />}
           </div>
           <TextareaField label="Note for approver" value={f.note} onChange={(e) => setF({ ...f, note: e.target.value })} />
           <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" busy={busy}>{user!.role === 'admin' ? 'Book now' : 'Send for approval'}</Button></div>
@@ -216,6 +217,7 @@ function CostSheetModal({ lead, onClose }: { lead: any; onClose: () => void }) {
   const { data } = useApi(lead.project_id ? `/projects/${lead.project_id}/units` : null);
   const [unit, setUnit] = useState('');
   const [discount, setDiscount] = useState('0');
+  const { on } = useAuth();
   const units = data?.units.filter((u: any) => u.price_lakhs && !['Booked', 'Sold'].includes(u.status)) ?? [];
   return (
     <Modal title="Create cost sheet" onClose={onClose}>
@@ -225,10 +227,10 @@ function CostSheetModal({ lead, onClose }: { lead: any; onClose: () => void }) {
             <option value="">{units.length ? 'Choose a unit' : 'No priced units available'}</option>
             {units.map((u: any) => <option key={u.id} value={u.id}>Tower {u.tower} · {u.number} · {u.configuration} · {lakhs(u.price_lakhs)}</option>)}
           </SelectField>
-          <TextField label="Discount (%)" type="number" min="0" max="50" step="0.1" value={discount} onChange={(e) => setDiscount(e.target.value)} />
+          {on('discounts') && <TextField label="Discount (%)" type="number" min="0" max="50" step="0.1" value={discount} onChange={(e) => setDiscount(e.target.value)} />}
           <div className="flex justify-end gap-2">
             <Button onClick={onClose}>Cancel</Button>
-            <Button variant="primary" disabled={!unit} onClick={() => { window.open(`/leads/${lead.id}/cost-sheet?unit=${unit}&discount=${discount || 0}`, '_blank'); onClose(); }}>Open cost sheet</Button>
+            <Button variant="primary" disabled={!unit} onClick={() => { window.open(`/leads/${lead.id}/cost-sheet?unit=${unit}&discount=${on('discounts') ? discount || 0 : 0}`, '_blank'); onClose(); }}>Open cost sheet</Button>
           </div>
         </div>
       )}
@@ -298,10 +300,15 @@ function Documents({ leadId, documents, onChange }: { leadId: number; documents:
     await run(() => api.post(`/documents/${id}/drive`), 'Copied to Google Drive');
     onChange();
   };
+  // Two switches: "KYC documents" for the files, "KYC number checks" for PAN and Aadhaar numbers.
+  const files = on('kyc_docs');
+  const numbers = on('kyc') && can('kyc.view');
+  if (!files && !numbers) return null;
   return (
     <Card>
-      <CardHeader title="KYC and documents" hint="Stored encrypted. PDF, JPG or PNG, up to 10 MB." />
-      {on('kyc') && can('kyc.view') && <KycNumbers leadId={leadId} />}
+      <CardHeader title={files ? 'KYC and documents' : 'KYC numbers'} hint={files ? 'Stored encrypted. PDF, JPG or PNG, up to 10 MB.' : undefined} />
+      {numbers && <KycNumbers leadId={leadId} />}
+      {files && <>
       <div className="flex gap-2 px-4 pb-3">
         <Select aria-label="Document type" value={type} onChange={(e) => setType(e.target.value)}>{DOCUMENT_TYPES.map((t) => <option key={t}>{t}</option>)}</Select>
         <input ref={input} type="file" accept=".pdf,.jpg,.jpeg,.png" className="hidden" aria-label="Choose a document" onChange={(e) => upload(e.target.files?.[0])} />
@@ -330,6 +337,7 @@ function Documents({ leadId, documents, onChange }: { leadId: number; documents:
           </li>
         ))}
       </ul>
+      </>}
       {removing && (
         <ConfirmErase title={`Delete ${removing.type}`} actionLabel="Delete file" onClose={() => setRemoving(null)} onDone={() => { setRemoving(null); onChange(); }}
           action={() => api.del(`/erase/documents/${removing.id}`)}>
@@ -341,11 +349,12 @@ function Documents({ leadId, documents, onChange }: { leadId: number; documents:
 }
 
 function PartnerCard({ lead, onChange }: { lead: any; onChange: () => void }) {
-  const { can } = useAuth();
+  const { can, on } = useAuth();
   const allowed = can('partner.manage');
   const { data } = useApi(allowed ? '/partners' : null);
   const { run } = useAction();
-  if (!allowed && !lead.partner_name) return null;
+  // Channel partners switched off: the partner card is hidden. The link to the partner is kept.
+  if (!on('partners') || (!allowed && !lead.partner_name)) return null;
   const set = async (value: string) => {
     await run(() => api.post(`/leads/${lead.id}/partner`, { partner_id: value ? Number(value) : null }), 'Partner updated');
     onChange();
@@ -396,7 +405,8 @@ const Info = ({ label, children }: { label: string; children: ReactNode }) => (
 );
 
 function MatchingHomes({ leadId }: { leadId: number }) {
-  const { data } = useApi(`/leads/${leadId}/matches`, ['leads', 'inventory']);
+  const { on } = useAuth();
+  const { data } = useApi(on('projects') ? `/leads/${leadId}/matches` : null, ['leads', 'inventory']);
   if (!data?.homes.length) return null;
   return (
     <Card>
@@ -418,7 +428,7 @@ function MatchingHomes({ leadId }: { leadId: number }) {
 
 export default function LeadDetail() {
   const id = Number(useParams().id);
-  const { user, aiEnabled, can, telephonyLive, demoMode } = useAuth();
+  const { user, aiEnabled, can, on, telephonyLive, demoMode } = useAuth();
   const { data, error, loading, reload } = useApi(`/leads/${id}`, ['leads', 'inbox', 'visits', 'approvals']);
   const [modal, setModal] = useState<'call' | 'task' | 'visit' | 'handoff' | 'book' | 'cost' | 'edit' | 'script' | null>(null);
   const { data: next, reload: reloadNext } = useApi(`/leads/${id}/next-action`, ['leads', 'inbox', 'visits']);
@@ -441,7 +451,8 @@ export default function LeadDetail() {
   const readOnly = isViewOnly(user!.role);
   const language = LANGUAGES.find((l) => l.code === lead.language)?.label;
   const canHandoff = isManager(user!.role) || (user!.role === 'telecaller' && lead.owner_id === user!.id);
-  const canBook = can('unit.book');
+  // Booking needs Bookings switched on; anyone but an admin also needs Approvals, because their booking goes for approval.
+  const canBook = can('unit.book') && on('bookings') && (user!.role === 'admin' || on('approvals'));
 
   const addNote = async () => {
     if (await run(() => postOrQueue(`/leads/${id}/note`, { body: note }))) { setNote(''); void reload(); }
@@ -495,7 +506,7 @@ export default function LeadDetail() {
         <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-brand/30 bg-brand-soft/50 px-4 py-2.5">
           <Sparkles size={16} className="text-brand-ink" />
           <p className="min-w-0 flex-1 text-sm"><b className="text-ink">Next: {next.action}.</b> {next.reason}</p>
-          <Button size="sm" onClick={() => openAssistant('What should I say to this customer next?')}>Ask AI</Button>
+          {on('ai') && <Button size="sm" onClick={() => openAssistant('What should I say to this customer next?')}>Ask AI</Button>}
         </div>
       )}
 
@@ -511,11 +522,11 @@ export default function LeadDetail() {
           {lead.email && !lead.do_not_contact && <a href={emailLink(lead.email)} onClick={() => void api.post(`/leads/${id}/touch`, { channel: 'email' })}><Button>Email</Button></a>}
           <Button onClick={() => setModal('call')}><ClipboardList size={16} />Log call</Button>
           <Button onClick={() => setModal('task')}><CalendarPlus size={16} />Follow-up</Button>
-          <Button onClick={() => setModal('visit')}><CalendarPlus size={16} />Site visit</Button>
+          {on('visits') && <Button onClick={() => setModal('visit')}><CalendarPlus size={16} />Site visit</Button>}
           {canHandoff && <Button onClick={() => setModal('handoff')}><ArrowRightLeft size={16} />Hand off</Button>}
           <Button onClick={() => setModal('edit')}><FileText size={16} />Edit</Button>
           {project && <Button onClick={() => setModal('script')}><ClipboardList size={16} />Script</Button>}
-          <Button onClick={() => setModal('cost')}><IndianRupee size={16} />Cost sheet</Button>
+          {on('projects') && <Button onClick={() => setModal('cost')}><IndianRupee size={16} />Cost sheet</Button>}
           {canBook && lead.stage !== 'Booked' && <Button onClick={() => setModal('book')}><FileText size={16} />Booking</Button>}
           {booking && <Link to="/bookings"><Button><FileText size={16} />View booking</Button></Link>}
         </div>
@@ -523,14 +534,14 @@ export default function LeadDetail() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          <Card>
+          {on('ai') && <Card>
             <CardHeader title="AI assistant" hint="A short summary from this lead's own history" action={
               <Button size="sm" busy={ai.busy} disabled={!aiEnabled} onClick={summarize} title={aiEnabled ? undefined : 'Add a Claude or Gemini key in Settings, Integrations'}><Sparkles size={15} />Summarise</Button>
             } />
             {summary ? <RichText text={summary} className="px-4 pb-3.5 text-sm text-ink" /> : (
               <p className="px-4 pb-3.5 text-sm text-muted">{aiEnabled ? 'Get a quick overview and the next best action.' : 'AI is off until a Claude or Gemini key is added in Settings, Integrations.'}</p>
             )}
-          </Card>
+          </Card>}
 
           <Card>
             <CardHeader title="Activity" hint="Calls, messages, notes, visits and changes, newest first" />
@@ -617,7 +628,7 @@ export default function LeadDetail() {
           )}
 
           {/* The key starts the card afresh for another lead, so one lead's open call or filters never show on the next. */}
-          {!readOnly && <CallHistory key={id} leadId={id} numbersHidden={Boolean(lead.phone_masked)} />}
+          {!readOnly && on('calls') && <CallHistory key={id} leadId={id} numbersHidden={Boolean(lead.phone_masked)} />}
 
           {!readOnly && <Documents leadId={id} documents={documents} onChange={reload} />}
           <PartnerCard lead={lead} onChange={reload} />

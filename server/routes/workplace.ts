@@ -8,7 +8,7 @@ import { audit, broadcast, notify, visibleLead, workableLead } from '../services
 import { teamOf } from '../services/hierarchy.ts';
 import { assignLead, logActivity } from '../services/leads.ts';
 import { decryptText, encryptText } from '../services/secrets.ts';
-import { aadhaarHash, assertFeature, dutyState, features, istClock, maskPan, preferOnDuty, weeklyOffDays } from '../services/workplace.ts';
+import { aadhaarHash, assertFeature, dutyState, features, istClock, savedFeatures, maskPan, preferOnDuty, weeklyOffDays } from '../services/workplace.ts';
 
 export const workplace = Router();
 
@@ -18,19 +18,24 @@ const time = z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/, 'Use a time like 09:3
 // ---------- Feature switches (administrator only) ----------
 workplace.get('/features', (req, res) => {
   if (req.user.role !== 'admin') throw new HttpError(403, 'Only an administrator can change features.');
-  res.json({ features: features(), catalog: FEATURES });
+  // The saved values, so a switch that waits on another keeps its own setting on screen. `effective` is what is really on.
+  res.json({ features: savedFeatures(), effective: features(), catalog: FEATURES });
 });
 
 workplace.put('/features', (req, res) => {
   if (req.user.role !== 'admin') throw new HttpError(403, 'Only an administrator can change features.');
   // A screen opened before a new feature was added does not send it, so anything missing keeps its current value.
   const sent = z.object(Object.fromEntries(FEATURES.map((f) => [f.key, z.boolean().optional()])) as Record<keyof FeatureSwitches, z.ZodOptional<z.ZodBoolean>>).parse(req.body);
-  const before = features();
+  const before = savedFeatures();
   const b = Object.fromEntries(FEATURES.map((f) => [f.key, sent[f.key] ?? before[f.key]])) as FeatureSwitches;
   setSetting('features', b);
-  const changed = FEATURES.filter((f) => before[f.key] !== b[f.key]).map((f) => `${f.key} ${b[f.key] ? 'on' : 'off'}`);
-  if (changed.length) audit(req, 'settings.features', 'settings', '', changed.join(', '));
-  res.json({ ok: true });
+  // Only the switches that changed, for example "redevelopment off (Redevelopment), payments off (Payment follow-up)". Nothing is deleted.
+  const changed = FEATURES.filter((f) => before[f.key] !== b[f.key]).map((f) => `${f.key} ${b[f.key] ? 'on' : 'off'} (${f.label})`);
+  if (changed.length) {
+    audit(req, 'settings.features', 'settings', '', changed.join(', '));
+    broadcast('features');
+  }
+  res.json({ ok: true, features: features() });
 });
 
 // ---------- Bulletin bar ----------

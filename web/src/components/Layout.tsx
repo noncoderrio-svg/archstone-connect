@@ -16,33 +16,34 @@ import { COLOR_THEMES, useColorTheme } from '../lib/theme.ts';
 import { Assistant, openAssistant } from './Assistant.tsx';
 import { BulletinBar } from './Bulletin.tsx';
 import { CommandPalette } from './Palette.tsx';
-import { Button, IconButton, Input, Logo, cx } from './ui.tsx';
+import { Button, Card, Empty, IconButton, Input, Logo, cx } from './ui.tsx';
 
 type NavGroup = 'Daily work' | 'Sales' | 'Growth' | 'Admin';
-interface NavItem { to: string; label: string; icon: ReactNode; group: NavGroup; need?: Action; mobile?: boolean; roles?: string[]; show?: (s: { can: (a: Action) => boolean; on: (f: FeatureKey) => boolean }) => boolean }
+/** `feature`: the Settings → Features switch this page belongs to. While it is off the page is hidden everywhere. */
+interface NavItem { to: string; label: string; icon: ReactNode; group: NavGroup; need?: Action; mobile?: boolean; roles?: string[]; feature?: FeatureKey; show?: (s: { can: (a: Action) => boolean; on: (f: FeatureKey) => boolean }) => boolean }
 
 const NAV: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={19} />, group: 'Daily work', mobile: true },
-  { to: '/dial', label: 'Calling', icon: <Phone size={19} />, group: 'Daily work', mobile: true, roles: ['admin', ...LEAD_ROLES] },
+  { to: '/dial', label: 'Calling', icon: <Phone size={19} />, group: 'Daily work', mobile: true, roles: ['admin', ...LEAD_ROLES], feature: 'dialer' },
   { to: '/leads', label: 'Leads', icon: <Users size={19} />, group: 'Daily work', mobile: true },
   { to: '/inbox', label: 'WhatsApp Inbox', icon: <MessageCircle size={19} />, group: 'Daily work', mobile: true },
   { to: '/followups', label: 'Follow-ups', icon: <AlarmClock size={19} />, group: 'Daily work', roles: ['admin', ...LEAD_ROLES] },
-  { to: '/performance', label: 'Performance', icon: <Award size={19} />, group: 'Daily work', roles: ['admin', ...LEAD_ROLES] },
-  { to: '/visits', label: 'Site Visits', icon: <CalendarCheck size={19} />, group: 'Sales', mobile: true },
-  { to: '/calendar', label: 'Calendar', icon: <CalendarDays size={19} />, group: 'Sales' },
-  { to: '/projects', label: 'Projects & Units', icon: <Building2 size={19} />, group: 'Sales' },
-  { to: '/files', label: 'Property Files', icon: <FolderOpen size={19} />, group: 'Sales' },
-  { to: '/approvals', label: 'Approvals', icon: <BadgeCheck size={19} />, group: 'Sales', roles: ['admin', ...CLOSING_ROLES] },
-  { to: '/bookings', label: 'Bookings', icon: <ReceiptIndianRupee size={19} />, group: 'Sales', roles: [...BOOKING_ROLES] },
-  { to: '/payments', label: 'Payment Follow-up', icon: <Wallet size={19} />, group: 'Sales', need: 'payment.followup' },
-  { to: '/routing', label: 'Lead Routing', icon: <Route size={19} />, group: 'Growth', need: 'settings.manage' },
-  { to: '/marketing', label: 'Marketing AI', icon: <Sparkles size={19} />, group: 'Growth', show: ({ can, on }) => on('marketing') && can('marketing.use') },
-  { to: '/campaigns', label: 'Broadcasts', icon: <Megaphone size={19} />, group: 'Growth', need: 'campaign.create' },
-  { to: '/partners', label: 'Channel Partners', icon: <Handshake size={19} />, group: 'Growth', need: 'partner.manage' },
-  { to: '/redevelopment', label: 'Redevelopment', icon: <Landmark size={19} />, group: 'Growth', need: 'redevelopment.manage' },
-  { to: '/reports', label: 'Reports', icon: <ChartColumn size={19} />, group: 'Admin', need: 'reports.view' },
-  { to: '/monitor', label: 'Monitor', icon: <Activity size={19} />, group: 'Admin', need: 'whatsapp.monitor' },
-  { to: '/calls', label: 'Calls', icon: <PhoneCall size={19} />, group: 'Admin', show: ({ can }) => can('calls.monitor') || can('recording.manage') },
+  { to: '/performance', label: 'Performance', icon: <Award size={19} />, group: 'Daily work', roles: ['admin', ...LEAD_ROLES], feature: 'performance' },
+  { to: '/visits', label: 'Site Visits', icon: <CalendarCheck size={19} />, group: 'Sales', mobile: true, feature: 'visits' },
+  { to: '/calendar', label: 'Calendar', icon: <CalendarDays size={19} />, group: 'Sales', feature: 'calendar' },
+  { to: '/projects', label: 'Projects & Units', icon: <Building2 size={19} />, group: 'Sales', feature: 'projects' },
+  { to: '/files', label: 'Property Files', icon: <FolderOpen size={19} />, group: 'Sales', feature: 'files' },
+  { to: '/approvals', label: 'Approvals', icon: <BadgeCheck size={19} />, group: 'Sales', roles: ['admin', ...CLOSING_ROLES], feature: 'approvals' },
+  { to: '/bookings', label: 'Bookings', icon: <ReceiptIndianRupee size={19} />, group: 'Sales', roles: [...BOOKING_ROLES], feature: 'bookings' },
+  { to: '/payments', label: 'Payment Follow-up', icon: <Wallet size={19} />, group: 'Sales', need: 'payment.followup', feature: 'payments' },
+  { to: '/routing', label: 'Lead Routing', icon: <Route size={19} />, group: 'Growth', need: 'settings.manage', feature: 'routing' },
+  { to: '/marketing', label: 'Marketing AI', icon: <Sparkles size={19} />, group: 'Growth', feature: 'marketing', show: ({ can }) => can('marketing.use') },
+  { to: '/campaigns', label: 'Broadcasts', icon: <Megaphone size={19} />, group: 'Growth', need: 'campaign.create', feature: 'campaigns' },
+  { to: '/partners', label: 'Channel Partners', icon: <Handshake size={19} />, group: 'Growth', need: 'partner.manage', feature: 'partners' },
+  { to: '/redevelopment', label: 'Redevelopment', icon: <Landmark size={19} />, group: 'Growth', need: 'redevelopment.manage', feature: 'redevelopment' },
+  { to: '/reports', label: 'Reports', icon: <ChartColumn size={19} />, group: 'Admin', need: 'reports.view', feature: 'reports' },
+  { to: '/monitor', label: 'Monitor', icon: <Activity size={19} />, group: 'Admin', need: 'whatsapp.monitor', feature: 'monitor' },
+  { to: '/calls', label: 'Calls', icon: <PhoneCall size={19} />, group: 'Admin', feature: 'calls', show: ({ can }) => can('calls.monitor') || can('recording.manage') },
   { to: '/team', label: 'Team', icon: <UserCog size={19} />, group: 'Admin', need: 'user.manage' },
   { to: '/workplace', label: 'Duty & Bulletin', icon: <CalendarClock size={19} />, group: 'Admin', show: ({ can, on }) => (on('duty') && can('duty.manage')) || (on('bulletin') && can('bulletin.manage')) },
   { to: '/settings', label: 'Settings', icon: <Settings size={19} />, group: 'Admin', need: 'settings.manage' },
@@ -50,7 +51,31 @@ const NAV: NavItem[] = [
 const GROUPS: NavGroup[] = ['Daily work', 'Sales', 'Growth', 'Admin'];
 
 type Access = { can: (a: Action) => boolean; on: (f: FeatureKey) => boolean; role: string };
-const allowed = (i: NavItem, { can, on, role }: Access) => (!i.need || can(i.need)) && (!i.roles || i.roles.includes(role)) && (!i.show || i.show({ can, on }));
+const allowed = (i: NavItem, { can, on, role }: Access) => (!i.feature || on(i.feature)) && (!i.need || can(i.need)) && (!i.roles || i.roles.includes(role)) && (!i.show || i.show({ can, on }));
+
+/** The switch a page belongs to, from its first path segment, such as /payments. */
+const featureOfPath = (path: string) => NAV.find((i) => i.to !== '/' && i.to === `/${path.split(/[?#]/)[0].split('/')[1] ?? ''}`)?.feature;
+
+/** Shown instead of a page whose part of the CRM an admin has switched off. Nothing is deleted; switching it on brings it back. */
+export function SwitchedOff() {
+  const { user } = useAuth();
+  return (
+    <Page>
+      <Card className="mx-auto mt-6 max-w-lg">
+        <Empty title="This part of the CRM is switched off" art="calendar"
+          action={user?.role === 'admin' ? { label: 'Open Settings, Features', to: '/settings?tab=Features' } : undefined}>
+          <p>An admin can switch it on in Settings, Features. Nothing has been deleted.</p>
+        </Empty>
+      </Card>
+    </Page>
+  );
+}
+
+/** Shows the page only while its switch is on. Used for pages outside the menu, such as the cost sheet and receipts. */
+export function FeatureGuard({ feature, children }: { feature: FeatureKey; children: ReactNode }) {
+  const { on } = useAuth();
+  return on(feature) ? <>{children}</> : <SwitchedOff />;
+}
 
 /** Tells whether this person's menu has the page a link points to. Use it before showing a link to a screen some roles cannot open. */
 export function useCanOpen(): (path: string) => boolean {
@@ -392,6 +417,9 @@ export function Layout() {
     setQuery('');
   };
   const items = NAV.filter((i) => allowed(i, { can, on, role: user!.role }));
+  // A page whose switch is off shows a friendly note instead, even from an old link or bookmark.
+  const pathFeature = featureOfPath(location.pathname);
+  const offFeature = pathFeature && !on(pathFeature) ? pathFeature : null;
   // One fetch for the counts on the menu and the phone tab bar.
   const { data: counts } = useApi('/followups/summary', ['leads', 'notifications', 'inbox', 'approvals', 'visits']);
   const segment = `/${location.pathname.split('/')[1]}`;
@@ -452,13 +480,13 @@ export function Layout() {
           </form>
           <div className="flex-1" />
           <IconButton label="Search everything" className="shrink-0 sm:hidden" onClick={() => window.dispatchEvent(new Event('palette-open'))}><Search size={19} /></IconButton>
-          {can('ai.use') && <IconButton label="Open AI assistant" className="text-brand-ink lg:hidden" onClick={() => openAssistant()}><Sparkles size={19} /></IconButton>}
+          {on('ai') && can('ai.use') && <IconButton label="Open AI assistant" className="text-brand-ink lg:hidden" onClick={() => openAssistant()}><Sparkles size={19} /></IconButton>}
           <ThemePicker theme={theme} onPick={setTheme} />
           <IconButton label={dark ? 'Use light mode' : 'Use dark mode'} onClick={toggle}>{dark ? <Sun size={19} /> : <Moon size={19} />}</IconButton>
           <Notifications />
         </header>
         <BulletinBar />
-        <main className="scroll-thin min-h-0 flex-1 overflow-y-auto"><div key={location.pathname.split('/')[1]} className="page-in h-full"><Outlet /></div></main>
+        <main className="scroll-thin min-h-0 flex-1 overflow-y-auto"><div key={location.pathname.split('/')[1]} className="page-in h-full">{offFeature ? <SwitchedOff /> : <Outlet />}</div></main>
         {/* A chat needs the whole screen for its messages and reply box. */}
         {!/^\/inbox\/\d+/.test(location.pathname) && (
           <div className="shrink-0 px-3 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.6rem)] lg:hidden">
@@ -489,7 +517,7 @@ export function Layout() {
           </div>
         )}
       </div>
-      <Assistant />
+      {on('ai') && <Assistant />}
       <CommandPalette pages={items.map((i) => ({ to: i.to, label: i.label }))} />
     </div>
   );

@@ -2,7 +2,7 @@ import { Component, StrictMode, lazy, Suspense, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { lazyPage, pageLoadSettled } from './lib/lazy.ts';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
-import { Layout } from './components/Layout.tsx';
+import { FeatureGuard, Layout } from './components/Layout.tsx';
 import { Button, Logo, Spinner, ToastProvider } from './components/ui.tsx';
 import { AuthProvider, useAuth } from './lib/auth.tsx';
 import './lib/install.ts';
@@ -93,8 +93,8 @@ function Root() {
     <BrowserRouter>
       <ErrorBoundary>
       <Routes>
-        <Route path="leads/:id/cost-sheet" element={<Lazy><CostSheet /></Lazy>} />
-        <Route path="bookings/:id/receipt/:paymentId" element={<Lazy><Receipt /></Lazy>} />
+        <Route path="leads/:id/cost-sheet" element={<FeatureGuard feature="projects"><Lazy><CostSheet /></Lazy></FeatureGuard>} />
+        <Route path="bookings/:id/receipt/:paymentId" element={<FeatureGuard feature="payments"><Lazy><Receipt /></Lazy></FeatureGuard>} />
         <Route element={<Layout />}>
           <Route index element={<Lazy><Dashboard /></Lazy>} />
           <Route path="leads" element={<Lazy><Leads /></Lazy>} />

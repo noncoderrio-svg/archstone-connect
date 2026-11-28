@@ -9,6 +9,7 @@ import { addVisitToCalendar, isConnected, removeVisitFromCalendar } from '../ser
 import { managerChain } from '../services/hierarchy.ts';
 import { changeStage, logActivity, rescore } from '../services/leads.ts';
 import { formatIst, sendAutomation } from '../services/whatsapp.ts';
+import { assertFeature, featureOn } from '../services/workplace.ts';
 
 export const sales = Router();
 
@@ -165,6 +166,8 @@ sales.post('/approvals', (req, res) => {
     discount_percent: z.number().min(0).max(50).default(0),
     note: z.string().max(500).default(''),
   }).parse(req.body);
+  // Discount approvals switched off: no new discount can be asked for. Discounts already approved stay as they are.
+  if (b.type === 'discount' || b.discount_percent > 0) assertFeature('discounts');
   if (b.type === 'booking') assertCan(req.user, 'unit.book');
   const lead = workableLead(req.user, b.lead_id);
   const unit = bookableUnit(b.unit_id, lead.id);
@@ -234,9 +237,12 @@ sales.post('/units/:id/book', (req, res) => {
     discount_percent: z.number().min(0).max(50).default(0),
     note: z.string().max(500).default(''),
   }).parse(req.body);
+  if (b.discount_percent > 0) assertFeature('discounts');
   const lead = workableLead(req.user, b.lead_id);
   const unit = bookableUnit(Number(req.params.id), lead.id);
   if (req.user.role !== 'admin') {
+    // Anyone but an admin books through an approval, so this needs the Approvals switch too.
+    assertFeature('approvals');
     const id = requestApproval(req.user, 'booking', lead, unit, b.amount_lakhs, b.discount_percent, b.note);
     return res.status(202).json({ status: 'pending', approval_id: id });
   }
@@ -289,12 +295,14 @@ sales.post('/units/:id/customer', (req, res) => {
 sales.get('/approvals', (req, res) => {
   const scope = leadScope(req.user);
   const mine = req.user.permissions.includes('approval.review') ? '' : 'AND a.requested_by = ?';
+  // Discount approvals switched off: discount requests are hidden here, not deleted.
+  const types = featureOn('discounts') ? '' : `AND a.type != 'discount'`;
   res.json({
     approvals: all(
       `SELECT a.*, l.name AS lead_name, u.number AS unit_number, u.tower, p.name AS project_name, r.name AS requested_by_name
        FROM approvals a JOIN leads l ON l.id = a.lead_id LEFT JOIN units u ON u.id = a.unit_id
        LEFT JOIN projects p ON p.id = u.project_id JOIN users r ON r.id = a.requested_by
-       WHERE ${scope.sql} ${mine} ORDER BY a.status = 'pending' DESC, a.id DESC LIMIT 100`,
+       WHERE ${scope.sql} ${mine} ${types} ORDER BY a.status = 'pending' DESC, a.id DESC LIMIT 100`,
       ...scope.params, ...(mine ? [req.user.id] : []),
     ),
   });
@@ -304,6 +312,7 @@ sales.post('/approvals/:id/review', requirePermission('approval.review'), (req, 
   const { approve, note } = z.object({ approve: z.boolean(), note: z.string().max(300).optional() }).parse(req.body);
   const a = get<any>('SELECT * FROM approvals WHERE id = ?', Number(req.params.id));
   if (!a) throw new HttpError(404, 'Approval not found.');
+  if (a.type === 'discount') assertFeature('discounts');
   if (a.status !== 'pending') throw new HttpError(409, 'This request has already been reviewed.');
   const lead = visibleLead(req.user, a.lead_id);
   if (a.requested_by === req.user.id && req.user.role !== 'admin') throw new HttpError(403, 'You cannot approve your own request.');
