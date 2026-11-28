@@ -59,6 +59,16 @@ const SCENARIOS: [string, string][] = [
   ['logged_out', 'Employee signed out'], ['permissions_revoked', 'A permission was taken away'], ['storage_almost_full', 'Phone storage almost full'],
 ];
 
+/** The phone's name and model, said once. Phones often name themselves after their own model. */
+function phoneName(d: Device) {
+  const maker = d.manufacturer ? d.manufacturer.charAt(0).toUpperCase() + d.manufacturer.slice(1) : '';
+  const model = [maker, d.model].filter(Boolean).join(' ');
+  const name = (d.name || '').trim();
+  const same = (a: string, b: string) => a.toLowerCase().replace(/\s+/g, ' ') === b.toLowerCase().replace(/\s+/g, ' ');
+  if (!name || same(name, model) || same(name, d.model || '')) return model || name || 'Phone';
+  return model ? `${name} · ${model}` : name;
+}
+
 const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
   <div className="min-w-0"><dt className="text-xs text-muted">{label}</dt><dd className="truncate text-sm text-ink">{children}</dd></div>
 );
@@ -377,29 +387,34 @@ export function PhonesTab({ p }: { p: CallParams }) {
                 const active = d.status === 'active';
                 const permissions = d.permissions ?? {};
                 const reported = Object.keys(permissions).length > 0;
+                // A phone still on the first app version sends no battery, network, dialer or permissions.
+                const oldApp = !reported && d.battery_percent == null && !NETWORK_WORDS[d.network] && !d.dialer_label && !d.dialer_package;
+                const sameOwner = active ? devices.filter((x) => x.status === 'active' && x.user_id === d.user_id).length : 1;
                 return (
                   <Card key={d.id} className="p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex min-w-0 items-start gap-2.5">
-                        <span className="relative mt-0.5 shrink-0 text-muted"><Smartphone size={20} /><span className="absolute -right-1 -bottom-0.5"><StatusDot tone={active ? (d.online ? 'ok' : 'danger') : 'muted'} label={active ? (d.online ? 'Online' : 'Offline') : 'Not signed in'} /></span></span>
+                        <span className="relative mt-0.5 shrink-0 text-muted"><Smartphone size={20} /><span className="absolute -right-1 -bottom-0.5" aria-hidden="true"><StatusDot tone={active ? (d.online ? 'ok' : 'danger') : 'muted'} /></span></span>
                         <div className="min-w-0">
                           <p className="truncate font-medium text-ink">{d.user_name}</p>
-                          <p className="truncate text-[13px] text-muted">{[d.name, [d.manufacturer, d.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || 'Phone'}</p>
+                          <p className="truncate text-[13px] text-muted">{phoneName(d)}</p>
                         </div>
                       </div>
                       <div className="flex flex-wrap items-center gap-1.5"><StatusBadge d={d} /><CompatBadge status={d.compat_status} /></div>
                     </div>
                     <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
                       <Fact label="Last seen">{d.last_seen_at ? ago(d.last_seen_at) : 'Never'}</Fact>
-                      <Fact label="Battery">
-                        {d.battery_percent == null ? 'Not reported' : (
-                          <span className="inline-flex items-center gap-1">{d.charging ? <BatteryCharging size={15} className="text-emerald-600" /> : <BatteryMedium size={15} className={cx(d.battery_percent < 20 ? 'text-red-600' : 'text-muted')} />}{d.battery_percent}%{d.charging ? ', charging' : ''}</span>
-                        )}
-                        {d.battery_percent != null && <Progress value={d.battery_percent} size="sm" tone={d.battery_percent < 20 ? 'danger' : 'ok'} label={`Battery ${d.battery_percent} percent`} />}
-                      </Fact>
-                      <Fact label="Network">{NETWORK_WORDS[d.network] ?? 'Not reported'}</Fact>
+                      {!oldApp && (
+                        <Fact label="Battery">
+                          {d.battery_percent == null ? 'Not reported' : (
+                            <span className="inline-flex items-center gap-1">{d.charging ? <BatteryCharging size={15} className="text-emerald-600" /> : <BatteryMedium size={15} className={cx(d.battery_percent < 20 ? 'text-red-600' : 'text-muted')} />}{d.battery_percent}%{d.charging ? ', charging' : ''}</span>
+                          )}
+                          {d.battery_percent != null && <Progress value={d.battery_percent} size="sm" tone={d.battery_percent < 20 ? 'danger' : 'ok'} label={`Battery ${d.battery_percent} percent`} />}
+                        </Fact>
+                      )}
+                      {!oldApp && <Fact label="Network">{NETWORK_WORDS[d.network] ?? 'Not reported'}</Fact>}
                       <Fact label="Android">{d.android_version || '—'}</Fact>
-                      <Fact label="Phone app (dialer)">{d.dialer_label || d.dialer_package || 'Not reported'}</Fact>
+                      {!oldApp && <Fact label="Phone app (dialer)">{d.dialer_label || d.dialer_package || 'Not reported'}</Fact>}
                       <Fact label="Call Sync app">{d.app_version || '—'}</Fact>
                       <Fact label="Today">{d.calls_today} {d.calls_today === 1 ? 'call' : 'calls'} · {d.uploads_today} {d.uploads_today === 1 ? 'recording' : 'recordings'}</Fact>
                       <Fact label="Waiting on the phone">{d.queue_calls} {d.queue_calls === 1 ? 'call' : 'calls'} · {d.queue_pending} {d.queue_pending === 1 ? 'recording' : 'recordings'}</Fact>
@@ -410,8 +425,15 @@ export function PhonesTab({ p }: { p: CallParams }) {
                         ? PERMISSIONS.filter(([key]) => key in permissions).map(([key, yes, no]) => (
                           <Badge key={key} tone={permissions[key] ? 'green' : key === 'folder' ? 'neutral' : 'amber'}>{permissions[key] ? <CircleCheck size={12} /> : <CircleAlert size={12} />}{permissions[key] ? yes : no}</Badge>
                         ))
-                        : <span className="text-[13px] text-muted">Permissions not reported yet. This phone runs an older app version or has not synced since the update.</span>}
+                        : oldApp
+                          ? <span className="inline-flex items-start gap-1.5 text-[13px] text-amber-800 dark:text-amber-300"><CircleAlert size={14} className="mt-0.5 shrink-0" />Old app version. Update the Call Sync app on this phone to see battery, network and permissions.</span>
+                          : <span className="text-[13px] text-muted">Permissions not reported yet. They show after the phone's next sync.</span>}
                     </div>
+                    {sameOwner > 1 && (
+                      <p className="mt-2 text-[13px] text-amber-800 dark:text-amber-300">
+                        {d.user_name} has {sameOwner} phones signed in. One phone should belong to one employee{manage ? ': unlink the ones not in use, or give them to the right person.' : '.'}
+                      </p>
+                    )}
                     {d.last_error && <p className="mt-2 text-[13px] text-red-700 dark:text-red-400">Last problem: {d.last_error}</p>}
                     <div className="mt-3 flex flex-wrap gap-2 border-t border-line pt-3">
                       <Button size="sm" onClick={() => setDetail(d.id)}>Details and tests</Button>
