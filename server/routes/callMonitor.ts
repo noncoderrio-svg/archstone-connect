@@ -24,7 +24,7 @@ import { deviceView, hideDigits, offlineMinutes, scopedDevice } from './callSync
 export const callMonitor = Router();
 
 const MB = 1024 * 1024;
-const id = (v: unknown) => {
+export const id = (v: unknown) => {
   const n = Number(v);
   if (!Number.isInteger(n) || n <= 0) throw new HttpError(400, 'Invalid id.');
   return n;
@@ -38,11 +38,11 @@ const parseJson = <T>(text: string | null | undefined, fallback: T): T => {
   try { return text ? (JSON.parse(text) as T) : fallback; } catch { return fallback; }
 };
 /** Pages send empty boxes as empty text. Those mean "no filter". */
-const clean = (q: Request['query']) => Object.fromEntries(Object.entries(q).filter(([, v]) => typeof v === 'string' && v.trim() !== ''));
+export const clean = (q: Request['query']) => Object.fromEntries(Object.entries(q).filter(([, v]) => typeof v === 'string' && v.trim() !== ''));
 const likeText = (s: string) => `%${s.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 
 // ---------- Filters shared by the monitor screens ----------
-const filterQuery = z.object({
+export const filterQuery = z.object({
   from: z.string().max(40).optional(),
   to: z.string().max(40).optional(),
   employee: z.coerce.number().int().positive().optional(),
@@ -58,7 +58,7 @@ const filterQuery = z.object({
   page: z.coerce.number().int().min(1).max(100000).default(1),
   page_size: z.coerce.number().int().min(1).max(200).default(50),
 });
-type Filters = z.infer<typeof filterQuery>;
+export type Filters = z.infer<typeof filterQuery>;
 
 /** A day on its own means that day in India. Anything else is read as an exact time. */
 function parseTime(text: string, endOfDay: boolean) {
@@ -70,7 +70,7 @@ function parseTime(text: string, endOfDay: boolean) {
 }
 
 /** The time range asked for. With `todayByDefault`, no dates means today in India. */
-function rangeOf(f: Filters, todayByDefault: boolean) {
+export function rangeOf(f: Filters, todayByDefault: boolean) {
   const from = f.from ? parseTime(f.from, false) : todayByDefault ? istDayStart() : null;
   const to = f.to ? parseTime(f.to, true) : todayByDefault ? istDayStart(1) : null;
   return { from, to };
@@ -82,9 +82,9 @@ interface Where { sql: string[]; params: (string | number)[] }
  * Conditions on phone calls (`pc`), their employee (`u`) and their lead (`l`).
  * Always starts with the team limit, so no screen can show another team's calls.
  */
-function callWhere(user: SessionUser, f: Filters, range: { from: string | null; to: string | null }): Where {
+export function callWhere(user: SessionUser, f: Filters, range: { from: string | null; to: string | null }): Where {
   const scope = callScopeSql(user, 'pc.user_id');
-  const w: Where = { sql: [scope.sql], params: [...scope.params] };
+  const w: Where = { sql: [scope.sql, 'pc.deleted_at IS NULL'], params: [...scope.params] };
   const add = (sql: string, ...params: (string | number)[]) => { w.sql.push(sql); w.params.push(...params); };
   if (range.from) add('pc.started_at >= ?', range.from);
   if (range.to) add('pc.started_at < ?', range.to);
@@ -97,7 +97,7 @@ function callWhere(user: SessionUser, f: Filters, range: { from: string | null; 
   if (f.recording === 'with') add(`pc.recording_status IN ('uploaded', 'parked')`);
   if (f.recording === 'without') add(`pc.recording_status NOT IN ('uploaded', 'parked')`);
   if (f.recording === 'parked') add(`pc.recording_status = 'parked'`);
-  if (f.recording === 'flagged') add('EXISTS (SELECT 1 FROM call_recordings fr WHERE fr.phone_call_id = pc.id AND fr.flagged_at IS NOT NULL)');
+  if (f.recording === 'flagged') add('EXISTS (SELECT 1 FROM call_recordings fr WHERE fr.phone_call_id = pc.id AND fr.flagged_at IS NOT NULL AND fr.deleted_at IS NULL)');
   if (f.match) add('pc.match_status = ?', f.match);
   if (f.device) add('pc.device_id = ?', f.device);
   if (f.q) {
@@ -113,7 +113,7 @@ function callWhere(user: SessionUser, f: Filters, range: { from: string | null; 
   return w;
 }
 
-const CALL_FROM = `phone_calls pc JOIN users u ON u.id = pc.user_id LEFT JOIN leads l ON l.id = pc.lead_id`;
+export const CALL_FROM = `phone_calls pc JOIN users u ON u.id = pc.user_id LEFT JOIN leads l ON l.id = pc.lead_id`;
 
 // ---------- Presenting one call ----------
 const direction = (c: { type: string; match_method?: string }) =>
@@ -130,7 +130,9 @@ function visibleLeadIds(user: SessionUser, ids: (number | null)[]) {
 }
 
 const aiFor = (recordingId: number) =>
-  get<any>('SELECT id, status, summary, qualification, interest_level, objections, transcript, simulated, error FROM call_ai WHERE recording_id = ?', recordingId);
+  get<any>('SELECT id, status, summary, qualification, interest_level, objections, transcript, simulated, error FROM call_ai WHERE recording_id = ? AND deleted_at IS NULL', recordingId);
+
+const userName = (userId: number) => get<{ name: string }>('SELECT name FROM users WHERE id = ?', userId)?.name ?? '';
 
 const CALL_SELECT = `SELECT pc.*, u.name AS employee_name, d.name AS device_name, d.model AS device_model, l.name AS lead_name, l.source AS lead_source, p.name AS project_name
   FROM ${CALL_FROM} LEFT JOIN call_devices d ON d.id = pc.device_id LEFT JOIN projects p ON p.id = l.project_id`;
@@ -143,8 +145,8 @@ function callRows(user: SessionUser, rows: any[]) {
   return rows.map((c) => {
     const leadShown = Boolean(c.lead_id) && visible.has(c.lead_id);
     const leadHidden = Boolean(c.lead_id) && !leadShown;
-    const filed = leadShown ? get<any>('SELECT id, flagged_at FROM call_recordings WHERE phone_call_id = ? ORDER BY id LIMIT 1', c.id) : undefined;
-    const parked = !filed && manage ? get<any>(`SELECT id FROM call_recordings_parked WHERE phone_call_id = ? AND purpose = 'review' ORDER BY id LIMIT 1`, c.id) : undefined;
+    const filed = leadShown ? get<any>('SELECT id, flagged_at FROM call_recordings WHERE phone_call_id = ? AND deleted_at IS NULL ORDER BY id LIMIT 1', c.id) : undefined;
+    const parked = !filed && manage ? get<any>(`SELECT id FROM call_recordings_parked WHERE phone_call_id = ? AND purpose = 'review' AND deleted_at IS NULL ORDER BY id LIMIT 1`, c.id) : undefined;
     const ai = filed ? aiFor(filed.id) : undefined;
     // The number of a lead this person cannot see stays hidden, exactly like the lead itself.
     const hideNumber = masked || leadHidden;
@@ -163,6 +165,7 @@ function callRows(user: SessionUser, rows: any[]) {
         ? { ref: `r${filed.id}`, id: filed.id, parked: false, play_url: `/api/call-recordings/${filed.id}/play`, flagged: Boolean(filed.flagged_at) }
         : parked ? { ref: `p${parked.id}`, id: parked.id, parked: true, play_url: `/api/call-recordings/parked/${parked.id}/play`, flagged: false } : null,
       ai: ai ? { status: ai.status, summary: ai.summary, qualification: ai.qualification } : null,
+      recording_deleted_by: c.recording_status === 'deleted' && c.recording_deleted_by ? userName(c.recording_deleted_by) : '',
       dismissed: Boolean(c.dismissed_at), dismiss_reason: c.dismiss_reason,
     };
   });
@@ -195,7 +198,7 @@ callMonitor.get('/call-monitor/overview', requirePermission('calls.monitor'), (r
   if (f.employee) { dWhere.push('d.user_id = ?'); dParams.push(f.employee); }
   if (f.team) { dWhere.push('u.team = ?'); dParams.push(f.team); }
   if (f.device) { dWhere.push('d.id = ?'); dParams.push(f.device); }
-  const devices = all<any>(`SELECT d.id, d.name, d.model, d.user_id, d.last_seen_at, d.queue_pending, d.queue_failed, u.name AS user_name FROM call_devices d JOIN users u ON u.id = d.user_id WHERE ${dWhere.join(' AND ')}`, ...dParams);
+  const devices = all<any>(`SELECT d.id, d.name, d.model, d.user_id, d.last_seen_at, d.queue_pending, d.queue_failed, u.name AS user_name FROM call_devices d JOIN users u ON u.id = d.user_id WHERE d.deleted_at IS NULL AND ${dWhere.join(' AND ')}`, ...dParams);
   const cutoff = minutesFromNow(-offlineMinutes());
   const offline = devices.filter((d) => !d.last_seen_at || d.last_seen_at < cutoff);
   const holders = [...new Map(devices.map((d) => [d.user_id, d.user_name])).entries()];
@@ -205,7 +208,7 @@ callMonitor.get('/call-monitor/overview', requirePermission('calls.monitor'), (r
   const leads = leadScope(req.user);
   const rScope = callScopeSql(req.user, 'r.user_id');
   const flagged = get<{ n: number }>(
-    `SELECT COUNT(*) n FROM call_recordings r JOIN leads l ON l.id = r.lead_id WHERE r.flagged_at IS NOT NULL AND ${leads.sql} AND ${rScope.sql}`, ...leads.params, ...rScope.params,
+    `SELECT COUNT(*) n FROM call_recordings r JOIN leads l ON l.id = r.lead_id WHERE r.flagged_at IS NOT NULL AND r.deleted_at IS NULL AND ${leads.sql} AND ${rScope.sql}`, ...leads.params, ...rScope.params,
   )!.n;
 
   const hours = new Map(all<any>(
@@ -271,7 +274,7 @@ callMonitor.get('/call-monitor/employees', requirePermission('calls.monitor'), (
       talk_seconds: s?.talk_seconds ?? 0, avg_seconds: connected ? Math.round((s?.talk_seconds ?? 0) / connected) : 0,
       recordings: s?.recordings ?? 0, recording_upload_rate: connected ? Math.round(((s?.recorded_answered ?? 0) / connected) * 100) : null,
       unmatched: s?.unmatched ?? 0, follow_ups_done: done, last_call_at: s?.last_call_at ?? null,
-      last_activity_at: get<{ t: string | null }>('SELECT MAX(created_at) t FROM activities WHERE actor_id = ?', p.id)?.t ?? null,
+      last_activity_at: get<{ t: string | null }>('SELECT MAX(created_at) t FROM activities WHERE actor_id = ? AND hidden_at IS NULL', p.id)?.t ?? null,
     };
   }).filter((r) => r !== null);
   const teamScope = callScopeSql(req.user, 'u.id');
@@ -325,7 +328,7 @@ callMonitor.get('/phone-calls/queue', requirePermission('recording.manage'), (re
     const scope = callScopeSql(req.user, 'user_id');
     const same = c.number
       ? get<{ n: number }>(
-          `SELECT COUNT(*) n FROM phone_calls WHERE number = ? AND id != ? AND match_status IN ('unmatched', 'ambiguous') AND dismissed_at IS NULL AND ${scope.sql}`, c.number, c.id, ...scope.params,
+          `SELECT COUNT(*) n FROM phone_calls WHERE number = ? AND id != ? AND match_status IN ('unmatched', 'ambiguous') AND dismissed_at IS NULL AND deleted_at IS NULL AND ${scope.sql}`, c.number, c.id, ...scope.params,
         )!.n
       : 0;
     return { ...shown[i], candidates, same_number_calls: same };
@@ -340,7 +343,7 @@ callMonitor.get('/phone-calls/queue', requirePermission('recording.manage'), (re
 });
 
 callMonitor.get('/phone-calls/:id', (req, res) => {
-  const c = get<any>(`${CALL_SELECT} WHERE pc.id = ?`, id(req.params.id));
+  const c = get<any>(`${CALL_SELECT} WHERE pc.id = ? AND pc.deleted_at IS NULL`, id(req.params.id));
   const monitor = Boolean(c) && has(req.user, 'calls.monitor') && inCallScope(req.user, c.user_id);
   const onLead = Boolean(c?.lead_id) && visibleLeadIds(req.user, [c.lead_id]).has(c.lead_id);
   if (!c || (!monitor && !onLead)) throw new HttpError(404, 'Call not found.');
@@ -387,7 +390,7 @@ callMonitor.post('/phone-calls/:id/restore', requirePermission('recording.manage
 /** A note and tags on one call. For the people who work the lead, or who manage recordings for that team. */
 callMonitor.patch('/phone-calls/:id', (req, res) => {
   const b = z.object({ note: z.string().trim().max(1000).optional(), tags: z.array(z.string().trim().min(1).max(30)).max(8).optional() }).parse(req.body);
-  const c = get<any>('SELECT * FROM phone_calls WHERE id = ?', id(req.params.id));
+  const c = get<any>('SELECT * FROM phone_calls WHERE id = ? AND deleted_at IS NULL', id(req.params.id));
   let allowed = Boolean(c) && has(req.user, 'recording.manage') && inCallScope(req.user, c.user_id);
   if (c && !allowed && c.match_status === 'matched' && c.lead_id) {
     try { workableLead(req.user, c.lead_id); allowed = true; } catch { allowed = false; }
@@ -430,22 +433,27 @@ callMonitor.delete('/call-ignored-numbers/:phone', requirePermission('recording.
 });
 
 // ---------- Recordings list ----------
-callMonitor.get('/call-recordings', requirePermission('calls.monitor'), (req, res) => {
-  const q = clean(req.query);
+/**
+ * The recordings a person may list, narrowed by the screen's filters. The list and the "delete everything shown"
+ * action both use it, so what is counted before a delete is exactly what the list shows.
+ */
+export function recordingFilter(user: SessionUser, q: Record<string, unknown>) {
   const f = filterQuery.parse(q);
   const extra = z.object({ state: z.enum(['filed', 'parked', 'all']).default('filed'), flagged: z.literal('1').optional(), ai: z.enum(['done', 'none', 'failed']).optional(), lead: z.coerce.number().int().positive().optional() })
     .parse({ state: q.state, flagged: q.flagged, ai: q.ai, lead: q.lead });
-  const manage = has(req.user, 'recording.manage');
+  const manage = has(user, 'recording.manage');
   const range = rangeOf(f, false);
-  const leads = leadScope(req.user);
-  const scope = callScopeSql(req.user, 'rr.user_id');
+  const leads = leadScope(user);
+  const scope = callScopeSql(user, 'rr.user_id');
   const sql: string[] = [];
   const params: (string | number)[] = [];
   const add = (s: string, ...p: (string | number)[]) => { sql.push(s); params.push(...p); };
   // Recordings on leads: the lead must be one this person sees. Parked ones: only for people who manage recordings.
   add(`((rr.kind = 'r' AND ${leads.sql}) OR (rr.kind = 'p' AND ?))`, ...leads.params, manage ? 1 : 0);
   // A recording whose employee is unknown (very old rows) is shown to admins only.
-  add(`(${req.user.role === 'admin' ? 'rr.user_id IS NULL OR ' : ''}${scope.sql})`, ...scope.params);
+  add(`(${user.role === 'admin' ? 'rr.user_id IS NULL OR ' : ''}${scope.sql})`, ...scope.params);
+  // A recording of a call that is in the trash is never shown, even if it somehow stayed behind.
+  add('pc.deleted_at IS NULL');
   if (extra.state === 'filed') add(`rr.kind = 'r'`);
   if (extra.state === 'parked') add(`rr.kind = 'p'`);
   if (range.from) add('COALESCE(rr.recorded_at, rr.created_at) >= ?', range.from);
@@ -465,7 +473,7 @@ callMonitor.get('/call-recordings', requirePermission('calls.monitor'), (req, re
   if (extra.ai === 'none') add('ai.id IS NULL');
   if (f.q) {
     const digits = f.q.replace(/\D/g, '');
-    const hidden = phoneMasked(req.user);
+    const hidden = phoneMasked(user);
     const byNumber = digits.length >= 3 && !hidden;
     // A dialer's file name usually holds the customer's number, so someone whose role hides numbers
     // cannot find a recording by typing digits that are in its file name.
@@ -477,14 +485,18 @@ callMonitor.get('/call-recordings', requirePermission('calls.monitor'), (req, re
   }
   const from = `(
       SELECT 'r' AS kind, r.id, r.lead_id, r.user_id, r.device_id, r.recorded_at, r.created_at, r.duration_seconds, r.size, r.mime, r.source, r.original_filename,
-        r.phone_call_id, r.flagged_at, r.flagged_by, r.flag_reason, r.simulated FROM call_recordings r
+        r.phone_call_id, r.flagged_at, r.flagged_by, r.flag_reason, r.simulated FROM call_recordings r WHERE r.deleted_at IS NULL
       UNION ALL
       SELECT 'p', k.id, NULL, k.user_id, k.device_id, k.recorded_at, k.created_at, k.duration_seconds, k.size, k.mime, 'phone', k.original_filename,
-        k.phone_call_id, NULL, NULL, '', k.simulated FROM call_recordings_parked k WHERE k.purpose = 'review'
+        k.phone_call_id, NULL, NULL, '', k.simulated FROM call_recordings_parked k WHERE k.purpose = 'review' AND k.deleted_at IS NULL
     ) rr
     LEFT JOIN phone_calls pc ON pc.id = rr.phone_call_id LEFT JOIN leads l ON l.id = rr.lead_id LEFT JOIN users u ON u.id = rr.user_id
-    LEFT JOIN call_devices d ON d.id = rr.device_id LEFT JOIN call_ai ai ON ai.recording_id = rr.id AND rr.kind = 'r' LEFT JOIN users fb ON fb.id = rr.flagged_by`;
-  const where = sql.join(' AND ');
+    LEFT JOIN call_devices d ON d.id = rr.device_id LEFT JOIN call_ai ai ON ai.recording_id = rr.id AND rr.kind = 'r' AND ai.deleted_at IS NULL LEFT JOIN users fb ON fb.id = rr.flagged_by`;
+  return { f, from, where: sql.join(' AND '), params, manage };
+}
+
+callMonitor.get('/call-recordings', requirePermission('calls.monitor'), (req, res) => {
+  const { f, from, where, params, manage } = recordingFilter(req.user, clean(req.query));
   const total = get<{ n: number }>(`SELECT COUNT(*) n FROM ${from} WHERE ${where}`, ...params)!.n;
   const masked = phoneMasked(req.user);
   const rows = all<any>(
@@ -541,7 +553,7 @@ function reportView(r: any, numbersHidden = false) {
     if (EVIDENCE[key]) {
       // Real rows from this phone since the report was made. The result itself is set only by a person.
       const seen = get<{ calls: number; recs: number }>(
-        `SELECT COUNT(*) AS calls, COALESCE(SUM(recording_status IN ('uploaded', 'parked')), 0) AS recs FROM phone_calls WHERE phone_uid = ? AND created_at >= ? AND ${EVIDENCE[key]}`,
+        `SELECT COUNT(*) AS calls, COALESCE(SUM(recording_status IN ('uploaded', 'parked')), 0) AS recs FROM phone_calls WHERE phone_uid = ? AND created_at >= ? AND deleted_at IS NULL AND ${EVIDENCE[key]}`,
         phone?.phone_uid ?? '', r.created_at,
       )!;
       evidence = seen.calls ? `${seen.calls} ${seen.calls === 1 ? 'call' : 'calls'}, ${seen.recs} ${seen.recs === 1 ? 'recording' : 'recordings'}` : 'no call of this kind yet';
@@ -565,11 +577,11 @@ callMonitor.get('/call-devices/:id', anyOf('recording.manage', 'calls.monitor'),
   const d = scopedDevice(req, id(req.params.id));
   // Every row for the same physical phone: who had it, and when.
   const sameKeys = all<any>(
-    `SELECT u.name AS user_name, d.assigned_at, d.released_at, d.status FROM call_devices d JOIN users u ON u.id = d.user_id WHERE d.phone_uid = ? ORDER BY d.assigned_at DESC`, d.phone_uid,
+    `SELECT u.name AS user_name, d.assigned_at, d.released_at, d.status FROM call_devices d JOIN users u ON u.id = d.user_id WHERE d.phone_uid = ? AND d.deleted_at IS NULL ORDER BY d.assigned_at DESC`, d.phone_uid,
   );
   const reports = all<any>(
     `SELECT r.*, u.name AS user_name FROM call_device_reports r LEFT JOIN users u ON u.id = r.user_id
-     WHERE r.device_id IN (SELECT id FROM call_devices WHERE phone_uid = ?) ORDER BY r.id DESC LIMIT 20`, d.phone_uid,
+     WHERE r.device_id IN (SELECT id FROM call_devices WHERE phone_uid = ? AND deleted_at IS NULL) ORDER BY r.id DESC LIMIT 20`, d.phone_uid,
   ).map((r) => reportView(r, phoneMasked(req.user)));
   res.json({ device: deviceView(d, phoneMasked(req.user)), history: sameKeys, reports });
 });
@@ -631,8 +643,8 @@ callMonitor.get('/call-settings', requirePermission('settings.manage'), (_req, r
     policy, notice: monitoringNotice(policy.scope), retention_days: getSetting('recording_retention_days', 0), offline_minutes: offlineMinutes(),
     storage: storageStats(),
     devices: {
-      active: get<{ n: number }>(`SELECT COUNT(*) n FROM call_devices WHERE status = 'active'`)!.n,
-      on_old_policy: get<{ n: number }>(`SELECT COUNT(*) n FROM call_devices WHERE status = 'active' AND policy_version_seen < ?`, policy.version)!.n,
+      active: get<{ n: number }>(`SELECT COUNT(*) n FROM call_devices WHERE status = 'active' AND deleted_at IS NULL`)!.n,
+      on_old_policy: get<{ n: number }>(`SELECT COUNT(*) n FROM call_devices WHERE status = 'active' AND deleted_at IS NULL AND policy_version_seen < ?`, policy.version)!.n,
     },
     max_upload_mb_limit: MAX_UPLOAD_MB_LIMIT,
   });
@@ -665,7 +677,7 @@ callMonitor.put('/call-settings', requirePermission('settings.manage'), (req, re
 // ---------- Who may listen and download ----------
 const SWITCHES = { listen: 'recording.listen', download: 'recording.download', manage: 'recording.manage', monitor: 'calls.monitor' } as const satisfies Record<string, Action>;
 type Switch = keyof typeof SWITCHES;
-const roleSet = (role: Role): Action[] => (role === 'admin' ? [...PERMISSIONS.admin] : getSetting<Partial<Record<Role, Action[]>>>('role_permissions', {})[role] ?? PERMISSIONS[role]);
+export const roleSet = (role: Role): Action[] => (role === 'admin' ? [...PERMISSIONS.admin] : getSetting<Partial<Record<Role, Action[]>>>('role_permissions', {})[role] ?? PERMISSIONS[role]);
 const switchesOf = (actions: Action[]) => Object.fromEntries((Object.keys(SWITCHES) as Switch[]).map((k) => [k, actions.includes(SWITCHES[k])])) as Record<Switch, boolean>;
 
 callMonitor.get('/call-access', requirePermission('user.manage'), (_req, res) => {
@@ -820,11 +832,11 @@ callMonitor.get('/leads/:id/calls', (req, res) => {
 
   const phone = all<any>(
     `SELECT pc.*, u.name AS employee_name, d.name AS device_name, d.model AS device_model FROM phone_calls pc JOIN users u ON u.id = pc.user_id
-     LEFT JOIN call_devices d ON d.id = pc.device_id WHERE pc.lead_id = ? AND pc.dismissed_at IS NULL`,
+     LEFT JOIN call_devices d ON d.id = pc.device_id WHERE pc.lead_id = ? AND pc.dismissed_at IS NULL AND pc.deleted_at IS NULL`,
     lead.id,
   ).map((c) => {
-    const rec = get<any>('SELECT * FROM call_recordings WHERE phone_call_id = ? ORDER BY id LIMIT 1', c.id)
-      ?? (c.call_id ? get<any>('SELECT * FROM call_recordings WHERE call_id = ? ORDER BY id LIMIT 1', c.call_id) : undefined);
+    const rec = get<any>('SELECT * FROM call_recordings WHERE phone_call_id = ? AND deleted_at IS NULL ORDER BY id LIMIT 1', c.id)
+      ?? (c.call_id ? get<any>('SELECT * FROM call_recordings WHERE call_id = ? AND deleted_at IS NULL ORDER BY id LIMIT 1', c.call_id) : undefined);
     return {
       key: `p${c.id}`, phone_call_id: c.id as number | null, call_id: c.call_id as number | null, source: 'phone',
       direction: direction(c), type: c.type, status: callStatus(c), started_at: c.started_at, duration_seconds: c.duration_seconds, duration_exact: true,
@@ -832,6 +844,7 @@ callMonitor.get('/leads/:id/calls', (req, res) => {
       number: show(c.number), number_masked: Boolean(c.number) && masked, sim_id: c.sim_id, match_method: c.match_method, simulated: false,
       recording_status: rec ? 'uploaded' : c.recording_status === 'parked' ? 'pending' : c.recording_status,
       recording: recordingOf(rec), ai: aiOf(rec?.id), note: c.note, tags: parseJson<string[]>(c.tags, []), editable,
+      recording_deleted_by: c.recording_status === 'deleted' && c.recording_deleted_by ? userName(c.recording_deleted_by) : '',
     };
   });
   const office = all<any>(
@@ -840,7 +853,7 @@ callMonitor.get('/leads/:id/calls', (req, res) => {
     lead.id,
   ).map((c) => {
     const fromButton = String(c.provider_id ?? '').startsWith('phone-');
-    const rec = get<any>('SELECT * FROM call_recordings WHERE call_id = ? ORDER BY id LIMIT 1', c.id);
+    const rec = get<any>('SELECT * FROM call_recordings WHERE call_id = ? AND deleted_at IS NULL ORDER BY id LIMIT 1', c.id);
     const status = c.status === 'dialling' ? 'dialling' : c.status === 'completed' ? 'answered' : 'not_answered';
     return {
       key: `c${c.id}`, phone_call_id: null as number | null, call_id: c.id as number | null, source: fromButton ? 'crm' : 'office_line',

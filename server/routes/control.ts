@@ -318,7 +318,7 @@ control.get('/monitor', requirePermission('whatsapp.monitor'), (_req, res) => {
     `SELECT u.id, u.name, u.role, u.last_login_at, n.display_number,
       (SELECT COUNT(*) FROM wa_messages m WHERE m.actor_id = u.id AND m.created_at >= ?) AS messages,
       (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.created_at >= ?) AS calls,
-      (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.created_at >= ?) AS actions,
+      (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.hidden_at IS NULL AND a.created_at >= ?) AS actions,
       (SELECT COUNT(*) FROM wa_campaigns c WHERE c.created_by = u.id AND c.created_at >= ?) AS broadcasts,
       (SELECT COUNT(*) FROM sessions s WHERE s.user_id = u.id AND s.expires_at > ?) AS sessions
      FROM users u LEFT JOIN wa_numbers n ON n.user_id = u.id WHERE u.status = 'active' ORDER BY actions DESC, u.name`,
@@ -336,7 +336,7 @@ control.get('/monitor', requirePermission('whatsapp.monitor'), (_req, res) => {
     ),
     feed: all(
       `SELECT a.id, a.type, a.title, a.created_at, u.name AS actor, l.id AS lead_id, l.name AS lead_name FROM activities a
-       LEFT JOIN users u ON u.id = a.actor_id JOIN leads l ON l.id = a.lead_id ORDER BY a.id DESC LIMIT 40`,
+       LEFT JOIN users u ON u.id = a.actor_id JOIN leads l ON l.id = a.lead_id WHERE a.hidden_at IS NULL ORDER BY a.id DESC LIMIT 40`,
     ),
     pending_broadcasts: all(
       `SELECT c.id, c.name, u.name AS created_by_name FROM wa_campaigns c LEFT JOIN users u ON u.id = c.created_by WHERE c.status = 'pending_approval'`,

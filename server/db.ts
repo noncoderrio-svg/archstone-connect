@@ -898,6 +898,23 @@ db.exec('CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity, entity
 addColumn('call_device_reports', 'battery_impact', `TEXT NOT NULL DEFAULT ''`);
 addColumn('call_device_reports', 'background_reliability', `TEXT NOT NULL DEFAULT ''`);
 
+// ---------- Admin delete with a 30-day trash (docs/CALL-DELETE-BRIEF.md). Additive only. ----------
+// A delete only sets deleted_at. The scheduler removes the row and its file 30 days later.
+// delete_group names the listed item a hidden child went with ("c12" = call 12), so restoring that item brings its children back.
+for (const table of ['call_recordings', 'call_recordings_parked', 'phone_calls', 'call_ai', 'call_devices']) {
+  addColumn(table, 'deleted_at', 'TEXT');
+  addColumn(table, 'deleted_by', 'INTEGER');
+  addColumn(table, 'delete_group', `TEXT NOT NULL DEFAULT ''`);
+}
+addColumn('phone_calls', 'recording_deleted_by', 'INTEGER');
+// A call's timeline line on the lead is hidden, not removed, while the call is in the trash.
+addColumn('activities', 'hidden_at', 'TEXT');
+db.exec(`
+CREATE INDEX IF NOT EXISTS idx_call_recordings_deleted ON call_recordings(deleted_at);
+CREATE INDEX IF NOT EXISTS idx_parked_deleted ON call_recordings_parked(deleted_at);
+CREATE INDEX IF NOT EXISTS idx_phone_calls_deleted ON phone_calls(deleted_at);
+`);
+
 type Row = Record<string, any>;
 type Params = SQLInputValue[];
 

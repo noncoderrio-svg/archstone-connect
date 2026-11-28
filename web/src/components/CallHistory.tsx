@@ -3,10 +3,12 @@ import {
 } from 'lucide-react';
 import { useRef, useState, type ReactNode } from 'react';
 import { api, useApi } from '../lib/api.ts';
+import { useAuth } from '../lib/auth.tsx';
+import { useCallDelete } from '../pages/calls/Delete.tsx';
 import { dateTime, isOverdue, prettyPhone, timeOnly } from '../lib/format.ts';
 import { CallAiPanel, CallPlayer, callLength, callStatusLabel, qualificationLabel, qualificationTone } from './CallPlayer.tsx';
 import { CountTabs, SearchBox } from './Filters.tsx';
-import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Input, Modal, Select, Skeleton, Textarea, cx, useAction, useToast } from './ui.tsx';
+import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Input, Menu, Modal, Select, Skeleton, Textarea, cx, useAction, useToast } from './ui.tsx';
 
 interface CallItem {
   key: string;
@@ -175,6 +177,8 @@ function FlagBox({ c, can, onChanged }: { c: CallItem; can: Can; onChanged: () =
 
 /** Everything about one call: the facts, the player, the AI panel, notes and tags. */
 function CallDetail({ c, leadId, can, onChanged }: { c: CallItem; leadId: number; can: Can; onChanged: () => void }) {
+  const { can: allowed } = useAuth();
+  const del = useCallDelete(onChanged);
   const [seek, setSeek] = useState<number | null>(null);
   const taps = useRef(0);
   // Each tap gets a slightly different value, so tapping the same transcript line twice still jumps.
@@ -232,6 +236,15 @@ function CallDetail({ c, leadId, can, onChanged }: { c: CallItem; leadId: number
             </>
           )}
       </div>
+
+      {allowed('calls.delete') && c.phone_call_id && (
+        <div className="flex justify-end border-t border-line pt-3">
+          <Menu label="Delete options" items={[
+            { label: 'Delete this call…', icon: <Trash2 size={16} />, danger: true, onClick: () => void del.calls([c.phone_call_id!]) },
+            ...(rec ? [{ label: 'Delete only the recording…', icon: <Trash2 size={16} />, danger: true, onClick: () => void del.recordings([`r${rec.id}`]) }] : []),
+          ]}>Delete…</Menu>
+        </div>
+      )}
 
       <div className="border-t border-line pt-4">
         {c.editable && can.edit && c.phone_call_id

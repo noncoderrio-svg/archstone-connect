@@ -1,11 +1,12 @@
 // The Calls tab: every synced call, with all the filters. Overview cards open this list already filtered.
-import { Ban, Link2, Undo2, Unlink } from 'lucide-react';
+import { Ban, Link2, Trash2, Undo2, Unlink } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Badge, Button, Card, Chip, Empty, Modal, cx, useAction } from '../../components/ui.tsx';
+import { ActionBar, Badge, Button, Card, Chip, Empty, Menu, Modal, cx, useAction } from '../../components/ui.tsx';
 import { api, useApi } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { dateTime } from '../../lib/format.ts';
+import { RowCheck, filterOf, useCallDelete, usePicked } from './Delete.tsx';
 import { DismissModal, LinkModal, type CallTarget } from './Dialogs.tsx';
 import {
   AiBadge, CallFilterBar, CallIcon, ListLoading, LoadError, MatchBadge, Pager, PlayButton, RecordingBadge, SetupSteps, apiQuery, callLabel, callLength, contactWords,
@@ -129,9 +130,12 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
   useReloadOnChange(reload);
   const [open, setOpen] = useState<number | null>(null);
   const [linking, setLinking] = useState<CallTarget | null>(null);
-  const { changed } = usePlayer();
+  const { changed, stop } = usePlayer();
   const manage = can('recording.manage');
   const listen = can('recording.listen');
+  const canDelete = can('calls.delete');
+  const del = useCallDelete(() => { stop(); changed(); });
+  const { picked, toggle, setAll, clear } = usePicked(data);
   const filtered = ['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match', 'device', 'q'].some((k) => p.get(k));
   const when = dateWords(dateChoice(p, true));
 
@@ -144,6 +148,12 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
         </Chip>
       </CallFilterBar>
       <Card>
+        {canDelete && data && data.rows.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-line px-4 py-2 text-[13px] text-muted">
+            <label className="flex items-center gap-2"><RowCheck label="Select all calls on this page" checked={picked.size === data.rows.length} onChange={(on) => setAll(data.rows.map((r) => String(r.phone_call_id)), on)} />Select all on this page</label>
+            {filtered && <button type="button" className="font-medium text-red-700 hover:underline dark:text-red-400" onClick={() => void del.callsByFilter(filterOf(query))}>Delete all {data.total} matching calls…</button>}
+          </div>
+        )}
         {loading && !data ? <ListLoading /> : error || !data ? <LoadError error={error} onRetry={() => void reload()} /> : !data.rows.length ? (
           filtered
             ? <Empty title={`No calls ${when} match these filters`}><Button size="sm" className="mt-2" onClick={() => p.reset('calls', { date: p.get('date'), from: p.get('from'), to: p.get('to'), dismissed: p.get('dismissed') })}>Clear the filters</Button></Empty>
@@ -161,6 +171,7 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
           <ul className="divide-y divide-line">
             {data.rows.map((c) => (
               <li key={c.key} className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-sm hover:bg-surface-2/60', c.dismissed && 'opacity-70')}>
+                {canDelete && <RowCheck label={`Select the call at ${dateTime(c.started_at)}`} checked={picked.has(String(c.phone_call_id))} onChange={(on) => toggle(String(c.phone_call_id), on)} />}
                 <div className="min-w-0 flex-1 basis-64">
                   <p className="flex items-center gap-1.5 font-medium text-ink">
                     <CallIcon type={c.type} status={c.status} />
@@ -186,6 +197,12 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
                     <Button size="sm" onClick={() => setLinking(targetOf(c))}><Link2 size={14} />Link</Button>
                   )}
                   <Button size="sm" variant="ghost" onClick={() => setOpen(c.phone_call_id)}>Details</Button>
+                  {canDelete && (
+                    <Menu label="More actions for this call" items={[
+                      { label: 'Delete this call…', icon: <Trash2 size={16} />, danger: true, onClick: () => void del.calls([c.phone_call_id], c.lead?.name ?? '') },
+                      ...(c.recording ? [{ label: 'Delete only the recording…', icon: <Trash2 size={16} />, danger: true, onClick: () => void del.recordings([c.recording!.ref], c.lead?.name ?? '') }] : []),
+                    ]} />
+                  )}
                 </div>
               </li>
             ))}
@@ -193,6 +210,11 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
         )}
         {data && <Pager p={p} total={data.total} />}
       </Card>
+      {canDelete && picked.size > 0 && (
+        <ActionBar count={picked.size} onClear={clear}>
+          <Button variant="danger" onClick={() => void del.calls([...picked].map(Number))}><Trash2 size={15} />Delete</Button>
+        </ActionBar>
+      )}
       {linking && <LinkModal call={linking} onClose={() => setLinking(null)} onDone={() => { changed(linking); setLinking(null); }} />}
       {open !== null && <CallDetail id={open} onClose={() => setOpen(null)} />}
     </>

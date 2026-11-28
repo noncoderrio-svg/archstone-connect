@@ -18,6 +18,7 @@ import { erase } from './routes/erase.ts';
 import { legal } from './routes/legal.ts';
 import { callSync, recordings } from './routes/callSync.ts';
 import { callAppSignInPage, callMonitor } from './routes/callMonitor.ts';
+import { callDelete } from './routes/callDelete.ts';
 import { callAi } from './routes/callAi.ts';
 import { marketing } from './routes/marketing.ts';
 import { insights } from './routes/insights.ts';
@@ -93,7 +94,7 @@ export function createApp() {
   // A browser that is not signed in gets a plain "sign in first" page here; everyone else goes on to the normal check.
   app.get('/api/call-app/download', callAppSignInPage);
   app.use('/public', rateLimit(600), publicMedia, publicBuyer);
-  app.use('/api', requireAuth, erase, admin, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, sales, messaging, workplace, mobileApp, marketing, recordings, callMonitor, callAi);
+  app.use('/api', requireAuth, erase, admin, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, sales, messaging, workplace, mobileApp, marketing, recordings, callMonitor, callDelete, callAi);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found.')));
 
   const dist = resolve('dist');

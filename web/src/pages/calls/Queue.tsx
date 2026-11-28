@@ -1,11 +1,12 @@
 // Review queue: calls whose number matched no lead, or more than one. A person decides each one.
-import { Ban, Link2, UserPlus } from 'lucide-react';
+import { Ban, Link2, Trash2, UserPlus } from 'lucide-react';
 import { useState } from 'react';
 import { CountTabs } from '../../components/Filters.tsx';
-import { Button, Card, CardHeader, Empty, useAction } from '../../components/ui.tsx';
+import { Button, Card, CardHeader, Empty, Menu, useAction } from '../../components/ui.tsx';
 import { api, useApi } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { ago, dateTime, prettyPhone } from '../../lib/format.ts';
+import { useCallDelete } from './Delete.tsx';
 import { CreateLeadModal, DismissModal, LinkModal, type CallTarget } from './Dialogs.tsx';
 import {
   CallFilterBar, CallIcon, ListLoading, LoadError, MatchBadge, Pager, PlayButton, RecordingBadge, apiQuery, callLabel, callLength, contactWords, dateFiltered, numberText,
@@ -50,7 +51,9 @@ function IgnoreList({ onChanged }: { onChanged: () => void }) {
 
 export function QueueTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
   const { can } = useAuth();
-  const { changed } = usePlayer();
+  const { changed, stop } = usePlayer();
+  const canDelete = can('calls.delete');
+  const del = useCallDelete(() => { stop(); changed(); });
   const kind = p.get('kind') || 'unknown';
   const query = apiQuery(p, { todayDefault: false, keys: ['employee', 'team', 'type', 'status', 'recording', 'match', 'device', 'q'], extra: { kind }, paged: true });
   const { data, error, loading, reload } = useApi<QueueData>(`/phone-calls/queue?${query}`, ['leads']);
@@ -73,6 +76,11 @@ export function QueueTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
       <CallFilterBar p={p} lookups={lookups} todayDefault={false} show={['employee', 'team', 'type', 'status', 'recording', 'match']}
         shown={data?.total} noun={data?.total === 1 ? 'call' : 'calls'} searchPlaceholder="Number or employee" unplacedOnly />
       {kind === 'ignored' && <IgnoreList onChanged={() => void reload()} />}
+      {canDelete && !!data?.total && (
+        <p className="mb-3 text-right text-[13px]">
+          <button type="button" className="font-medium text-red-700 hover:underline dark:text-red-400" onClick={() => void del.oldQueueCalls(kind)}>Delete all older than 30 days…</button>
+        </p>
+      )}
       <Card>
         {data && kind === 'unknown' && data.total > 0 && (
           <p className="border-b border-line px-4 py-2 text-[13px] text-muted">
@@ -128,6 +136,12 @@ export function QueueTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
                   <Button size="sm" onClick={() => setDialog({ kind: 'link', call: targetOf(c) })}><Link2 size={14} />Link to a lead</Button>
                   {can('lead.create') && !!c.number && !c.candidates.length && c.match_status !== 'ambiguous' && <Button size="sm" onClick={() => setDialog({ kind: 'create', call: targetOf(c) })}><UserPlus size={14} />Create lead</Button>}
                   <Button size="sm" variant="ghost" onClick={() => setDialog({ kind: 'dismiss', call: targetOf(c) })}><Ban size={14} />Not a customer</Button>
+                  {canDelete && (
+                    <Menu label="More actions for this call" items={[
+                      { label: 'Delete this call…', icon: <Trash2 size={16} />, danger: true, onClick: () => void del.calls([c.phone_call_id]) },
+                      ...(c.recording ? [{ label: 'Delete only the recording…', icon: <Trash2 size={16} />, danger: true, onClick: () => void del.recordings([c.recording!.ref]) }] : []),
+                    ]} />
+                  )}
                 </div>
               </li>
             ))}

@@ -197,9 +197,15 @@ export function readParked(id: number) {
 /** A call keeps "uploaded" or "parked" while any of its recordings is left, and says "deleted" once none is. */
 function afterDelete(phoneCallId: number | null) {
   if (!phoneCallId) return;
-  const filed = get<{ n: number }>('SELECT COUNT(*) n FROM call_recordings WHERE phone_call_id = ?', phoneCallId)!.n;
-  const parked = get<{ n: number }>('SELECT COUNT(*) n FROM call_recordings_parked WHERE phone_call_id = ?', phoneCallId)!.n;
+  const filed = get<{ n: number }>('SELECT COUNT(*) n FROM call_recordings WHERE phone_call_id = ? AND deleted_at IS NULL', phoneCallId)!.n;
+  const parked = get<{ n: number }>('SELECT COUNT(*) n FROM call_recordings_parked WHERE phone_call_id = ? AND deleted_at IS NULL', phoneCallId)!.n;
   run('UPDATE phone_calls SET recording_status = ? WHERE id = ?', filed ? 'uploaded' : parked ? 'parked' : 'deleted', phoneCallId);
+}
+
+/** Removes one stored file from the disk and forgets the cached storage total. Used when the trash is emptied. */
+export function removeStoredFile(storageName: string) {
+  if (/^\d{4}-\d{2}\/[a-f0-9]{32}\.bin$/.test(storageName)) rmSync(join(folder(), storageName), { force: true });
+  used = null;
 }
 
 export function deleteRecording(id: number) {
@@ -235,8 +241,8 @@ function usedBytes() {
 
 /** What the admin's storage view shows. Free disk space is 0 when the platform cannot say. */
 export function storageStats() {
-  const filed = get<{ n: number; b: number }>('SELECT COUNT(*) n, COALESCE(SUM(size), 0) b FROM call_recordings')!;
-  const parked = get<{ n: number; b: number }>('SELECT COUNT(*) n, COALESCE(SUM(size), 0) b FROM call_recordings_parked')!;
+  const filed = get<{ n: number; b: number }>('SELECT COUNT(*) n, COALESCE(SUM(size), 0) b FROM call_recordings WHERE deleted_at IS NULL')!;
+  const parked = get<{ n: number; b: number }>('SELECT COUNT(*) n, COALESCE(SUM(size), 0) b FROM call_recordings_parked WHERE deleted_at IS NULL')!;
   let free = 0;
   try {
     const s = statfsSync(dataDir());

@@ -18,6 +18,35 @@ const SWITCHES: [Switch, string, string][] = [
   ['monitor', 'See this section', "See call counts, talk time, the call list and phones for their own team"],
 ];
 
+/** Who may delete calls, recordings, phones and AI results. Admins only until an admin switches it on for a role. */
+function DeleteAccess() {
+  const { user, refresh } = useAuth();
+  const { data, error, loading, reload } = useApi<{ roles: { role: string; label: string; delete: boolean; locked: boolean }[] }>('/call-delete-access');
+  const { busy, run } = useAction();
+  if (loading && !data) return <Card className="mt-3"><ListLoading rows={2} /></Card>;
+  if (error || !data) return <Card className="mt-3"><LoadError error={error} onRetry={() => void reload()} /></Card>;
+  return (
+    <Card className="mt-3">
+      <CardHeader title="Who can delete" hint="Deleted calls, recordings, phones and AI results stay in the Trash for 30 days, and every delete is written to the audit log" />
+      <ul className="divide-y divide-line">
+        {data.roles.map((r) => {
+          const own = user?.role !== 'admin' && user?.role === r.role;
+          return (
+            <li key={r.role} className="flex items-center justify-between gap-3 px-4 py-2.5">
+              <span className="min-w-0 text-sm"><span className="font-medium text-ink">{r.label}</span>{r.locked && <span className="block text-[13px] text-muted">Admins always have everything.</span>}</span>
+              <label className="flex items-center gap-2 text-sm text-body">
+                <Toggle checked={r.delete} disabled={r.locked || own || busy} label={`Delete for ${r.label}`}
+                  onChange={(next) => void run(() => api.put(`/call-delete-access/role/${r.role}`, { delete: next }), `Delete switched ${next ? 'on' : 'off'} for ${r.label}.`).then((ok) => { if (ok) { void reload(); void refresh(); } })} />
+                <span>Delete</span>
+              </label>
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
 export function AccessTab() {
   const { user, refresh } = useAuth();
   const { data, error, loading, reload } = useApi<{ roles: RoleRow[]; people: PersonRow[] }>('/call-access');
@@ -65,6 +94,8 @@ export function AccessTab() {
           })}
         </ul>
       </Card>
+
+      <DeleteAccess />
 
       <Card className="mt-3">
         <CardHeader title="People set differently from their role" hint="Access for one person is changed in Team, with the Permissions button beside their name" />

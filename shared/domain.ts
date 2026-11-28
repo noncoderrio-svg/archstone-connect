@@ -217,6 +217,7 @@ export const PERMISSION_GROUPS = [
       ['recording.download', 'Download call recordings'],
       ['recording.manage', 'Manage call recordings and call sync phones'],
       ['calls.monitor', 'See the Calls dashboard for their team: call counts, talk time and phones'],
+      ['calls.delete', 'Delete calls, recordings, phones and AI results (kept in the Trash for 30 days)'],
     ],
   },
   {
@@ -278,7 +279,7 @@ export const ADDED_ACTIONS: { version: number; actions: Action[]; when?: Action 
   // Everyone who could open KYC documents before keeps that; the rest are new.
   { version: 5, actions: ['bulletin.view', 'duty.manage', 'kyc.view'] },
   // The Calls dashboard, for the roles that manage a team.
-  { version: 6, actions: ['calls.monitor'] },
+  { version: 6, actions: ['calls.monitor', 'calls.delete'] },
 ];
 
 /** What a customer may object to on a call. The AI picks from this list and the pages show the labels. */

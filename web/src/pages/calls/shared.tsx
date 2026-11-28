@@ -51,15 +51,15 @@ export interface PlayItem {
  * so a player still holding that call's old recording address is closed.
  */
 export interface ChangedCall { phone_call_id: number; number?: string }
-export const PlayerCtx = createContext<{ current: PlayItem | null; play: (item: PlayItem) => void; stamp: number; changed: (call?: ChangedCall) => void }>({
-  current: null, play: () => undefined, stamp: 0, changed: () => undefined,
+export const PlayerCtx = createContext<{ current: PlayItem | null; play: (item: PlayItem) => void; stamp: number; changed: (call?: ChangedCall) => void; stop: () => void }>({
+  current: null, play: () => undefined, stamp: 0, changed: () => undefined, stop: () => undefined,
 });
 export const usePlayer = () => useContext(PlayerCtx);
 
 export interface Lookups { employees: Option[]; teams: Option[]; projects: Option[] }
 
 // ---------- Address-bar state ----------
-export type TabKey = 'overview' | 'calls' | 'recordings' | 'queue' | 'phones' | 'access';
+export type TabKey = 'overview' | 'calls' | 'recordings' | 'queue' | 'phones' | 'access' | 'trash';
 /** Filters that mean the same thing on every tab, so they stay when the person changes tab. */
 export const SHARED_KEYS = ['date', 'from', 'to', 'employee', 'team', 'project', 'source'] as const;
 

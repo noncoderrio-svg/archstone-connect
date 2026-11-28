@@ -8,6 +8,7 @@ import { Badge, Button, Empty, ErrorNote, IconButton, Modal, StatusDot, Textarea
 import { api, useApi } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { dateTime } from '../../lib/format.ts';
+import { useCallDelete } from './Delete.tsx';
 import { ListLoading, LoadError, clock, usePlayer, type PlayItem } from './shared.tsx';
 
 const SPEEDS = [1, 1.25, 1.5, 2];
@@ -74,6 +75,8 @@ export function StickyPlayer({ item, onClose, onLink }: { item: PlayItem; onClos
   const [flag, setFlag] = useState({ on: item.flagged, reason: item.flag_reason });
   const { busy, run } = useAction();
   const manage = can('recording.manage');
+  const canDelete = can('calls.delete');
+  const del = useCallDelete(() => { changed(); onClose(); });
 
   const seek = (seconds: number) => {
     const a = audio.current;
@@ -195,7 +198,11 @@ export function StickyPlayer({ item, onClose, onLink }: { item: PlayItem; onClos
             </>
           )}
           {can('recording.download') && <a className={action} href={`${item.play_url}?download=1`}><Download size={15} />Download</a>}
-          {manage && <button type="button" className={cx(action, 'text-red-700 dark:text-red-400')} onClick={() => setDialog('delete')}><Trash2 size={15} />Delete</button>}
+          {(canDelete || manage) && (
+            <button type="button" className={cx(action, 'text-red-700 dark:text-red-400')}
+              onClick={() => (canDelete ? void del.recordings([item.ref], item.title) : setDialog('delete'))}><Trash2 size={15} />Delete</button>
+          )}
+          {canDelete && !item.parked && item.lead && <button type="button" className={cx(action, 'text-red-700 dark:text-red-400')} onClick={() => void del.ai(item.id)}><Trash2 size={15} />Delete AI results</button>}
         </div>
       </div>
 
@@ -203,7 +210,7 @@ export function StickyPlayer({ item, onClose, onLink }: { item: PlayItem; onClos
       {dialog === 'access' && <AccessModal item={item} onClose={() => setDialog('')} />}
       {dialog === 'delete' && (
         <Modal title="Delete this recording?" onClose={() => setDialog('')}>
-          <p className="text-sm text-body">The recording of <span className="font-medium text-ink">{item.title}</span> will be removed from the CRM for everyone, with its transcript and AI summary. This cannot be undone. The copy on the phone is not touched.</p>
+          <p className="text-sm text-body">The recording of <span className="font-medium text-ink">{item.title}</span> will be moved to the Trash for 30 days, with its transcript and AI summary. An admin can bring it back from there. The copy on the phone is not touched.</p>
           <div className="mt-4 flex justify-end gap-2">
             <Button onClick={() => setDialog('')}>Keep it</Button>
             <Button variant="danger" busy={busy} onClick={() => void remove()}><Trash2 size={15} />Delete recording</Button>

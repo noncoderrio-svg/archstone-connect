@@ -118,7 +118,7 @@ export function aiStatus() {
   const used = usageToday();
   const analysing = state === 'none' ? 'none' : brain(prefer(s));
   const available = state !== 'none';
-  const count = (sql: string) => get<{ n: number }>(`SELECT COUNT(*) n FROM call_ai WHERE ${sql}`)!.n;
+  const count = (sql: string) => get<{ n: number }>(`SELECT COUNT(*) n FROM call_ai WHERE deleted_at IS NULL AND ${sql}`)!.n;
   let message: string;
   if (!available) message = notSetUpMessage();
   else if (s.mode === 'off') message = SWITCHED_OFF;
@@ -535,7 +535,7 @@ function audioSeconds(rec: { duration_seconds: number | null; phone_call_id: num
 
 /** The recording, only if this person may work its lead. Answers "not found" for anything they may not see, so ids cannot be probed. */
 export function recordingFor(user: SessionUser, recordingId: number) {
-  const rec = get<any>('SELECT * FROM call_recordings WHERE id = ?', recordingId);
+  const rec = get<any>('SELECT * FROM call_recordings WHERE id = ? AND deleted_at IS NULL', recordingId);
   if (!rec) throw new HttpError(404, 'Recording not found.');
   try {
     workableLead(user, rec.lead_id);
@@ -566,7 +566,11 @@ export function requestJob(user: SessionUser, recordingId: number, step: 'full' 
   if (seconds === null && rec.size >= INLINE_LIMIT_BYTES) throw new HttpError(413, `This call's length is not known and its file is too large for AI.`);
 
   return tx(() => {
-    const job = get<any>('SELECT * FROM call_ai WHERE recording_id = ?', rec.id);
+    // AI results an admin deleted are gone: the call starts again from nothing, and the old row is reused.
+    const old = get<any>('SELECT * FROM call_ai WHERE recording_id = ?', rec.id);
+    // The hidden timeline line of the deleted summary goes for good, since that summary can no longer be restored.
+    if (old?.deleted_at && old.lead_id && old.summary) run(`DELETE FROM activities WHERE lead_id = ? AND type = 'ai_call' AND body = ? AND hidden_at IS NOT NULL`, old.lead_id, old.summary);
+    const job = old?.deleted_at ? { ...old, status: 'failed', step: 'full', transcript: '', simulated: 0, audio_seconds: 0 } : old;
     if (job && IN_PROGRESS.includes(job.status)) throw new HttpError(409, 'This call is already being analysed.');
     const hasTranscript = Boolean(job?.transcript);
     if (job?.status === 'done' && !force) {
@@ -590,7 +594,7 @@ export function requestJob(user: SessionUser, recordingId: number, step: 'full' 
         `UPDATE call_ai SET lead_id = ?, phone_call_id = ?, status = 'queued', step = ?, error = '', attempts = 0, next_attempt_at = NULL, requested_by = ?, audio_seconds = ?,
            transcript = ?, transcript_language = ?, transcribe_provider = ?, transcribe_model = ?,
            analysis = '', summary = '', qualification = '', interest_level = '', objections = '[]', analyse_provider = '', analyse_model = '',
-           simulated = ?, created_at = ?, updated_at = ?, completed_at = NULL, spent_seconds = ? WHERE id = ?`,
+           simulated = ?, created_at = ?, updated_at = ?, completed_at = NULL, spent_seconds = ?, deleted_at = NULL, deleted_by = NULL, delete_group = '' WHERE id = ?`,
         rec.lead_id, rec.phone_call_id ?? null, step, user.id, reuse ? job.audio_seconds : seconds ?? 0,
         reuse ? job.transcript : '', reuse ? job.transcript_language : '', reuse ? job.transcribe_provider : '', reuse ? job.transcribe_model : '',
         reuse ? job.simulated : 0, reuse ? job.created_at : now, now, reuse ? job.spent_seconds ?? 0 : spentBefore, job.id,
@@ -641,7 +645,7 @@ export function presentJob(job: any, canListen: boolean) {
   };
 }
 
-export const jobFor = (recordingId: number) => get<any>('SELECT * FROM call_ai WHERE recording_id = ?', recordingId);
+export const jobFor = (recordingId: number) => get<any>('SELECT * FROM call_ai WHERE recording_id = ? AND deleted_at IS NULL', recordingId);
 
 // ---------- The queue ----------
 /** After a temporary fault a job waits 2, then 10, then 60 minutes. A fourth fault in a row ends it. */
@@ -676,8 +680,8 @@ function storeAnalysis(jobId: number, result: AnalyseResult, s: AiSettings) {
   const a = tidyAnalysis(result.analysis);
   const simulated = result.simulated ? 1 : 0;
   return tx(() => {
-    const job = get<any>('SELECT id, lead_id, simulated FROM call_ai WHERE id = ?', jobId);
-    if (!job) return false; // The recording was deleted or moved while the AI was working.
+    const job = get<any>('SELECT id, lead_id, simulated, deleted_at FROM call_ai WHERE id = ?', jobId);
+    if (!job || job.deleted_at) return false; // The recording was deleted or moved while the AI was working.
     touch(
       job.id,
       `status = 'done', error = '', next_attempt_at = NULL, analysis = ?, summary = ?, qualification = ?, interest_level = ?, objections = ?, analyse_provider = ?, analyse_model = ?, simulated = ?, completed_at = ?`,
@@ -698,6 +702,7 @@ async function runJob(job: any) {
   const s = aiSettings();
   const rec = get<any>('SELECT * FROM call_recordings WHERE id = ?', job.recording_id);
   if (!rec) return void run('DELETE FROM call_ai WHERE id = ?', job.id);
+  if (rec.deleted_at) return; // In the Trash: the audio is not sent anywhere. Restore picks it up again.
   let attempts = job.attempts as number;
   try {
     let transcript = parse<Transcript | null>(job.transcript, null);
@@ -740,7 +745,7 @@ function queueNewRecordings(s: AiSettings, state: Readiness) {
   const waiting = all<any>(
     `SELECT r.id, r.lead_id, r.phone_call_id, r.mime, r.size, r.duration_seconds, r.simulated, pc.answered, pc.type AS call_type
      FROM call_recordings r JOIN leads l ON l.id = r.lead_id LEFT JOIN phone_calls pc ON pc.id = r.phone_call_id
-     WHERE r.created_at >= ? AND l.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM call_ai a WHERE a.recording_id = r.id)
+     WHERE r.created_at >= ? AND r.deleted_at IS NULL AND l.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM call_ai a WHERE a.recording_id = r.id)
      ORDER BY r.id LIMIT 20`,
     since,
   );
@@ -792,7 +797,7 @@ export async function callAiTick() {
     queueNewRecordings(s, state);
     // People who tapped Analyse go before the automatic queue.
     const job = get<any>(
-      `SELECT * FROM call_ai WHERE status = 'queued' AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY requested_by IS NULL, id LIMIT 1`, nowIso(),
+      `SELECT * FROM call_ai WHERE status = 'queued' AND deleted_at IS NULL AND (next_attempt_at IS NULL OR next_attempt_at <= ?) ORDER BY requested_by IS NULL, id LIMIT 1`, nowIso(),
     );
     if (!job) return false;
     await runJob(job);

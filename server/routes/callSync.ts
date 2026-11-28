@@ -13,8 +13,9 @@ import {
   callScopeSql, inCallScope, ingestCalls, istDayStart, lastCallMs, monitoringNotice, policyVersion, resolveCallForRecording, storedTime, syncPolicy,
   type CallIn, type DeviceRef, type Policy,
 } from '../services/phoneCalls.ts';
+import { trashParked, trashRecording } from '../services/callTrash.ts';
 import {
-  MAX_RECORDING_BYTES, audioType, deleteParked, deleteRecording, fileParked, findByHash, fingerprint, parkRecording, readStored, saveRecording,
+  MAX_RECORDING_BYTES, audioType, fileParked, findByHash, fingerprint, parkRecording, readStored, saveRecording,
   storageFull, storageStats,
 } from '../services/recordings.ts';
 import { acceptSecondFactor } from './admin.ts';
@@ -113,7 +114,7 @@ callSync.post('/login', async (req, res) => {
      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, NULL, ?, ?, ?, ?)
      ON CONFLICT(user_id, device_key) DO UPDATE SET name = excluded.name, manufacturer = excluded.manufacturer, model = excluded.model,
        android_version = excluded.android_version, app_version = excluded.app_version, token_hash = excluded.token_hash,
-       token_expires_at = excluded.token_expires_at, status = 'active', last_seen_at = excluded.last_seen_at,
+       token_expires_at = excluded.token_expires_at, status = 'active', last_seen_at = excluded.last_seen_at, deleted_at = NULL, deleted_by = NULL,
        android_id = CASE WHEN excluded.android_id != '' THEN excluded.android_id ELSE android_id END,
        assigned_at = excluded.assigned_at, released_at = NULL,
        sdk_int = CASE WHEN excluded.sdk_int > 0 THEN excluded.sdk_int ELSE sdk_int END,
@@ -180,11 +181,11 @@ callSync.get('/status', (req: DeviceRequest, res) => {
   res.json({
     user: { id: req.user.id, name: req.user.name, role: req.user.role },
     device: get('SELECT id, name, manufacturer, model, registered_at, last_upload_at, status, compat_status, last_call_sync_at FROM call_devices WHERE id = ?', d.id),
-    uploaded_today: get<{ n: number }>(`SELECT COUNT(*) n FROM call_recordings WHERE device_id = ? AND created_at >= date('now')`, d.id)!.n
-      + get<{ n: number }>(`SELECT COUNT(*) n FROM call_recordings_parked WHERE device_id = ? AND purpose = 'review' AND created_at >= date('now')`, d.id)!.n,
-    uploaded_total: get<{ n: number }>('SELECT COUNT(*) n FROM call_recordings WHERE device_id = ?', d.id)!.n
-      + get<{ n: number }>(`SELECT COUNT(*) n FROM call_recordings_parked WHERE device_id = ? AND purpose = 'review'`, d.id)!.n,
-    calls_today: get<{ n: number }>('SELECT COUNT(*) n FROM phone_calls WHERE phone_uid = ? AND started_at >= ?', d.phone_uid, istDayStart())!.n,
+    uploaded_today: get<{ n: number }>(`SELECT COUNT(*) n FROM call_recordings WHERE device_id = ? AND deleted_at IS NULL AND created_at >= date('now')`, d.id)!.n
+      + get<{ n: number }>(`SELECT COUNT(*) n FROM call_recordings_parked WHERE device_id = ? AND purpose = 'review' AND deleted_at IS NULL AND created_at >= date('now')`, d.id)!.n,
+    uploaded_total: get<{ n: number }>('SELECT COUNT(*) n FROM call_recordings WHERE device_id = ? AND deleted_at IS NULL', d.id)!.n
+      + get<{ n: number }>(`SELECT COUNT(*) n FROM call_recordings_parked WHERE device_id = ? AND purpose = 'review' AND deleted_at IS NULL`, d.id)!.n,
+    calls_today: get<{ n: number }>('SELECT COUNT(*) n FROM phone_calls WHERE phone_uid = ? AND started_at >= ? AND deleted_at IS NULL', d.phone_uid, istDayStart())!.n,
     last_call_ms: lastCallMs(d.phone_uid),
     policy_version: policyVersion(),
   });
@@ -354,6 +355,7 @@ function unwanted(call: any | null) {
   if (!call) return syncPolicy().scope === 'crm_only' ? NOT_CRM : 'This recording is from too long ago, or the clock on the phone was wrong when it was made.';
   if (call.contact_kind === 'ignored' && call.match_status !== 'matched') return 'This number is on the ignore list.';
   if (call.dismissed_at) return 'This call was set aside as not a customer call.';
+  if (call.deleted_at) return 'This call was deleted in the CRM.';
   if (call.recording_status === 'deleted') return 'A recording of this call was deleted in the CRM.';
   return '';
 }
@@ -622,7 +624,7 @@ function stream(req: Request, res: Response, row: { id: number; mime: string }, 
  * like one that does not exist, so recording ids cannot be probed.
  */
 function listenable(req: Request, id: number) {
-  const row = get<any>('SELECT * FROM call_recordings WHERE id = ?', id);
+  const row = get<any>('SELECT * FROM call_recordings WHERE id = ? AND deleted_at IS NULL', id);
   if (!row) throw new HttpError(404, 'Recording not found.');
   try {
     workableLead(req.user, row.lead_id);
@@ -645,7 +647,7 @@ recordings.get('/call-recordings/:id/play', requirePermission('recording.listen'
 
 /** A recording with no lead yet. Only people who both listen and manage recordings, and only for their own team's calls. */
 recordings.get('/call-recordings/parked/:id/play', requirePermission('recording.listen'), requirePermission('recording.manage'), (req, res) => {
-  const row = get<any>('SELECT * FROM call_recordings_parked WHERE id = ?', Number(req.params.id));
+  const row = get<any>('SELECT * FROM call_recordings_parked WHERE id = ? AND deleted_at IS NULL', Number(req.params.id));
   if (!row || !inCallScope(req.user, row.user_id)) throw new HttpError(404, 'Recording not found.');
   stream(req, res, row, readStored(row.storage_name), 'call-unlinked', {
     play: 'recording.play_parked', download: 'recording.download_parked', entity: 'call_recording_parked', detail: `call ${row.phone_call_id ?? 'none'}`,
@@ -654,7 +656,7 @@ recordings.get('/call-recordings/parked/:id/play', requirePermission('recording.
 
 /** A recording on a lead this person may see. Admins can also reach recordings of deleted leads, to remove them. */
 function filedRecording(req: Request, id: number) {
-  const row = get<any>('SELECT * FROM call_recordings WHERE id = ?', id);
+  const row = get<any>('SELECT * FROM call_recordings WHERE id = ? AND deleted_at IS NULL', id);
   if (!row) throw new HttpError(404, 'Recording not found.');
   if (req.user.role !== 'admin') {
     try { visibleLead(req.user, row.lead_id); } catch { throw new HttpError(404, 'Recording not found.'); }
@@ -663,17 +665,18 @@ function filedRecording(req: Request, id: number) {
 }
 
 recordings.delete('/call-recordings/parked/:id', requirePermission('recording.manage'), (req, res) => {
-  const row = get<any>('SELECT id, user_id, phone_call_id FROM call_recordings_parked WHERE id = ?', Number(req.params.id));
+  const row = get<any>('SELECT id, user_id, phone_call_id FROM call_recordings_parked WHERE id = ? AND deleted_at IS NULL', Number(req.params.id));
   if (!row || !inCallScope(req.user, row.user_id)) throw new HttpError(404, 'Recording not found.');
-  deleteParked(row.id);
-  audit(req, 'recording.delete_parked', 'call_recording_parked', row.id, `call ${row.phone_call_id ?? 'none'}`);
+  // Goes to the Trash for 30 days, where it can be restored.
+  trashParked(row.id, req.user.id);
+  audit(req, 'recording.delete_parked', 'call_recording_parked', row.id, `call ${row.phone_call_id ?? 'none'}; moved to the Trash`);
   res.json({ ok: true });
 });
 
 recordings.delete('/call-recordings/:id', requirePermission('recording.manage'), (req, res) => {
   const row = filedRecording(req, Number(req.params.id));
-  deleteRecording(row.id);
-  audit(req, 'recording.delete', 'call_recording', row.id, `lead ${row.lead_id}`);
+  trashRecording(row.id, req.user.id);
+  audit(req, 'recording.delete', 'call_recording', row.id, `lead ${row.lead_id}; moved to the Trash`);
   broadcast('leads');
   res.json({ ok: true });
 });
@@ -729,7 +732,7 @@ export function deviceView(d: any, numbersHidden = false) {
   return {
     id: d.id, name: d.name, manufacturer: d.manufacturer, model: d.model, android_version: d.android_version, app_version: d.app_version, status: d.status,
     registered_at: d.registered_at, last_seen_at: d.last_seen_at, last_upload_at: d.last_upload_at, user_name: d.user_name,
-    uploads: get<{ n: number }>('SELECT COUNT(*) n FROM call_recordings WHERE device_id = ?', d.id)!.n,
+    uploads: get<{ n: number }>('SELECT COUNT(*) n FROM call_recordings WHERE device_id = ? AND deleted_at IS NULL', d.id)!.n,
     user_id: d.user_id, phone_uid: d.phone_uid,
     online: d.status === 'active' && Boolean(d.last_seen_at) && d.last_seen_at >= minutesFromNow(-offlineMinutes()),
     sdk_int: d.sdk_int, app_version_code: d.app_version_code, dialer_package: d.dialer_package, dialer_label: d.dialer_label,
@@ -741,7 +744,7 @@ export function deviceView(d: any, numbersHidden = false) {
       .map((f) => ({ filename: numbersHidden ? hideDigits(f.filename) : f.filename, error: numbersHidden ? hideDigits(f.error) : f.error, attempts: f.attempts })),
     last_error: numbersHidden ? hideDigits(d.last_error) : d.last_error, free_storage_mb: d.free_storage_mb, last_call_sync_at: d.last_call_sync_at,
     compat_status: d.compat_status, compat_checked_at: d.compat_checked_at, notice_ack_at: d.notice_ack_at,
-    calls_today: get<{ n: number }>('SELECT COUNT(*) n FROM phone_calls WHERE device_id = ? AND started_at >= ?', d.id, since)!.n,
+    calls_today: get<{ n: number }>('SELECT COUNT(*) n FROM phone_calls WHERE device_id = ? AND started_at >= ? AND deleted_at IS NULL', d.id, since)!.n,
     uploads_today: uploadsToday(d.id, since),
     policy_current: d.policy_version_seen >= version,
     assigned_at: d.assigned_at, released_at: d.released_at,
@@ -750,7 +753,7 @@ export function deviceView(d: any, numbersHidden = false) {
 
 /** A phone whose employee is on this person's team. 404 for anyone else's, so ids cannot be probed. */
 export function scopedDevice(req: Request, id: number) {
-  const d = get<any>('SELECT d.*, u.name AS user_name FROM call_devices d JOIN users u ON u.id = d.user_id WHERE d.id = ?', id);
+  const d = get<any>('SELECT d.*, u.name AS user_name FROM call_devices d JOIN users u ON u.id = d.user_id WHERE d.id = ? AND d.deleted_at IS NULL', id);
   if (!d || !inCallScope(req.user, d.user_id)) throw new HttpError(404, 'Phone not found.');
   return d;
 }
@@ -759,7 +762,7 @@ recordings.get('/call-devices', anyOf('recording.manage', 'calls.monitor'), (req
   const scope = callScopeSql(req.user, 'd.user_id');
   const stats = storageStats();
   res.json({
-    devices: all<any>(`SELECT d.*, u.name AS user_name FROM call_devices d JOIN users u ON u.id = d.user_id WHERE ${scope.sql} ORDER BY d.status, u.name`, ...scope.params)
+    devices: all<any>(`SELECT d.*, u.name AS user_name FROM call_devices d JOIN users u ON u.id = d.user_id WHERE d.deleted_at IS NULL AND ${scope.sql} ORDER BY d.status, u.name`, ...scope.params)
       .map((d) => deviceView(d, phoneMasked(req.user))),
     storage_bytes: stats.bytes,
     recordings: stats.recordings,
@@ -810,7 +813,7 @@ recordings.post('/call-devices/:id/reassign', requirePermission('recording.manag
        VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(user_id, device_key) DO UPDATE SET name = excluded.name, manufacturer = excluded.manufacturer, model = excluded.model,
          android_version = excluded.android_version, app_version = excluded.app_version, token_hash = excluded.token_hash, token_expires_at = excluded.token_expires_at,
-         status = 'active', last_seen_at = excluded.last_seen_at, android_id = excluded.android_id, assigned_at = excluded.assigned_at, released_at = NULL,
+         status = 'active', last_seen_at = excluded.last_seen_at, android_id = excluded.android_id, assigned_at = excluded.assigned_at, released_at = NULL, deleted_at = NULL, deleted_by = NULL,
          sdk_int = excluded.sdk_int, app_version_code = excluded.app_version_code, dialer_package = excluded.dialer_package, dialer_label = excluded.dialer_label,
          compat_status = excluded.compat_status, compat_checked_at = excluded.compat_checked_at, notice_ack_at = NULL`,
       target.id, d.device_key, d.name, d.manufacturer, d.model, d.android_version, d.app_version, d.token_hash, d.token_expires_at, d.last_seen_at,

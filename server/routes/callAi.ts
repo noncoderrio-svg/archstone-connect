@@ -87,7 +87,7 @@ callAi.get('/call-ai/jobs', anyOf('settings.manage', 'recording.manage'), (req, 
   }).parse(Object.fromEntries(Object.entries(req.query).filter(([, v]) => typeof v === 'string' && v.trim() !== '')));
   // Only jobs on leads this person may see.
   const scope = leadScope(req.user);
-  const where = `${scope.sql}${q.status ? ' AND a.status = ?' : ''}`;
+  const where = `a.deleted_at IS NULL AND ${scope.sql}${q.status ? ' AND a.status = ?' : ''}`;
   const params = [...scope.params, ...(q.status ? [q.status] : [])];
   const from = 'call_ai a JOIN leads l ON l.id = a.lead_id LEFT JOIN users u ON u.id = a.requested_by';
   const total = get<{ n: number }>(`SELECT COUNT(*) n FROM ${from} WHERE ${where}`, ...params)!.n;
@@ -106,7 +106,7 @@ callAi.get('/call-ai/jobs', anyOf('settings.manage', 'recording.manage'), (req, 
 // ---------- Approving or dismissing what the AI suggested ----------
 /** The suggestion and its lead, only when this person may work that lead. */
 function suggestionFor(req: Request) {
-  const s = get<any>('SELECT * FROM call_ai_suggestions WHERE id = ?', id(req.params.id));
+  const s = get<any>('SELECT s.* FROM call_ai_suggestions s JOIN call_ai a ON a.id = s.call_ai_id WHERE s.id = ? AND a.deleted_at IS NULL', id(req.params.id));
   if (!s) throw new HttpError(404, 'Suggestion not found.');
   let lead: any;
   try {

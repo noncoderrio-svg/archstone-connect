@@ -64,8 +64,8 @@ crm.get('/leads', (req, res) => {
     `SELECT l.id, l.name, l.phone, l.email, l.source, l.stage, l.configuration, l.budget_lakhs, l.temperature, l.score, l.labels,
        l.created_at, l.last_activity_at, l.unread_count, l.do_not_contact, l.wa_opted_out_at, l.wa_opt_in,
        l.utm_campaign, l.adset, l.ad, l.last_disposition,
-       (SELECT a.body FROM activities a WHERE a.lead_id = l.id AND a.body != '' AND a.type != 'manager_note' ORDER BY a.id DESC LIMIT 1) AS last_comment,
-       (SELECT u2.name FROM activities a JOIN users u2 ON u2.id = a.actor_id WHERE a.lead_id = l.id AND a.type != 'manager_note' ORDER BY a.id DESC LIMIT 1) AS last_actor,
+       (SELECT a.body FROM activities a WHERE a.lead_id = l.id AND a.body != '' AND a.hidden_at IS NULL AND a.type != 'manager_note' ORDER BY a.id DESC LIMIT 1) AS last_comment,
+       (SELECT u2.name FROM activities a JOIN users u2 ON u2.id = a.actor_id WHERE a.lead_id = l.id AND a.hidden_at IS NULL AND a.type != 'manager_note' ORDER BY a.id DESC LIMIT 1) AS last_actor,
        p.name AS project_name, u.name AS owner_name,
        (SELECT MIN(t.due_at) FROM tasks t WHERE t.lead_id = l.id AND t.completed_at IS NULL) AS next_task_at
      FROM leads l LEFT JOIN projects p ON p.id = l.project_id LEFT JOIN users u ON u.id = l.owner_id
@@ -208,8 +208,8 @@ crm.get('/leads/:id', (req, res) => {
     calls: all(
       `SELECT c.id, c.status, c.duration_seconds, c.simulated, c.created_at, c.recording_url != '' AS has_recording, u.name AS caller,
          (c.provider_id NOT LIKE 'phone-%' OR c.synced_duration = 1) AS exact,
-         (SELECT r.id FROM call_recordings r WHERE r.call_id = c.id ORDER BY r.id LIMIT 1) AS recording_id,
-         (SELECT r.simulated FROM call_recordings r WHERE r.call_id = c.id ORDER BY r.id LIMIT 1) AS recording_simulated
+         (SELECT r.id FROM call_recordings r WHERE r.call_id = c.id AND r.deleted_at IS NULL ORDER BY r.id LIMIT 1) AS recording_id,
+         (SELECT r.simulated FROM call_recordings r WHERE r.call_id = c.id AND r.deleted_at IS NULL ORDER BY r.id LIMIT 1) AS recording_simulated
        FROM calls c JOIN users u ON u.id = c.user_id WHERE c.lead_id = ? ORDER BY c.id DESC LIMIT 20`,
       lead.id,
     ),
@@ -221,7 +221,7 @@ crm.get('/leads/:id', (req, res) => {
     booking: get(`SELECT id, status FROM bookings WHERE lead_id = ? AND status = 'active' ORDER BY id DESC LIMIT 1`, lead.id) ?? null,
     timeline: all(
       `SELECT a.id, a.type, a.title, a.body, a.created_at, u.name AS actor FROM activities a LEFT JOIN users u ON u.id = a.actor_id
-       WHERE a.lead_id = ? AND (a.type != 'manager_note' OR ?) ORDER BY a.id DESC LIMIT 200`,
+       WHERE a.lead_id = ? AND a.hidden_at IS NULL AND (a.type != 'manager_note' OR ?) ORDER BY a.id DESC LIMIT 200`,
       lead.id, isManager(req.user.role) ? 1 : 0,
     ),
     tasks: all(

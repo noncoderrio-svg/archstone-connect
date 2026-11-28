@@ -5,6 +5,7 @@ import { CALL_OBJECTIONS, CALL_QUALIFICATIONS, CALL_TASK_TYPES, isViewOnly } fro
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, localToUtc } from '../lib/format.ts';
+import { useCallDelete } from '../pages/calls/Delete.tsx';
 import { Badge, Button, ErrorNote, Input, Notice, Select, Textarea, cx, useToast } from './ui.tsx';
 
 // ---------- Small shared helpers (also used by the admin Calls page) ----------
@@ -352,6 +353,7 @@ export function CallAiPanel({ recordingId, leadId, canListen, onChanged, onSeek 
   const toast = useToast();
   const { data, error, loading, reload } = useApi<{ job: CallAi | null; status: AiStatus }>(`/call-ai/recordings/${recordingId}`, ['leads']);
   const [busy, setBusy] = useState('');
+  const del = useCallDelete(() => { void reload(); onChanged?.(); });
   const [problem, setProblem] = useState('');
   const [showTranscript, setShowTranscript] = useState(false);
   const [english, setEnglish] = useState(false);
@@ -582,6 +584,7 @@ export function CallAiPanel({ recordingId, leadId, canListen, onChanged, onSeek 
             {job.completed_at ? `, ${dateTime(job.completed_at)}` : ''}{job.requested_by_name ? `, started by ${job.requested_by_name}` : ''}. AI can make mistakes: check against the recording.
           </span>
           {canStart && mayRun && job.analysis && <button type="button" className="underline hover:text-ink" disabled={!!busy} onClick={again}>Analyse again</button>}
+          {can('calls.delete') && <button type="button" className="text-red-700 underline hover:text-red-800 dark:text-red-400" disabled={!!busy} onClick={() => void del.ai(recordingId)}>Delete AI results</button>}
         </div>
       )}
     </div>

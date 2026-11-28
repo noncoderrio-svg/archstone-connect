@@ -236,7 +236,7 @@ const rowById = (id: number) => get<any>('SELECT * FROM phone_calls WHERE id = ?
 
 /** Moves a call's waiting recordings onto its lead. */
 function fileRecordings(c: any) {
-  const parked = all<{ id: number }>(`SELECT id FROM call_recordings_parked WHERE phone_call_id = ? AND purpose = 'review' ORDER BY id`, c.id);
+  const parked = all<{ id: number }>(`SELECT id FROM call_recordings_parked WHERE phone_call_id = ? AND purpose = 'review' AND deleted_at IS NULL ORDER BY id`, c.id);
   for (const p of parked) fileParked(p.id, c.lead_id, c.call_id ?? null, c.id);
   if (parked.length) run(`UPDATE phone_calls SET recording_status = 'uploaded' WHERE id = ?`, c.id);
   return parked.length;
@@ -447,7 +447,7 @@ export function rematchNumber(number: string, method: 'late' | 'manual' = 'late'
   const found = leadsForNumber(number);
   if (found.status === 'unmatched') return 0;
   const waiting = all<any>(
-    `SELECT * FROM phone_calls WHERE number = ? AND match_status = 'unmatched' AND dismissed_at IS NULL ${sinceDays ? 'AND started_at >= ?' : ''} ORDER BY id`,
+    `SELECT * FROM phone_calls WHERE number = ? AND match_status = 'unmatched' AND dismissed_at IS NULL AND deleted_at IS NULL ${sinceDays ? 'AND started_at >= ?' : ''} ORDER BY id`,
     ...[number, ...(sinceDays ? [minutesFromNow(-sinceDays * 1440)] : [])],
   );
   let attached = 0;
@@ -468,7 +468,7 @@ export function rematchUnmatched(force = false) {
   lastRematch = Date.now();
   const numbers = all<{ number: string }>(
     `SELECT DISTINCT pc.number FROM phone_calls pc
-     WHERE pc.match_status = 'unmatched' AND pc.dismissed_at IS NULL AND pc.number != '' AND pc.started_at >= ?
+     WHERE pc.match_status = 'unmatched' AND pc.dismissed_at IS NULL AND pc.deleted_at IS NULL AND pc.number != '' AND pc.started_at >= ?
        AND (EXISTS (SELECT 1 FROM leads l WHERE l.phone = pc.number) OR EXISTS (SELECT 1 FROM lead_phones p WHERE p.phone = pc.number))`,
     minutesFromNow(-30 * 1440),
   );
@@ -481,7 +481,7 @@ export function rematchUnmatched(force = false) {
 // ---------- What a person does in the review queue ----------
 function scopedCall(user: SessionUser, id: number) {
   const c = rowById(id);
-  if (!c || !inCallScope(user, c.user_id)) throw new HttpError(404, 'Call not found.');
+  if (!c || c.deleted_at || !inCallScope(user, c.user_id)) throw new HttpError(404, 'Call not found.');
   return c;
 }
 
@@ -523,7 +523,7 @@ export function linkCall(user: SessionUser, phoneCallId: number, leadId: number,
     if (remember && n.usable && n.number !== lead.phone) {
       run(`INSERT INTO lead_phones(lead_id, phone, source, created_by) VALUES(?, ?, 'call_link', ?) ON CONFLICT(lead_id, phone) DO NOTHING`, lead.id, n.number, user.id);
       remembered = true;
-      const others = all<any>(`SELECT * FROM phone_calls WHERE number = ? AND match_status = 'unmatched' AND dismissed_at IS NULL AND id != ?`, n.number, c.id);
+      const others = all<any>(`SELECT * FROM phone_calls WHERE number = ? AND match_status = 'unmatched' AND dismissed_at IS NULL AND deleted_at IS NULL AND id != ?`, n.number, c.id);
       for (const o of others) { moved += moveToLead(o, lead.id, user.id); also += 1; }
     }
   });
@@ -537,7 +537,7 @@ export function unlinkCall(user: SessionUser, phoneCallId: number) {
   if (c.match_status !== 'matched' || !c.lead_id) throw new HttpError(409, 'This call is not linked to a lead.');
   visibleLead(user, c.lead_id);
   tx(() => {
-    const filed = all<{ id: number }>('SELECT id FROM call_recordings WHERE phone_call_id = ?', c.id);
+    const filed = all<{ id: number }>('SELECT id FROM call_recordings WHERE phone_call_id = ? AND deleted_at IS NULL', c.id);
     for (const r of filed) unfileRecording(r.id);
     run(
       `UPDATE phone_calls SET lead_id = NULL, call_id = NULL, match_status = 'unmatched', match_method = '', match_candidates = '[]', matched_by = NULL, matched_at = NULL,

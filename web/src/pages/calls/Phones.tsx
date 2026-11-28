@@ -1,12 +1,13 @@
 // The Phones tab: every company phone that has signed in to the Call Sync app, its health as the phone
 // last reported it, and the actions an admin can take (switch off, allow again, unlink, hand to someone else).
-import { BatteryCharging, BatteryMedium, CircleAlert, CircleCheck, Download, Smartphone, Upload } from 'lucide-react';
+import { BatteryCharging, BatteryMedium, CircleAlert, CircleCheck, Download, Smartphone, Trash2, Upload } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { CountTabs } from '../../components/Filters.tsx';
-import { Badge, Button, Card, CardHeader, Empty, ErrorNote, Input, Modal, Progress, Select, SelectField, StatusDot, TextField, TextareaField, cx, useAction, useToast } from '../../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, Empty, ErrorNote, Input, Menu, Modal, Progress, Select, SelectField, StatusDot, TextField, TextareaField, cx, useAction, useToast } from '../../components/ui.tsx';
 import { api, uploadWithProgress, useApi } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { ago, dateTime } from '../../lib/format.ts';
+import { DeletePhoneModal, useCallDelete } from './Delete.tsx';
 import { ListLoading, LoadError, SetupSteps, fileSize, useReloadOnChange, type CallParams } from './shared.tsx';
 
 interface Device {
@@ -76,7 +77,9 @@ const Fact = ({ label, children }: { label: string; children: ReactNode }) => (
 // ---------- The app file ----------
 function AppCard({ manage }: { manage: boolean }) {
   const toast = useToast();
+  const { can } = useAuth();
   const { data, error, loading, reload } = useApi<{ app: AppFile | null }>('/call-app');
+  const del = useCallDelete(() => void reload());
   const [open, setOpen] = useState(false);
   const [f, setF] = useState({ name: '', code: '' });
   const [file, setFile] = useState<File | null>(null);
@@ -111,7 +114,10 @@ function AppCard({ manage }: { manage: boolean }) {
             <p className="text-body">
               <span className="font-medium text-ink">Version {app.version_name}</span> (code {app.version_code}) · {fileSize(app.size)} · uploaded {ago(app.uploaded_at)}{app.uploaded_by ? ` by ${app.uploaded_by}` : ''}
             </p>
-            <a href="/api/call-app/download" className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 text-sm font-medium text-ink hover:bg-surface-2"><Download size={15} />Download the app</a>
+            <span className="flex items-center gap-1.5">
+              <a href="/api/call-app/download" className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 text-sm font-medium text-ink hover:bg-surface-2"><Download size={15} />Download the app</a>
+              {can('calls.delete') && <Menu label="More actions for the app file" items={[{ label: 'Delete the app file…', icon: <Trash2 size={16} />, danger: true, onClick: () => void del.app(app.version_name) }]} />}
+            </span>
           </div>
         ) : (
           <p className="text-body">The app file has not been uploaded yet, so phones cannot download it from the CRM.{manage ? ' Build the app, then upload the APK file here.' : ' Ask an admin to upload it.'}</p>
@@ -348,6 +354,8 @@ export function PhonesTab({ p }: { p: CallParams }) {
   const [detail, setDetail] = useState<number | null>(null);
   const [reassign, setReassign] = useState<Device | null>(null);
   const [confirm, setConfirm] = useState<{ action: 'disable' | 'unlink'; device: Device } | null>(null);
+  const [deleting, setDeleting] = useState<Device | null>(null);
+  const canDelete = can('calls.delete');
   const health = ((p.get('health') || 'in_use') in HEALTH ? p.get('health') || 'in_use' : 'in_use') as Health;
   const devices = data?.devices ?? [];
   const shown = devices.filter(HEALTH[health]);
@@ -441,6 +449,7 @@ export function PhonesTab({ p }: { p: CallParams }) {
                       {manage && d.status === 'disabled' && <Button size="sm" variant="primary" busy={busy} onClick={() => void act(d, 'enable', 'Sign-in is allowed again. The employee signs in on the phone.')}>Allow again</Button>}
                       {manage && d.status !== 'unlinked' && <Button size="sm" onClick={() => setConfirm({ action: 'unlink', device: d })}>Unlink</Button>}
                       {manage && d.status !== 'disabled' && <Button size="sm" variant="ghost" className="text-red-700 dark:text-red-400" onClick={() => setConfirm({ action: 'disable', device: d })}>Switch off</Button>}
+                      {canDelete && <Menu label="More actions for this phone" items={[{ label: 'Delete this phone…', icon: <Trash2 size={16} />, danger: true, onClick: () => setDeleting(d) }]} />}
                     </div>
                   </Card>
                 );
@@ -451,6 +460,7 @@ export function PhonesTab({ p }: { p: CallParams }) {
       )}
 
       {detail !== null && <DeviceDetail id={detail} manage={manage} onClose={() => setDetail(null)} />}
+      {deleting && <DeletePhoneModal device={deleting} onClose={() => setDeleting(null)} onDone={() => void reload()} />}
       {reassign && <ReassignModal device={reassign} onClose={() => setReassign(null)} onDone={() => { setReassign(null); void reload(); }} />}
       {confirm && (
         <Modal title={CONFIRM[confirm.action].title} onClose={() => setConfirm(null)}>

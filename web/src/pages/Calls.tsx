@@ -15,6 +15,7 @@ import { PhonesTab } from './calls/Phones.tsx';
 import { StickyPlayer } from './calls/Player.tsx';
 import { QueueTab } from './calls/Queue.tsx';
 import { RecordingsTab } from './calls/Recordings.tsx';
+import { TrashTab } from './calls/Delete.tsx';
 import { PlayerCtx, useCallParams, type ChangedCall, type Lookups, type PlayItem, type TabKey } from './calls/shared.tsx';
 
 export default function Calls() {
@@ -23,6 +24,7 @@ export default function Calls() {
   const monitor = can('calls.monitor');
   const manage = can('recording.manage');
   const access = can('user.manage');
+  const remove = can('calls.delete');
 
   const tabs = useMemo(() => ([
     { key: 'overview', label: 'Overview', show: monitor },
@@ -30,8 +32,9 @@ export default function Calls() {
     { key: 'recordings', label: 'Recordings', show: monitor },
     { key: 'queue', label: 'Review queue', show: manage },
     { key: 'phones', label: 'Phones', show: monitor || manage },
+    { key: 'trash', label: 'Trash', show: remove },
     { key: 'access', label: 'Access', show: access },
-  ] as { key: TabKey; label: string; show: boolean }[]).filter((t) => t.show), [monitor, manage, access]);
+  ] as { key: TabKey; label: string; show: boolean }[]).filter((t) => t.show), [monitor, manage, access, remove]);
   const tab = tabs.find((t) => t.key === p.get('tab'))?.key ?? tabs[0]?.key;
 
   // Choices for the filter pills. Employees are the people who hold, or held, a company phone.
@@ -54,7 +57,8 @@ export default function Calls() {
     // A linked or unlinked call's recording moves to a new address, so the player must not keep the old one.
     if (call) setCurrent((now) => (now && (now.phone_call_id === call.phone_call_id || (now.parked && !!call.number && now.number === call.number)) ? null : now));
   }, []);
-  const player = useMemo(() => ({ current, play: setCurrent, stamp, changed }), [current, stamp, changed]);
+  const stop = useCallback(() => setCurrent(null), []);
+  const player = useMemo(() => ({ current, play: setCurrent, stamp, changed, stop }), [current, stamp, changed, stop]);
 
   if (!tab) {
     return (
@@ -79,6 +83,7 @@ export default function Calls() {
           {tab === 'recordings' && <RecordingsTab p={p} lookups={lookups} />}
           {tab === 'queue' && <QueueTab p={p} lookups={lookups} />}
           {tab === 'phones' && <PhonesTab p={p} />}
+          {tab === 'trash' && <TrashTab />}
           {tab === 'access' && <AccessTab />}
         </div>
         {current && <StickyPlayer key={current.ref} item={current} onClose={() => setCurrent(null)} onLink={setLinking} />}
