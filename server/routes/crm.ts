@@ -11,6 +11,7 @@ import { assignLead, changeStage, ingestLead, logActivity, markResponded, nextTe
 import { draftReply, summarize } from '../services/ai.ts';
 import { sendAutomation } from '../services/whatsapp.ts';
 import { eraseDocuments } from './postsales.ts';
+import { eraseLeadCalls } from '../services/phoneCalls.ts';
 import { featureOn } from '../services/workplace.ts';
 
 export const crm = Router();
@@ -469,6 +470,7 @@ crm.post('/leads/:id/erase', requirePermission('lead.delete'), (req, res) => {
     run(`UPDATE wa_messages SET body = '[erased]' WHERE lead_id = ?`, lead.id);
     run(`UPDATE activities SET body = '' WHERE lead_id = ?`, lead.id);
     eraseDocuments(lead.id);
+    eraseLeadCalls(lead.id);
   });
   audit(req, 'lead.erase', 'lead', lead.id);
   broadcast('leads');

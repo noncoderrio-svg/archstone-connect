@@ -38,6 +38,7 @@ const CostSheet = lazyPage(() => import('./pages/CostSheet.tsx'));
 const Partners = lazyPage(() => import('./pages/Partners.tsx'));
 const Marketing = lazyPage(() => import('./pages/Marketing.tsx'));
 const Redevelopment = lazyPage(() => import('./pages/Redevelopment.tsx'));
+const Calls = lazyPage(() => import('./pages/Calls.tsx'));
 const TwoFactorSetup = lazyPage(() => import('./pages/Account.tsx').then((m) => ({ default: m.TwoFactorSetup })));
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
@@ -102,6 +103,7 @@ function Root() {
           <Route path="partners" element={<Lazy><Partners /></Lazy>} />
           <Route path="marketing" element={<Lazy><Marketing /></Lazy>} />
           <Route path="redevelopment" element={<Lazy><Redevelopment /></Lazy>} />
+          <Route path="calls" element={<Lazy><Calls /></Lazy>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>

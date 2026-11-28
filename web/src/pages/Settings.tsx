@@ -1,5 +1,5 @@
 import { CircleCheck, CircleDashed, Copy, Plus, Trash2 } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ROLES, ROLE_LABELS, SOURCES, STAGES } from '../../../shared/domain.ts';
 import { DatePill, FilterBar, FilterPill, SearchBox, dateBounds, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
@@ -9,7 +9,7 @@ import { api, uploadWithProgress, useApi } from '../lib/api.ts';
 import { dateTime } from '../lib/format.ts';
 import { useAuth } from '../lib/auth.tsx';
 
-const TABS = ['Features', 'Mobile app', 'Rules', 'Alerts', 'Workflows', 'Labels', 'Reports', 'Integrations', 'Automations', 'Deleted leads', 'Audit log'] as const;
+const TABS = ['Features', 'Mobile app', 'Rules', 'Calls and AI', 'Alerts', 'Workflows', 'Labels', 'Reports', 'Integrations', 'Automations', 'Deleted leads', 'Audit log'] as const;
 
 const TRIGGERS = [{ value: 'lead_created', label: 'A new lead arrives' }, { value: 'stage_changed', label: 'A lead moves to a stage' }, { value: 'lead_idle', label: 'A lead goes quiet' }];
 const ACTIONS = [
@@ -707,6 +707,286 @@ function AuditLog() {
   );
 }
 
+// ---------- Calls and AI ----------
+
+const megabytes = (bytes: number) => (bytes >= 1073741824 ? `${(bytes / 1073741824).toFixed(1)} GB` : `${(bytes / 1048576).toFixed(1)} MB`);
+const hourLabel = (h: number) => (h === 24 ? '12 midnight' : h === 0 ? '12 am' : h === 12 ? '12 noon' : `${h % 12} ${h < 12 ? 'am' : 'pm'}`);
+
+/** A yes-or-no step in front of changes that are hard to undo or that cost money. */
+function ConfirmChange({ title, lines, busy, onConfirm, onClose }: { title: string; lines: string[]; busy: boolean; onConfirm: () => void; onClose: () => void }) {
+  return (
+    <Modal title={title} onClose={onClose}>
+      <ul className="list-disc space-y-1.5 pl-5 text-sm text-ink">{lines.map((l) => <li key={l}>{l}</li>)}</ul>
+      <div className="mt-4 flex justify-end gap-2">
+        <Button onClick={onClose}>Cancel</Button>
+        <Button variant="primary" busy={busy} onClick={onConfirm}>Yes, save</Button>
+      </div>
+    </Modal>
+  );
+}
+
+/** Which calls the company phones send, how they upload, how long recordings are kept, and how much space they use. */
+function CallSyncSettings({ onSaved }: { onSaved: () => void }) {
+  const { data, error, loading, reload } = useApi('/call-settings');
+  const [f, setF] = useState<any>(null);
+  const [confirming, setConfirming] = useState<string[] | null>(null);
+  const { busy, run } = useAction();
+  // The form takes the server's values when they first arrive, and again after each save.
+  // It must not be refilled from the copy loaded before the save, or it would show the old values.
+  const takeServerValues = useRef(true);
+  useEffect(() => {
+    if (!data || !takeServerValues.current) return;
+    takeServerValues.current = false;
+    setF({ ...data.policy, limited_hours: Boolean(data.policy.upload_hours), hours: data.policy.upload_hours ?? { start: 9, end: 21 }, retention_days: data.retention_days, offline_minutes: data.offline_minutes });
+  }, [data]);
+  if (loading || (!f && !error)) return <Spinner />;
+  if (error || !f || !data) return <ErrorNote>{error || 'The call settings could not be loaded.'}</ErrorNote>;
+
+  const num = (k: string) => ({ type: 'number', value: f[k], onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value === '' ? '' : Number(e.target.value) }) });
+  const save = async () => {
+    const body = {
+      scope: f.scope, upload_network: f.upload_network, max_upload_mb: Number(f.max_upload_mb), concurrent_uploads: Number(f.concurrent_uploads),
+      upload_hours: f.limited_hours ? { start: Number(f.hours.start), end: Number(f.hours.end) } : null,
+      sync_interval_minutes: Number(f.sync_interval_minutes), lookback_days: Number(f.lookback_days), min_app_version_code: Number(f.min_app_version_code),
+      retention_days: Number(f.retention_days), offline_minutes: Number(f.offline_minutes),
+    };
+    const done = await run(() => api.put('/call-settings', body), 'Call settings saved');
+    setConfirming(null);
+    if (done) { takeServerValues.current = true; await reload(); onSaved(); }
+  };
+  const ask = () => {
+    const lines: string[] = [];
+    const days = Number(f.retention_days);
+    if (f.scope === 'all' && data.policy.scope !== 'all') lines.push('Every call on the company phones will be listed in the CRM, and its recording uploaded when the phone makes one. This includes calls that were not started from the CRM. Employees see a notice about this in the phone app.');
+    if (days > 0 && (data.retention_days === 0 || days < data.retention_days)) lines.push(`Recordings older than ${days} ${days === 1 ? 'day' : 'days'} will be deleted in the next nightly clean-up. Deleted recordings cannot be brought back.`);
+    if (lines.length) setConfirming(lines); else void save();
+  };
+  const s = data.storage;
+  const used = s.bytes + s.parked_bytes;
+
+  return (
+    <>
+      <Card className="max-w-3xl space-y-5 p-4">
+        <section className="space-y-2">
+          <h2 className="text-[15px] font-semibold">Which calls are synced</h2>
+          {([['crm_only', 'Only calls started from the CRM Call button', 'Other calls on the phone are not sent to the CRM.'],
+            ['all', 'Every call on company phones', 'Incoming, outgoing and missed calls are all listed. Calls from numbers that match no lead wait in the review queue on the Calls page.']] as const).map(([value, label, hint]) => (
+            <label key={value} className="flex cursor-pointer items-start gap-2 text-sm">
+              <input type="radio" name="call-scope" className="mt-1 accent-[var(--brand)]" checked={f.scope === value} onChange={() => setF({ ...f, scope: value })} />
+              <span><span className="font-medium text-ink">{label}</span><span className="block text-xs text-muted">{hint}</span></span>
+            </label>
+          ))}
+          <div className="rounded-lg bg-surface-2 px-3 py-2 text-[13px]">
+            <p className="text-muted">Employees see this notice in the phone app today{f.scope !== data.policy.scope ? ' (it changes when you save)' : ''}:</p>
+            <p className="mt-0.5 text-ink">{data.notice}</p>
+          </div>
+          <p className="text-xs text-muted">The app never records calls itself and never deletes anything from the phone. The phone's own dialer makes the recording.</p>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-[15px] font-semibold">Uploads from the phones</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <SelectField label="Upload recordings over" value={f.upload_network} onChange={(e) => setF({ ...f, upload_network: e.target.value })}>
+              <option value="any">Wi-Fi or mobile data</option>
+              <option value="wifi_only">Wi-Fi only</option>
+            </SelectField>
+            <TextField label="Largest recording (MB)" hint={`Bigger files stay on the phone and are shown as too large. The most the server accepts is ${data.max_upload_mb_limit} MB.`} min={1} max={data.max_upload_mb_limit} {...num('max_upload_mb')} />
+            <SelectField label="Uploads at the same time, per phone" value={f.concurrent_uploads} onChange={(e) => setF({ ...f, concurrent_uploads: Number(e.target.value) })}>
+              {[1, 2, 3].map((n) => <option key={n} value={n}>{n}</option>)}
+            </SelectField>
+            <TextField label="Check for new calls every (minutes)" hint="15 to 360. Phones also sync soon after a call ends, when Android allows it." min={15} max={360} {...num('sync_interval_minutes')} />
+            <TextField label="Look back for calls (days)" hint="1 to 30. How far back a newly signed-in phone reads its call list." min={1} max={30} {...num('lookback_days')} />
+            <TextField label="Oldest app version allowed (version code)" hint="0 allows every version. Older apps are told to update." min={0} max={100000} {...num('min_app_version_code')} />
+          </div>
+          <label className="flex items-center gap-2 text-sm">
+            <input type="checkbox" className="accent-[var(--brand)]" checked={f.limited_hours} onChange={(e) => setF({ ...f, limited_hours: e.target.checked })} />
+            Upload recordings only during set hours (India time)
+          </label>
+          {f.limited_hours && (
+            <div className="grid max-w-md grid-cols-2 gap-3">
+              <SelectField label="From" value={f.hours.start} onChange={(e) => setF({ ...f, hours: { ...f.hours, start: Number(e.target.value) } })}>
+                {Array.from({ length: 24 }, (_, h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+              </SelectField>
+              <SelectField label="Until" hint="Must be later than From, on the same day." value={f.hours.end} onChange={(e) => setF({ ...f, hours: { ...f.hours, end: Number(e.target.value) } })}>
+                {Array.from({ length: 24 }, (_, h) => h + 1).map((h) => <option key={h} value={h}>{hourLabel(h)}</option>)}
+              </SelectField>
+            </div>
+          )}
+          <p className="text-xs text-muted">The call list itself is small and always syncs. These rules are for recording files.</p>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-[15px] font-semibold">Keeping recordings</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <TextField label="Keep call recordings for (days)" hint="0 keeps them for ever. Older recordings are deleted each night. This is the same setting as on the Rules tab." min={0} max={3650} {...num('retention_days')} />
+            <TextField label="Show a phone as offline after (minutes)" hint="30 to 1440. Used on the Calls page." min={30} max={1440} {...num('offline_minutes')} />
+          </div>
+        </section>
+
+        <Button variant="primary" busy={busy} onClick={ask}>Save call settings</Button>
+      </Card>
+
+      <Card className="max-w-3xl">
+        <CardHeader title="Storage" hint="Recordings are kept encrypted on the server's own disk. They have no public link." />
+        <dl className="grid gap-x-6 gap-y-2 px-4 pb-4 text-sm sm:grid-cols-2">
+          <div><dt className="text-muted">Recordings filed on leads</dt><dd className="font-medium text-ink">{s.recordings.toLocaleString('en-IN')} · {megabytes(s.bytes)}</dd></div>
+          <div><dt className="text-muted">Recordings waiting for review</dt><dd className="font-medium text-ink">{s.parked.toLocaleString('en-IN')} · {megabytes(s.parked_bytes)}</dd></div>
+          <div><dt className="text-muted">Space used by recordings</dt><dd className="font-medium text-ink">{megabytes(used)}{s.limit_mb ? ` (the limit for all uploads is ${megabytes(s.limit_mb * 1048576)})` : ''}</dd></div>
+          <div><dt className="text-muted">Free space on the server disk</dt><dd className="font-medium text-ink">{s.disk_free_bytes ? megabytes(s.disk_free_bytes) : 'Could not be read on this server'}</dd></div>
+          <div><dt className="text-muted">Company phones signed in</dt><dd className="font-medium text-ink">{data.devices.active}</dd></div>
+          <div><dt className="text-muted">Phones still on older settings</dt><dd className="font-medium text-ink">{data.devices.on_old_policy}{data.devices.on_old_policy ? ' · they pick up the new settings at their next sync' : ''}</dd></div>
+        </dl>
+        <p className="border-t border-line px-4 py-3 text-[13px] text-muted">Recordings are not part of the backup download on the Integrations tab. Back up the server's data folder as well.</p>
+      </Card>
+
+      {confirming && <ConfirmChange title="Please confirm" lines={confirming} busy={busy} onConfirm={save} onClose={() => setConfirming(null)} />}
+    </>
+  );
+}
+
+const AI_LANGUAGES: [string, string][] = [['en', 'English'], ['hi', 'Hindi'], ['mr', 'Marathi']];
+
+/** AI transcription and analysis of call recordings: on or off, which service, and the daily limits that cap the cost. */
+function CallAiSettings({ openConnections }: { openConnections: () => void }) {
+  const { data, error, loading, reload } = useApi('/call-ai/settings');
+  const [f, setF] = useState<any>(null);
+  const [confirming, setConfirming] = useState<string[] | null>(null);
+  const { busy, run } = useAction();
+  // As above: the form is refilled only from what the server sends back after a save.
+  const takeServerValues = useRef(true);
+  useEffect(() => {
+    if (!data || !takeServerValues.current) return;
+    takeServerValues.current = false;
+    setF(data.settings);
+  }, [data]);
+  if (loading || (!f && !error)) return <Spinner />;
+  if (error || !f || !data) {
+    return (
+      <Card className="max-w-3xl p-4">
+        <h2 className="text-[15px] font-semibold">AI call analysis</h2>
+        <div className="mt-2"><ErrorNote>The AI settings could not be loaded, so nothing can be changed here. {error}</ErrorNote></div>
+      </Card>
+    );
+  }
+  const st = data.status;
+  // "Set up" means a key is saved (or this is demo mode). "Ready" also needs analysis not to be switched off.
+  const available = Boolean(st.transcription?.available);
+  const num = (k: string) => ({ type: 'number', value: f[k], onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: e.target.value === '' ? '' : Number(e.target.value) }) });
+  const check = (k: string, text: string, hint: string) => (
+    <label className="flex items-start gap-2 text-sm">
+      <input type="checkbox" className="mt-1 accent-[var(--brand)]" checked={Boolean(f[k])} onChange={(e) => setF({ ...f, [k]: e.target.checked })} />
+      <span>{text}<span className="block text-xs text-muted">{hint}</span></span>
+    </label>
+  );
+  const languages: string[] = f.languages ?? [];
+  const save = async () => {
+    const body = {
+      mode: f.mode, analysis_provider: f.analysis_provider, transcribe_model: String(f.transcribe_model ?? '').trim(),
+      max_call_minutes: Number(f.max_call_minutes), max_minutes_per_day: Number(f.max_minutes_per_day), min_call_seconds: Number(f.min_call_seconds),
+      languages, whatsapp_drafts: Boolean(f.whatsapp_drafts), task_suggestions: Boolean(f.task_suggestions),
+    };
+    const done = await run(() => api.put('/call-ai/settings', body), 'AI settings saved');
+    setConfirming(null);
+    if (done) { takeServerValues.current = true; await reload(); }
+  };
+  const ask = () => {
+    if (f.mode === 'auto' && data.settings.mode !== 'auto') {
+      setConfirming([
+        `From now on every new call recording filed on a lead is sent to the AI service by itself, up to ${f.max_minutes_per_day} minutes of audio a day.`,
+        'The AI service charges for this. Check the price pages of Google and Anthropic.',
+        'The AI still only suggests. It does not change leads and it sends nothing to customers.',
+      ]);
+    } else void save();
+  };
+  const service = (x?: { available: boolean; provider: string | null; model: string }) => (x?.available ? `${x.provider === 'claude' ? 'Claude' : x.provider === 'gemini' ? 'Gemini' : x.provider === 'simulated' ? 'Sample results (demo mode)' : x.provider ?? 'Ready'}${x.model ? ` · ${x.model}` : ''}` : 'Not set up');
+
+  return (
+    <>
+      <Card className="max-w-3xl space-y-5 p-4">
+        <section className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="text-[15px] font-semibold">AI call analysis</h2>
+            <Badge tone={st.ready ? 'green' : 'neutral'}>{!available ? 'Not set up' : st.mode === 'off' ? 'Off' : st.mode === 'auto' ? 'On, automatic' : 'On, manual'}</Badge>
+            {st.simulated && <Badge tone="amber">Demo mode: sample results only</Badge>}
+          </div>
+          {available
+            ? <p className="text-sm text-muted">{st.message}</p>
+            : <Notice>{st.message || 'AI is not set up.'} <button type="button" className="underline" onClick={openConnections}>Open Integrations</button> to add the key. Keys are stored encrypted on the server and never reach the browser or the phone app.</Notice>}
+          <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+            <div><dt className="text-muted">Transcription (audio to text)</dt><dd className="font-medium text-ink">{service(st.transcription)}</dd></div>
+            <div><dt className="text-muted">Analysis (summary and suggestions)</dt><dd className="font-medium text-ink">{service(st.analysis)}</dd></div>
+            {st.usage_today && <div><dt className="text-muted">Used today</dt><dd className="font-medium text-ink">{st.usage_today.audio_minutes} of {st.usage_today.limit_minutes} minutes · {st.usage_today.calls} {st.usage_today.calls === 1 ? 'call' : 'calls'}</dd></div>}
+            {st.queue && <div><dt className="text-muted">Queue now</dt><dd className="font-medium text-ink">{st.queue.queued} waiting · {st.queue.running} running · {st.queue.failed} failed</dd></div>}
+          </dl>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-[15px] font-semibold">When the AI runs</h2>
+          {([['off', 'Off', 'No recording is sent to an AI service.'],
+            ['manual', 'Manual', 'Only when someone taps Analyse on a call.'],
+            ['auto', 'Automatic', 'Every new recording filed on a lead, within the limits below.']] as const).map(([value, label, hint]) => (
+            <label key={value} className="flex cursor-pointer items-start gap-2 text-sm">
+              <input type="radio" name="call-ai-mode" className="mt-1 accent-[var(--brand)]" checked={f.mode === value} onChange={() => setF({ ...f, mode: value })} />
+              <span><span className="font-medium text-ink">{label}</span><span className="block text-xs text-muted">{hint}</span></span>
+            </label>
+          ))}
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-[15px] font-semibold">AI service</h2>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <SelectField label="Analysis by" hint="Transcription always uses Gemini, because Claude cannot listen to audio." value={f.analysis_provider} onChange={(e) => setF({ ...f, analysis_provider: e.target.value })}>
+              <option value="auto">Automatic: Claude when it has a key, otherwise Gemini</option>
+              <option value="claude">Claude</option>
+              <option value="gemini">Gemini</option>
+            </SelectField>
+            <TextField label="Gemini model for transcription" hint="Leave empty to use the Gemini model set in Integrations." spellCheck={false} maxLength={60} value={f.transcribe_model ?? ''} onChange={(e) => setF({ ...f, transcribe_model: e.target.value })} />
+          </div>
+          <fieldset>
+            <legend className="text-[13px] font-medium">Languages spoken on calls</legend>
+            <div className="mt-1 flex flex-wrap gap-x-4 gap-y-1">
+              {AI_LANGUAGES.map(([code, label]) => (
+                <label key={code} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" className="accent-[var(--brand)]" checked={languages.includes(code)}
+                    onChange={(e) => setF({ ...f, languages: e.target.checked ? [...languages, code] : languages.filter((x) => x !== code) })} />
+                  {label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-[15px] font-semibold">Limits that cap the cost</h2>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <TextField label="Longest call (minutes)" hint="Longer calls are not analysed. 120 at most." min={1} max={120} {...num('max_call_minutes')} />
+            <TextField label="Most audio a day (minutes)" hint="When reached, AI waits until tomorrow." min={1} {...num('max_minutes_per_day')} />
+            <TextField label="Shortest call (seconds)" hint="Shorter calls are skipped in automatic mode. 0 to 600." min={0} max={600} {...num('min_call_seconds')} />
+          </div>
+        </section>
+
+        <section className="space-y-2">
+          <h2 className="text-[15px] font-semibold">Suggestions for the team</h2>
+          {check('task_suggestions', 'Suggest follow-ups from the call', 'A person must press Create follow-up. Nothing is added by itself.')}
+          {check('whatsapp_drafts', 'Draft a WhatsApp message when the customer asked for one', 'A person reads it, can change it, and must confirm before it is sent through the normal WhatsApp rules.')}
+        </section>
+
+        <Button variant="primary" busy={busy} disabled={!languages.length} onClick={ask}>Save AI settings</Button>
+      </Card>
+      {confirming && <ConfirmChange title="Switch on automatic AI?" lines={confirming} busy={busy} onConfirm={save} onClose={() => setConfirming(null)} />}
+    </>
+  );
+}
+
+function CallsAndAi({ onSaved, openConnections }: { onSaved: () => void; openConnections: () => void }) {
+  return (
+    <div className="space-y-3">
+      <CallSyncSettings onSaved={onSaved} />
+      <CallAiSettings openConnections={openConnections} />
+    </div>
+  );
+}
+
 export default function Settings() {
   const [tab, setTab] = useState<(typeof TABS)[number] | null>(null);
   const { data, error, loading, reload } = useApi('/settings');
@@ -726,6 +1006,7 @@ export default function Settings() {
       {current === 'Features' && <FeatureSwitches />}
       {current === 'Mobile app' && <MobileAppSettings />}
       {current === 'Rules' && <Rules initial={data.settings} />}
+      {current === 'Calls and AI' && <CallsAndAi onSaved={reload} openConnections={() => setTab('Integrations')} />}
       {current === 'Alerts' && <AlertRules initial={data.settings.alert_rules} onSaved={reload} />}
       {current === 'Workflows' && <Workflows />}
       {current === 'Labels' && <LabelSettings />}

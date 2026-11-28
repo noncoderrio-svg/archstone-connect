@@ -20,6 +20,7 @@ import {
   clearFcmAccount, clearFcmClient, fcmClient, fcmProject, fcmReady, lastPhoneSend, parseGoogleServices, phonesByPerson, saveFcmAccount, saveFcmClient,
 } from '../services/fcm.ts';
 import { pushToUser } from '../services/push.ts';
+import { signOutPhones } from '../services/phoneCalls.ts';
 import { assertManager, teamOf } from '../services/hierarchy.ts';
 import { topTelecallers } from '../services/targets.ts';
 import { clauseSql, leadFilters } from '../services/filters.ts';
@@ -116,7 +117,9 @@ admin.post('/auth/password', async (req, res) => {
   const remember = sessionRemembered(req);
   destroyUserSessions(req.user.id);
   createSession(res, req.user.id, req.ip ?? '', remember);
-  audit(req, 'auth.password_changed', 'user', req.user.id);
+  // Every other sign-in made with the old password ends, the company phone's included.
+  const phones = signOutPhones(req.user.id);
+  audit(req, 'auth.password_changed', 'user', req.user.id, phones ? `${phones} company ${phones === 1 ? 'phone' : 'phones'} signed out` : '');
   res.json({ ok: true });
 });
 
@@ -371,7 +374,9 @@ admin.post('/users/:id/reset-password', requirePermission('user.manage'), async 
   const temporaryPassword = generatePassword();
   run('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?', await hashPassword(temporaryPassword), id);
   destroyUserSessions(id);
-  audit(req, 'user.reset_password', 'user', id);
+  // The company phone is signed out too: its sign-in was made with the old password.
+  const phones = signOutPhones(id);
+  audit(req, 'user.reset_password', 'user', id, phones ? `${phones} company ${phones === 1 ? 'phone' : 'phones'} signed out` : '');
   res.json({ temporaryPassword });
 });
 

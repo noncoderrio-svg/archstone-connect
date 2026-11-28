@@ -6,103 +6,193 @@ import android.security.keystore.KeyProperties
 import android.util.Base64
 import org.json.JSONObject
 import java.security.KeyStore
+import java.util.Calendar
+import java.util.TimeZone
 import java.util.UUID
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 
+/** The rules an admin sets in the CRM. The phone follows them; it cannot change them. */
+data class Policy(
+    val version: Int = 0,
+    val scope: String = "crm_only",
+    val uploadNetwork: String = "any",
+    val maxUploadMb: Int = 60,
+    val concurrentUploads: Int = 1,
+    val uploadHoursStart: Int? = null,
+    val uploadHoursEnd: Int? = null,
+    val syncIntervalMinutes: Int = 15,
+    val lookbackDays: Int = 7,
+    val minAppVersionCode: Int = 0,
+) {
+    val wifiOnly get() = uploadNetwork == "wifi_only"
+    val allCalls get() = scope == "all"
+
+    /** Upload hours are in India time, the same as the CRM shows them. */
+    fun insideUploadHours(nowMs: Long = System.currentTimeMillis()): Boolean {
+        val start = uploadHoursStart ?: return true
+        val end = uploadHoursEnd ?: return true
+        val hour = Calendar.getInstance(TimeZone.getTimeZone("Asia/Kolkata")).apply { timeInMillis = nowMs }.get(Calendar.HOUR_OF_DAY)
+        return hour in start until end
+    }
+
+    fun networkLabel() = if (wifiOnly) "Wi-Fi only" else "Wi-Fi or mobile data"
+
+    fun hoursLabel(): String {
+        val start = uploadHoursStart ?: return "any time"
+        val end = uploadHoursEnd ?: return "any time"
+        return "between $start:00 and $end:00 (India time)"
+    }
+
+    companion object {
+        fun parse(text: String?): Policy {
+            val j = try { JSONObject(text ?: "{}") } catch (e: Exception) { JSONObject() }
+            val hours = j.optJSONObject("upload_hours")
+            return Policy(
+                version = j.optInt("version", 0),
+                scope = j.optString("scope", "crm_only").ifBlank { "crm_only" },
+                uploadNetwork = j.optString("upload_network", "any").ifBlank { "any" },
+                maxUploadMb = j.optInt("max_upload_mb", 60).coerceIn(1, 60),
+                concurrentUploads = j.optInt("concurrent_uploads", 1).coerceIn(1, 3),
+                uploadHoursStart = hours?.optInt("start", 0),
+                uploadHoursEnd = hours?.optInt("end", 24),
+                syncIntervalMinutes = j.optInt("sync_interval_minutes", 15).coerceIn(15, 360),
+                lookbackDays = j.optInt("lookback_days", 7).coerceIn(1, 30),
+                minAppVersionCode = j.optInt("min_app_version_code", 0),
+            )
+        }
+    }
+}
+
 /**
  * Everything the app remembers. The sign-in token is encrypted with a key that lives in the
  * phone's secure hardware (Android Keystore) and never leaves it. The CRM password is never stored.
+ * The upload queue is in QueueDb, not here.
  */
 class Store(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("callsync", Context.MODE_PRIVATE)
 
+    private fun str(key: String, default: String = "") = prefs.getString(key, default) ?: default
+    private fun put(key: String, value: String) = prefs.edit().putString(key, value).apply()
+    private fun long(key: String) = prefs.getLong(key, 0)
+    private fun put(key: String, value: Long) = prefs.edit().putLong(key, value).apply()
+    private fun int(key: String) = prefs.getInt(key, 0)
+    private fun put(key: String, value: Int) = prefs.edit().putInt(key, value).apply()
+    private fun bool(key: String) = prefs.getBoolean(key, false)
+    private fun put(key: String, value: Boolean) = prefs.edit().putBoolean(key, value).apply()
+
     var server: String
         get() = prefs.getString("server", null) ?: BuildConfig.DEFAULT_SERVER
-        set(v) = prefs.edit().putString("server", v.trimEnd('/')).apply()
+        set(v) = put("server", v.trimEnd('/'))
 
-    var userName: String
-        get() = prefs.getString("user_name", "") ?: ""
-        set(v) = prefs.edit().putString("user_name", v).apply()
+    /** True once this phone has signed in to the saved CRM address at least once. */
+    val signedInBefore: Boolean get() = prefs.contains("server")
 
-    var userId: Long
-        get() = prefs.getLong("user_id", 0)
-        set(v) = prefs.edit().putLong("user_id", v).apply()
+    var userName: String get() = str("user_name"); set(v) = put("user_name", v)
+    var userId: Long get() = long("user_id"); set(v) = put("user_id", v)
+
+    /** The name the CRM gave this phone, and its id there. */
+    var deviceName: String get() = str("device_name"); set(v) = put("device_name", v)
+    var deviceId: Long get() = long("device_id"); set(v) = put("device_id", v)
 
     /** A random id for this installation, so the CRM can tell one phone from another. */
     val deviceKey: String
-        get() = prefs.getString("device_key", null) ?: UUID.randomUUID().toString().also { prefs.edit().putString("device_key", it).apply() }
+        get() = prefs.getString("device_key", null) ?: UUID.randomUUID().toString().also { put("device_key", it) }
 
-    var wifiOnly: Boolean
-        get() = prefs.getBoolean("wifi_only", false)
-        set(v) = prefs.edit().putBoolean("wifi_only", v).apply()
-
-    /** A folder the employee chose, for phones whose recordings the app cannot find by itself. */
+    /** A folder the employee chose with the system folder picker, for phones whose recordings are not in the audio library. */
     var folderUri: String?
         get() = prefs.getString("folder_uri", null)
-        set(v) = prefs.edit().putString("folder_uri", v).apply()
+        set(v) { if (v == null) prefs.edit().remove("folder_uri").apply() else put("folder_uri", v) }
 
-    var lastCallSync: Long
-        get() = prefs.getLong("last_call_sync", 0)
-        set(v) = prefs.edit().putLong("last_call_sync", v).apply()
+    // ---------- The admin's rules ----------
+    var policyJson: String get() = str("policy", "{}"); set(v) = put("policy", v)
+    val policy: Policy get() = Policy.parse(policyJson)
 
-    var lastSyncAt: Long
-        get() = prefs.getLong("last_sync_at", 0)
-        set(v) = prefs.edit().putLong("last_sync_at", v).apply()
+    // ---------- The monitoring notice ----------
+    /** The notice text from the CRM. Shown at sign-in and always on the dashboard. */
+    var notice: String get() = str("notice"); set(v) = put("notice", v)
+    /** The exact notice text the employee tapped "I understand" on. A changed notice is shown again. */
+    var noticeAckText: String get() = str("notice_ack_text"); set(v) = put("notice_ack_text", v)
+    /** True until one heartbeat has told the CRM about the tap. */
+    var noticeAckPending: Boolean get() = bool("notice_ack_pending"); set(v) = put("notice_ack_pending", v)
+    val noticeAcknowledged: Boolean get() = notice.isNotBlank() && notice == noticeAckText
 
-    var lastError: String
-        get() = prefs.getString("last_error", "") ?: ""
-        set(v) = prefs.edit().putString("last_error", v).apply()
+    /** True from a new sign-in until the employee taps "I understand". Nothing is sent while it is true. */
+    var noticeGate: Boolean get() = bool("notice_gate"); set(v) = put("notice_gate", v)
 
-    var waiting: Int
-        get() = prefs.getInt("waiting", 0)
-        set(v) = prefs.edit().putInt("waiting", v).apply()
+    /** The notice text the person has already been sent a notification about, so each new notice is announced once. */
+    var noticeToldText: String get() = str("notice_told_text"); set(v) = put("notice_told_text", v)
 
-    var uploaded: Int
-        get() = prefs.getInt("uploaded", 0)
-        set(v) = prefs.edit().putInt("uploaded", v).apply()
-
-    /** What the last run saw, shown on the Diagnostics card. */
-    var diagnostics: String
-        get() = prefs.getString("diagnostics", "") ?: ""
-        set(v) = prefs.edit().putString("diagnostics", v).apply()
-
-    // ---------- Files already handled, so nothing is uploaded or checked twice ----------
-    fun isDone(key: String) = prefs.getStringSet("done", emptySet())!!.contains(key)
-
-    fun markDone(key: String) {
-        val done = prefs.getStringSet("done", emptySet())!!.toMutableList()
-        done.add(key)
-        // Only recent files are ever looked at, so the oldest entries can go.
-        prefs.edit().putStringSet("done", done.takeLast(3000).toSet()).apply()
-        clearFailure(key)
+    fun acknowledgeNotice() {
+        noticeAckText = notice
+        noticeAckPending = true
     }
 
-    // ---------- Failed uploads ----------
-    fun failures(): JSONObject = JSONObject(prefs.getString("failures", "{}") ?: "{}")
+    // ---------- Call list ----------
+    /** Start time of the newest call the CRM has accepted. Moves forward only after the CRM accepts a batch. */
+    var callCursorMs: Long
+        get() = if (prefs.contains("call_cursor_ms")) long("call_cursor_ms") else long("last_call_sync") // version 1 kept its last sync time here
+        set(v) = put("call_cursor_ms", v)
+    /** Calls on the phone that the CRM has not accepted yet. */
+    var pendingCalls: Int get() = int("pending_calls"); set(v) = put("pending_calls", v)
+    var lastCallSyncMs: Long get() = long("last_call_sync_ms"); set(v) = put("last_call_sync_ms", v)
+    var lastRecordingSyncMs: Long get() = long("last_recording_sync_ms"); set(v) = put("last_recording_sync_ms", v)
 
-    fun recordFailure(key: String, name: String, error: String): Int {
-        val all = failures()
-        val attempts = (all.optJSONObject(key)?.optInt("attempts") ?: 0) + 1
-        all.put(key, JSONObject().put("name", name).put("error", error).put("attempts", attempts))
-        prefs.edit().putString("failures", all.toString()).apply()
-        return attempts
-    }
+    // ---------- What the last sync saw ----------
+    var lastSyncAt: Long get() = long("last_sync_at"); set(v) = put("last_sync_at", v)
+    /** The last time every step of a sync finished without a fault. */
+    var lastGoodSyncAt: Long get() = long("last_good_sync_at"); set(v) = put("last_good_sync_at", v)
+    /** The last time the CRM answered this phone. */
+    var lastContactAt: Long get() = long("last_contact_at"); set(v) = put("last_contact_at", v)
+    var lastError: String get() = str("last_error"); set(v) = put("last_error", v)
+    /** True when the last pass could not reach the CRM, so the next one is "the internet came back". */
+    var lastPassOffline: Boolean get() = bool("last_pass_offline"); set(v) = put("last_pass_offline", v)
+    /** Plain notes from the last sync, shown on the Diagnostics screen. */
+    var diagnostics: String get() = str("diagnostics"); set(v) = put("diagnostics", v)
 
-    fun clearFailure(key: String) {
-        val all = failures()
-        if (all.has(key)) { all.remove(key); prefs.edit().putString("failures", all.toString()).apply() }
-    }
+    /** Where recordings were last found: mediastore, folder or none. */
+    var recordingSource: String get() = str("recording_source", "none"); set(v) = put("recording_source", v)
+    var recordingFolder: String get() = str("recording_folder"); set(v) = put("recording_folder", v)
+    /** Answered calls and readable recordings seen in the look-back window, for the honest "none found" warning. */
+    var answeredSeen: Int get() = int("answered_seen"); set(v) = put("answered_seen", v)
+    var recordingsSeen: Int get() = int("recordings_seen"); set(v) = put("recordings_seen", v)
 
-    fun clearFailures() = prefs.edit().putString("failures", "{}").apply()
+    // ---------- What the CRM last told us (the dashboard shows these, not the phone's own count) ----------
+    var callsToday: Int get() = int("calls_today"); set(v) = put("calls_today", v)
+    var recordingsToday: Int get() = int("recordings_today"); set(v) = put("recordings_today", v)
+    var todayAsOf: Long get() = long("today_as_of"); set(v) = put("today_as_of", v)
+    var compatStatus: String get() = str("compat_status", "unknown"); set(v) = put("compat_status", v)
+    var updateRequired: Boolean get() = bool("update_required"); set(v) = put("update_required", v)
+    var latestVersionName: String get() = str("latest_version_name"); set(v) = put("latest_version_name", v)
+    var latestVersionCode: Int get() = int("latest_version_code"); set(v) = put("latest_version_code", v)
 
-    /** The CRM refused this file for good (for example, not audio). Stop trying, but keep showing why. */
-    fun markDoneKeepFailure(key: String) {
-        val done = prefs.getStringSet("done", emptySet())!!.toMutableList()
-        done.add(key)
-        prefs.edit().putStringSet("done", done.takeLast(3000).toSet()).apply()
+    // ---------- Set-up test ----------
+    /** The last compatibility report, with the CRM's verdict, as JSON. */
+    var lastReport: String get() = str("last_report"); set(v) = put("last_report", v)
+    /** The employee ticked "I switched on auto-record". The app cannot read that setting itself. */
+    var autoRecordConfirmed: Boolean get() = bool("auto_record_confirmed"); set(v) = put("auto_record_confirmed", v)
+    /** Where the wizard is, so it survives the trip to the Phone app and back. */
+    var wizardState: String get() = str("wizard_state"); set(v) = put("wizard_state", v)
+
+    // ---------- Small yes/no memories (for example: "this permission was allowed before") ----------
+    fun flag(name: String) = bool("flag_$name")
+    fun setFlag(name: String, value: Boolean) { if (flag(name) != value) put("flag_$name", value) }
+
+    // ---------- "Look again" after a call whose recording was not there yet ----------
+    var followUpCallMs: Long get() = long("follow_up_call_ms"); set(v) = put("follow_up_call_ms", v)
+    var followUpCount: Int get() = int("follow_up_count"); set(v) = put("follow_up_count", v)
+    /** How many failed uploads the person has already been told about. */
+    var notifiedFailed: Int get() = int("notified_failed"); set(v) = put("notified_failed", v)
+    /** When the after-call watch last asked for a sync, so a burst of changes makes one sync, not many. */
+    var lastWatchMs: Long get() = long("last_watch_ms"); set(v) = put("last_watch_ms", v)
+
+    /** Version 1 kept handled files in a set here. They move to the queue once, so nothing is checked twice. */
+    fun takeVersion1Done(): Set<String> {
+        val done = prefs.getStringSet("done", null) ?: return emptySet()
+        prefs.edit().remove("done").remove("failures").remove("waiting").remove("uploaded").remove("wifi_only").apply()
+        return done.toSet()
     }
 
     // ---------- The sign-in token, encrypted ----------
@@ -123,11 +213,22 @@ class Store(context: Context) {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key())
             val sealed = cipher.iv + cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-            prefs.edit().putString("token", Base64.encodeToString(sealed, Base64.NO_WRAP)).apply()
+            put("token", Base64.encodeToString(sealed, Base64.NO_WRAP))
         }
 
+    val signedIn: Boolean get() = prefs.contains("token")
+
+    /** How many syncs in a row found a saved sign-in that could not be read back. */
+    var tokenMisses: Int get() = int("token_misses"); set(v) { if (int("token_misses") != v) put("token_misses", v) }
+
+    /** Forgets the sign-in. The phone's id, the CRM address, the chosen folder and the upload queue stay. */
     fun signOut() {
-        prefs.edit().remove("token").remove("user_name").remove("user_id").remove("failures").putInt("waiting", 0).apply()
+        prefs.edit()
+            .remove("token").remove("user_name").remove("user_id").remove("device_name").remove("device_id")
+            .remove("notice_ack_text").remove("notice_ack_pending").remove("notice_gate").remove("notice_told_text").remove("token_misses")
+            .remove("calls_today").remove("recordings_today").remove("today_as_of")
+            .remove("wizard_state").remove("pending_calls")
+            .apply()
     }
 
     private fun key(): SecretKey {

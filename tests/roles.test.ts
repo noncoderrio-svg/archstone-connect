@@ -121,8 +121,9 @@ test('Sourcing and Closing Managers see their own and their team\'s leads, not e
   assert.ok(own);
 });
 
-/** Leaves out the version 5 workplace permissions, which every role gets by default and are tested on their own below. */
-const older = (actions: string[]) => actions.filter((a) => !['bulletin.view', 'duty.manage', 'kyc.view'].includes(a)).sort();
+/** Leaves out the version 5 workplace permissions and the version 6 Calls dashboard permission, which are tested on their own (below, and in call-module.test.ts). */
+const older = (actions: string[]) => actions.filter((a) => !['bulletin.view', 'duty.manage', 'kyc.view', 'calls.monitor'].includes(a)).sort();
+const beforeCalls = (actions: string[]) => actions.filter((a) => a !== 'calls.monitor').sort();
 
 test('permissions added later reach saved role sets once, by their defaults', async () => {
   const { addNewPermissions } = await import('../server/migrations.ts');
@@ -155,7 +156,7 @@ test('workplace permissions reach saved role sets once: KYC for everyone who ope
   addNewPermissions();
   const saved = db.getSetting('role_permissions', {});
   assert.deepEqual(saved.telecaller.sort(), ['bulletin.view', 'kyc.view', 'lead.create']);
-  assert.deepEqual(saved.closing_manager.sort(), ['bulletin.view', 'duty.manage', 'kyc.view', 'lead.create']);
+  assert.deepEqual(beforeCalls(saved.closing_manager), ['bulletin.view', 'duty.manage', 'kyc.view', 'lead.create']);
   assert.deepEqual(saved.payment_followup.sort(), ['bulletin.view', 'kyc.view', 'payment.record']);
   assert.ok(!saved.telecaller.includes('bulletin.manage'), 'writing bulletins stays with admins');
 });

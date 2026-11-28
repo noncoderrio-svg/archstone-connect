@@ -1,4 +1,45 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">CRM Call Sync</string>
+
+    <!-- Sign in -->
+    <string name="login_intro">Sign in with your Archstone Connect account. Your password is not stored on this phone.</string>
+    <string name="email">Email</string>
+    <string name="password">Password</string>
+    <string name="two_factor_code">Two-factor code, or a recovery code</string>
+    <string name="crm_address">CRM address</string>
+    <string name="sign_in">Sign in</string>
+    <string name="sign_out">Sign out</string>
+    <string name="sign_out_instead">Sign out instead</string>
+    <string name="i_understand">I understand</string>
+
+    <!-- The monitoring notice -->
+    <string name="notice_title_read">Please read: this phone is monitored</string>
+    <string name="notice_title">This phone is monitored</string>
+    <string name="notice_explain">This app does not record calls itself. It sends this phone\'s call list, and the recordings that the phone\'s own Phone app saves, to the CRM. It never deletes anything from the phone. The CRM keeps a note that you saw this message.</string>
+
+    <!-- Dashboard -->
+    <string name="update_title">Update this app</string>
+    <string name="setup_title">This phone has not been tested yet</string>
+    <string name="setup_text">The set-up test takes about 5 minutes. It makes one test call and checks that the recording really reaches the CRM.</string>
+    <string name="setup_start">Start the set-up test</string>
+    <string name="label_connection">CRM connection</string>
+    <string name="label_recording_sync">Recording sync</string>
+    <string name="label_calls_today">Calls synced today</string>
+    <string name="label_recordings_today">Recordings uploaded today</string>
+    <string name="label_waiting">Waiting uploads</string>
+    <string name="label_failed">Failed uploads</string>
+    <string name="label_last_sync">Last successful sync</string>
+    <string name="label_compat">Compatibility (decided by the CRM)</string>
+    <string name="sync_now">Sync now</string>
+    <string name="retry_failed">Retry failed uploads</string>
+    <string name="open_permissions">Permissions and setup</string>
+    <string name="open_wizard">Set-up test for this phone</string>
+    <string name="open_diagnostics">Diagnostics and compatibility report</string>
+    <string name="dashboard_footer">Once set up you do not need to open this app. It never records calls and never deletes anything from this phone.</string>
+
+    <!-- Other screens -->
+    <string name="back">‹ Back</string>
+    <string name="close_test">‹ Close the test</string>
+    <string name="zero">0</string>
 </resources>

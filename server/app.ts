@@ -17,6 +17,8 @@ import { payments } from './routes/payments.ts';
 import { erase } from './routes/erase.ts';
 import { legal } from './routes/legal.ts';
 import { callSync, recordings } from './routes/callSync.ts';
+import { callAppSignInPage, callMonitor } from './routes/callMonitor.ts';
+import { callAi } from './routes/callAi.ts';
 import { marketing } from './routes/marketing.ts';
 import { insights } from './routes/insights.ts';
 import { messaging } from './routes/messaging.ts';
@@ -88,8 +90,10 @@ export function createApp() {
   // The CRM Call Sync phone app signs in with its own device token, not the browser cookie.
   app.use('/api/call-sync', rateLimit(600), callSync);
   app.use('/api', rateLimit(1200), publicAuth, publicGoogle);
+  // A browser that is not signed in gets a plain "sign in first" page here; everyone else goes on to the normal check.
+  app.get('/api/call-app/download', callAppSignInPage);
   app.use('/public', rateLimit(600), publicMedia, publicBuyer);
-  app.use('/api', requireAuth, erase, admin, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, sales, messaging, workplace, mobileApp, marketing, recordings);
+  app.use('/api', requireAuth, erase, admin, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, sales, messaging, workplace, mobileApp, marketing, recordings, callMonitor, callAi);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found.')));
 
   const dist = resolve('dist');

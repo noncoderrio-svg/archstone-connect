@@ -1,142 +1,190 @@
 package com.archstone.callsync
 
-import android.Manifest
-import android.annotation.SuppressLint
 import android.content.Intent
 import android.net.Uri
-import android.os.Build
 import android.os.Bundle
-import android.os.PowerManager
-import android.provider.Settings
-import android.text.format.DateUtils
 import android.view.View
-import android.widget.LinearLayout
-import android.widget.TextView
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.content.ContextCompat
 import androidx.work.WorkInfo
 import androidx.work.WorkManager
 import com.archstone.callsync.databinding.ActivityMainBinding
-import com.google.android.material.button.MaterialButton
+import com.google.android.material.dialog.MaterialAlertDialogBuilder
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
-/** The dashboard. Once set up, the employee never needs to open it: sync runs by itself. */
+/**
+ * The dashboard. It shows who is signed in, whether the CRM can be reached, whether recordings are syncing,
+ * and today's numbers. Today's numbers are the CRM's own count, not this phone's guess.
+ * Once the phone is set up the employee never needs to open it: sync runs by itself.
+ */
 class MainActivity : AppCompatActivity() {
     private lateinit var ui: ActivityMainBinding
     private lateinit var store: Store
-    private lateinit var finder: Finder
-
-    private val askPermissions = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { refresh(); SyncWorker.runNow(this) }
-    private val pickFolder = registerForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        if (uri != null) {
-            contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
-            store.folderUri = uri.toString()
-            SyncWorker.runNow(this)
-        }
-        refresh()
-    }
+    private lateinit var info: DeviceInfo
+    private lateinit var queue: QueueDb
+    private var syncing = false
+    private var uploading = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         store = Store(this)
-        if (store.token == null) { startActivity(Intent(this, LoginActivity::class.java)); finish(); return }
-        finder = Finder(this)
+        // Not signed in, or signed in but the notice has not been acknowledged yet: both are handled on the sign-in screen.
+        if (!store.signedIn || store.token == null || store.noticeGate) {
+            startActivity(Intent(this, LoginActivity::class.java)); finish(); return
+        }
+        info = DeviceInfo(this)
+        queue = QueueDb.get(this)
         ui = ActivityMainBinding.inflate(layoutInflater)
         setContentView(ui.root)
-        SyncWorker.schedule(this)
+        Ui.fitSystemBars(ui.root)
+        Jobs.start(this)
 
-        ui.syncNow.setOnClickListener { SyncWorker.runNow(this); ui.health.text = "Syncing…" }
-        ui.wifiOnly.isChecked = store.wifiOnly
-        ui.wifiOnly.setOnCheckedChangeListener { _, on -> store.wifiOnly = on; SyncWorker.schedule(this) }
-        ui.retry.setOnClickListener { store.clearFailures(); SyncWorker.runNow(this); refresh() }
-        ui.chooseFolder.setOnClickListener { pickFolder.launch(null) }
-        ui.signOut.setOnClickListener { signOut() }
-
-        // The screen updates when a sync finishes.
-        WorkManager.getInstance(this).getWorkInfosForUniqueWorkLiveData(SyncWorker.NOW_NAME).observe(this) { infos ->
-            if (infos.any { it.state == WorkInfo.State.RUNNING }) ui.health.text = "Syncing…" else refresh()
+        ui.syncNow.setOnClickListener {
+            Jobs.runNow(this, "manual")
+            ui.connection.text = if (info.network() == "none") "No internet. Sync will start when it returns." else "Syncing now"
         }
-        if (missingPermissions().isNotEmpty()) askPermissions.launch(missingPermissions().toTypedArray())
+        ui.retry.setOnClickListener { queue.retryAll(); Jobs.runNow(this, "manual"); refresh() }
+        ui.understand.setOnClickListener { store.acknowledgeNotice(); Notifier.clear(this, Notifier.NOTICE); Jobs.runNow(this, "manual"); refresh() }
+        ui.update.setOnClickListener { openUpdate() }
+        ui.startSetup.setOnClickListener { startActivity(Intent(this, SetupWizardActivity::class.java)) }
+        ui.openWizard.setOnClickListener { startActivity(Intent(this, SetupWizardActivity::class.java)) }
+        ui.openPermissions.setOnClickListener { startActivity(Intent(this, PermissionsActivity::class.java)) }
+        ui.openDiagnostics.setOnClickListener { startActivity(Intent(this, DiagnosticsActivity::class.java)) }
+        ui.signOut.setOnClickListener { confirmSignOut() }
+
+        // The screen updates when a sync or an upload starts and finishes.
+        val work = WorkManager.getInstance(this)
+        for (name in listOf(Jobs.NOW, Jobs.PERIODIC, Jobs.FOLLOW)) {
+            work.getWorkInfosForUniqueWorkLiveData(name).observe(this) { infos ->
+                val running = infos.any { it.state == WorkInfo.State.RUNNING }
+                if (running != syncing || !running) { syncing = running; refresh() }
+            }
+        }
+        for (name in listOf(Jobs.UPLOAD, Jobs.UPLOAD_LATER)) {
+            work.getWorkInfosForUniqueWorkLiveData(name).observe(this) { infos ->
+                uploading = infos.any { it.state == WorkInfo.State.RUNNING }
+                refresh()
+            }
+        }
     }
 
     override fun onResume() {
         super.onResume()
-        if (::ui.isInitialized) { refresh(); SyncWorker.runNow(this) }
-    }
-
-    private fun missingPermissions(): List<String> {
-        val wanted = mutableListOf(Manifest.permission.READ_CALL_LOG)
-        wanted.add(if (Build.VERSION.SDK_INT >= 33) Manifest.permission.READ_MEDIA_AUDIO else Manifest.permission.READ_EXTERNAL_STORAGE)
-        return wanted.filter { ContextCompat.checkSelfPermission(this, it) != android.content.pm.PackageManager.PERMISSION_GRANTED }
-    }
-
-    private fun batteryFree() = (getSystemService(POWER_SERVICE) as PowerManager).isIgnoringBatteryOptimizations(packageName)
-
-    @SuppressLint("BatteryLife")
-    private fun askBattery() {
-        startActivity(Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:$packageName")))
+        if (!::ui.isInitialized) return
+        // Signed out by the CRM while the app was closed, or handed to a new person who has not read the notice yet.
+        if (!store.signedIn || store.noticeGate) { startActivity(Intent(this, LoginActivity::class.java)); finish(); return }
+        refresh()
+        // Fresh numbers when the app is opened, but not more than once a minute.
+        if (System.currentTimeMillis() - store.lastSyncAt > 60_000) Jobs.runNow(this, "manual")
     }
 
     private fun refresh() {
+        if (!::ui.isInitialized || isFinishing) return
+        if (!store.signedIn || store.noticeGate) { startActivity(Intent(this, LoginActivity::class.java)); finish(); return }
+        val policy = store.policy
+        val pending = queue.pendingCount()
+        val failed = queue.failedCount()
+        val good = ContextCompat.getColor(this, R.color.good)
+        val warn = ContextCompat.getColor(this, R.color.warn)
+        val bad = ContextCompat.getColor(this, R.color.bad)
+        val ink = ContextCompat.getColor(this, R.color.ink)
+
         ui.name.text = store.userName.ifBlank { "Signed in" }
-        ui.who.text = "Employee ID ${store.userId} · ${Uri.parse(store.server).host} · ${Build.MANUFACTURER} ${Build.MODEL}"
+        ui.who.text = "This phone: ${store.deviceName.ifBlank { info.name }} · ${Uri.parse(store.server).host ?: store.server}"
 
-        val failures = store.failures()
+        // The notice is always shown. The button appears when this person has not yet tapped it for this exact text.
+        ui.notice.text = store.notice.ifBlank { LoginActivity.FALLBACK_NOTICE }
+        ui.understand.visibility = if (store.noticeAcknowledged) View.GONE else View.VISIBLE
+
+        ui.updateCard.visibility = if (store.updateRequired) View.VISIBLE else View.GONE
+        ui.updateText.text = "Your admin needs version ${store.latestVersionName.ifBlank { "a newer one" }} or later on this phone. You have ${BuildConfig.VERSION_NAME}. " +
+            "The button opens the CRM in your browser. Sign in there and the download starts. Call lists keep syncing meanwhile."
+        ui.setupCard.visibility = if (store.compatStatus == "unknown" && store.lastReport.isBlank()) View.VISIBLE else View.GONE
+
+        // CRM connection
         val problem = store.lastError
-        ui.waiting.text = store.waiting.toString()
-        ui.synced.text = store.uploaded.toString()
-        ui.failed.text = failures.length().toString()
-        ui.health.text = when {
-            problem.isNotBlank() -> problem
-            missingPermissions().isNotEmpty() -> "Allow the permissions below so calls can be recorded to the CRM."
-            else -> "Connected. Recordings upload automatically."
+        when {
+            syncing -> { ui.connection.text = "Syncing now"; ui.connection.setTextColor(ink) }
+            store.lastPassOffline || info.network() == "none" -> {
+                ui.connection.text = "Not connected. Last contact ${Ui.ago(store.lastContactAt)}."
+                ui.connection.setTextColor(warn)
+            }
+            store.lastContactAt == 0L -> { ui.connection.text = "Not checked yet"; ui.connection.setTextColor(warn) }
+            else -> { ui.connection.text = "Connected. Last contact ${Ui.ago(store.lastContactAt)}."; ui.connection.setTextColor(good) }
         }
-        ui.health.setTextColor(ContextCompat.getColor(this, if (problem.isNotBlank() || missingPermissions().isNotEmpty()) R.color.bad else R.color.good))
-        ui.lastSync.text = if (store.lastSyncAt == 0L) "Not synced yet" else "Last sync ${DateUtils.getRelativeTimeSpanString(store.lastSyncAt)}"
+        ui.problem.visibility = if (problem.isBlank()) View.GONE else View.VISIBLE
+        ui.problem.text = problem
 
-        // Permissions, each with the reason and a button to allow it.
-        val box = ui.permissions
-        while (box.childCount > 1) box.removeViewAt(1)
-        permissionRow(box, "Call logs", "To match each recording to the CRM call it belongs to.", finder.canReadCalls()) { askPermissions.launch(missingPermissions().toTypedArray()) }
-        permissionRow(box, "Music and audio", "To find the recordings your phone's dialer saves.", finder.canReadAudio()) { askPermissions.launch(missingPermissions().toTypedArray()) }
-        permissionRow(box, "Run in background", "So the phone does not stop uploads to save battery.", batteryFree()) { askBattery() }
+        // Recording sync, said honestly: working, waiting, none found, not allowed, or not possible on this phone.
+        val canFind = info.canReadAudio() || info.canReadFolder()
+        val status: Pair<String, Int> = when {
+            !info.canReadCalls() && !canFind -> "Not allowed. Open Permissions and setup." to bad
+            !canFind -> "Not allowed. Allow Music and audio, or choose the recordings folder." to bad
+            uploading -> "Uploading now" to ink
+            pending > 0 && !policy.insideUploadHours() -> "Waiting for upload hours (${policy.hoursLabel()})" to warn
+            pending > 0 && policy.wifiOnly && info.metered() -> "Waiting for Wi-Fi" to warn
+            pending > 0 && info.network() == "none" -> "Waiting for the internet" to warn
+            store.recordingsSeen == 0 && store.answeredSeen > 0 ->
+                "No recordings found. ${store.answeredSeen} answered calls in the last ${policy.lookbackDays} days had no readable recording file." to bad
+            store.recordingsSeen == 0 -> "No recordings found yet" to warn
+            failed > 0 -> "Some uploads failed. See Diagnostics." to bad
+            else -> "Working" to good
+        }
+        ui.recordingStatus.text = status.first
+        ui.recordingStatus.setTextColor(status.second)
 
-        // Where recordings come from, and an honest warning if none are found.
-        val folder = store.folderUri?.let { Uri.parse(it).lastPathSegment?.substringAfter(':') }
-        ui.folder.text = if (folder != null) "Also reading the folder: $folder" else "Searching automatically for your phone's call recordings."
-        val recent = finder.recordings(System.currentTimeMillis() - 7 * DateUtils.DAY_IN_MILLIS, store.folderUri)
-        val outgoing = finder.calls(System.currentTimeMillis() - 7 * DateUtils.DAY_IN_MILLIS).count { it.type == "outgoing" && it.durationSec > 0 }
-        if (recent.isEmpty() && outgoing > 0) {
-            ui.compat.visibility = View.VISIBLE
-            ui.compat.text = "No call recordings were found on this phone in the last 7 days, although $outgoing calls were made. " +
-                "Open the Phone app, Settings, Record calls, and switch on Auto record calls for all calls. " +
-                "If your phone has no such setting, its recordings cannot be synced."
-        } else ui.compat.visibility = View.GONE
+        ui.callsToday.text = store.callsToday.toString()
+        ui.recordingsToday.text = store.recordingsToday.toString()
+        ui.waiting.text = pending.toString()
+        ui.failed.text = failed.toString()
+        ui.failed.setTextColor(if (failed > 0) bad else ink)
+        ui.todayNote.text = when {
+            store.todayAsOf == 0L -> "Today's numbers come from the CRM. It has not answered yet."
+            !sameDay(store.todayAsOf) -> "These numbers are from ${SimpleDateFormat("d MMM", Locale.ENGLISH).format(Date(store.todayAsOf))}. The CRM has not been reached today."
+            else -> "Counted by the CRM, ${Ui.ago(store.todayAsOf)}." + if (policy.allCalls) "" else " The CRM is set to keep only calls started from the CRM."
+        }
+        ui.retry.visibility = if (failed > 0) View.VISIBLE else View.GONE
 
-        val lines = StringBuilder()
-        lines.append("App ${BuildConfig.VERSION_NAME} · Android ${Build.VERSION.RELEASE}\n")
-        lines.append("Recordings in last 7 days: ${recent.size}\n")
-        lines.append(store.diagnostics)
-        val keys = failures.keys()
-        while (keys.hasNext()) { val f = failures.getJSONObject(keys.next()); lines.append("Failed: ${f.optString("name")} · ${f.optString("error")}\n") }
-        ui.diagnostics.text = lines.toString().trim()
+        ui.lastSync.text = if (store.lastGoodSyncAt == 0L) "Not yet" else Ui.ago(store.lastGoodSyncAt)
+        ui.compat.text = Compat.statusLabel(store.compatStatus, Compat.recordingArrived(store))
+        ui.compat.setTextColor(when (store.compatStatus) { "compatible" -> good; "partial" -> warn; "not_compatible" -> bad; else -> ink })
+        ui.compatNote.text = Compat.statusMeaning(store.compatStatus, Compat.recordingArrived(store))
     }
 
-    private fun permissionRow(box: LinearLayout, title: String, why: String, ok: Boolean, ask: () -> Unit) {
-        val row = layoutInflater.inflate(android.R.layout.simple_list_item_2, box, false)
-        row.findViewById<TextView>(android.R.id.text1).apply { text = if (ok) "✓  $title" else "✗  $title"; setTextColor(ContextCompat.getColor(this@MainActivity, if (ok) R.color.good else R.color.bad)) }
-        row.findViewById<TextView>(android.R.id.text2).text = why
-        box.addView(row)
-        if (!ok) box.addView(MaterialButton(this, null, com.google.android.material.R.attr.materialButtonOutlinedStyle).apply { text = "Allow $title"; setOnClickListener { ask() } })
+    private fun sameDay(ms: Long): Boolean {
+        val f = SimpleDateFormat("yyyyMMdd", Locale.ROOT)
+        return f.format(Date(ms)) == f.format(Date())
+    }
+
+    /** The app file is served by the CRM to signed-in people only, so the browser asks for the CRM sign-in. */
+    private fun openUpdate() {
+        try {
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(store.server + "/api/call-app/download")))
+        } catch (e: Exception) {
+            MaterialAlertDialogBuilder(this).setMessage("No browser could be opened. Ask your admin for the new app file.").setPositiveButton("OK", null).show()
+        }
+    }
+
+    private fun confirmSignOut() {
+        MaterialAlertDialogBuilder(this)
+            .setTitle("Sign out of this phone?")
+            .setMessage("Calls and recordings will stop going to the CRM until someone signs in again. Nothing on the phone is deleted.")
+            .setPositiveButton("Sign out") { _, _ -> signOut() }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun signOut() {
         val token = store.token
         val server = store.server
         Thread { try { if (token != null) Api(server, token).logout() } catch (_: Exception) { } }.start()
-        SyncWorker.stop(this)
+        Jobs.stopAll(this)
         store.token = null
         store.signOut()
+        store.lastError = ""
+        listOf(Notifier.PERMISSION, Notifier.UPLOADS, Notifier.UPDATE, Notifier.SIGNED_OUT, Notifier.NOTICE).forEach { Notifier.clear(this, it) }
         startActivity(Intent(this, LoginActivity::class.java))
         finish()
     }

@@ -16,6 +16,8 @@ import { formatIst, processQueue, queueCampaign, sendAutomation, sendToStaff } f
 import { runIdleWorkflows } from './workflows.ts';
 import { marketingTick } from './marketing/pipeline.ts';
 import { purgeOldRecordings } from './recordings.ts';
+import { rematchUnmatched } from './phoneCalls.ts';
+import { callAiTick } from './callAi.ts';
 
 export function releaseExpiredHolds() {
   const expired = all<any>(`SELECT id FROM units WHERE status = 'Hold' AND hold_until <= ?`, nowIso());
@@ -317,6 +319,8 @@ export async function tick() {
   void syncMetaLeads().catch((e) => console.error('Meta pull failed:', e.message));
   void sendFeedback().catch((e) => console.error('Meta feedback failed:', e.message));
   try { purgeOldRecordings(); } catch (e) { console.error('Recording clean-up failed:', (e as Error).message); }
+  try { rematchUnmatched(); } catch (e) { console.error('Call re-match failed:', (e as Error).message); }
+  void callAiTick().catch((e) => console.error('Call AI failed:', e.message));
   void marketingTick().catch((e) => console.error('Marketing team failed:', e.message));
   void checkPendingTemplates().catch((e) => console.error('Template status check failed:', e.message));
   await sendVisitReminders();

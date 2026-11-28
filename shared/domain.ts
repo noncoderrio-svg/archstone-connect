@@ -216,6 +216,7 @@ export const PERMISSION_GROUPS = [
       ['recording.listen', 'Listen to call recordings (only on leads they can see)'],
       ['recording.download', 'Download call recordings'],
       ['recording.manage', 'Manage call recordings and call sync phones'],
+      ['calls.monitor', 'See the Calls dashboard for their team: call counts, talk time and phones'],
     ],
   },
   {
@@ -260,9 +261,9 @@ const EVERYONE: Action[] = ['lead.create', 'whatsapp.send', 'campaign.create', '
 /** Starting points. An admin can change any of these, by role or for one person. */
 export const PERMISSIONS: Record<Role, Action[]> = {
   admin: [...ACTIONS],
-  site_head: [...EVERYONE, 'unit.hold', 'unit.book', 'payment.record', 'payment.followup', 'lead.reassign', 'inventory.manage', 'partner.manage', 'approval.review', 'reports.view', 'visit.checkin', 'booking.manage', 'redevelopment.manage', 'media.manage', 'duty.manage', 'kyc.view'],
-  sourcing_manager: [...EVERYONE, 'unit.hold', 'unit.book', 'payment.record', 'payment.followup', 'lead.reassign', 'lead.import', 'lead.export', 'approval.review', 'reports.view', 'visit.checkin', 'booking.manage', 'partner.manage', 'media.manage', 'duty.manage', 'kyc.view'],
-  closing_manager: [...EVERYONE, 'unit.hold', 'lead.reassign', 'approval.review', 'reports.view', 'visit.checkin', 'duty.manage', 'kyc.view'],
+  site_head: [...EVERYONE, 'unit.hold', 'unit.book', 'payment.record', 'payment.followup', 'lead.reassign', 'inventory.manage', 'partner.manage', 'approval.review', 'reports.view', 'visit.checkin', 'booking.manage', 'redevelopment.manage', 'media.manage', 'duty.manage', 'kyc.view', 'calls.monitor'],
+  sourcing_manager: [...EVERYONE, 'unit.hold', 'unit.book', 'payment.record', 'payment.followup', 'lead.reassign', 'lead.import', 'lead.export', 'approval.review', 'reports.view', 'visit.checkin', 'booking.manage', 'partner.manage', 'media.manage', 'duty.manage', 'kyc.view', 'calls.monitor'],
+  closing_manager: [...EVERYONE, 'unit.hold', 'lead.reassign', 'approval.review', 'reports.view', 'visit.checkin', 'duty.manage', 'kyc.view', 'calls.monitor'],
   payment_followup: ['ai.use', 'payment.record', 'payment.followup', 'bulletin.view', 'kyc.view'],
   telecaller: [...EVERYONE, 'unit.hold', 'kyc.view'],
 };
@@ -276,7 +277,23 @@ export const ADDED_ACTIONS: { version: number; actions: Action[]; when?: Action 
   { version: 4, actions: ['payment.record', 'payment.followup'], when: 'booking.manage' },
   // Everyone who could open KYC documents before keeps that; the rest are new.
   { version: 5, actions: ['bulletin.view', 'duty.manage', 'kyc.view'] },
+  // The Calls dashboard, for the roles that manage a team.
+  { version: 6, actions: ['calls.monitor'] },
 ];
+
+/** What a customer may object to on a call. The AI picks from this list and the pages show the labels. */
+export const CALL_OBJECTIONS = [
+  ['price_too_high', 'Price too high'], ['location_concern', 'Location concern'], ['construction_concern', 'Construction concern'],
+  ['possession_timeline', 'Possession timeline'], ['loan_issue', 'Loan issue'], ['family_decision', 'Family decision'],
+  ['competitor_project', 'Competitor project'], ['not_ready_to_buy', 'Not ready to buy'],
+  ['infrastructure_concern', 'Nearby infrastructure concern'], ['lack_of_availability', 'Lack of availability'], ['other', 'Other'],
+] as const;
+/** The AI's suggestion only. A person decides. */
+export const CALL_QUALIFICATIONS = [
+  ['hot', 'Hot'], ['warm', 'Warm'], ['cold', 'Cold'], ['not_interested', 'Not interested'], ['follow_up_required', 'Follow-up required'],
+] as const;
+export const CALL_INTEREST = ['high', 'medium', 'low', 'none', 'unknown'] as const;
+export const CALL_TASK_TYPES = ['Call back', 'Site Visit', 'Send documents', 'WhatsApp', 'Other'] as const;
 
 /**
  * Features an admin switches on or off for the whole company in Settings → Features.

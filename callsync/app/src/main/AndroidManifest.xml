@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Upload to the CRM -->
+    <!-- Talk to the CRM -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Read the phone's call list, to know which recording belongs to which call -->
+    <!-- Know whether the phone is on Wi-Fi or mobile data, to follow the admin's "Wi-Fi only" rule -->
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- Read the phone's call list, to send calls to the CRM and to know which recording belongs to which call -->
     <uses-permission android:name="android.permission.READ_CALL_LOG" />
     <!-- Find the recordings the phone's own dialer saves (Android 13 and later) -->
     <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
@@ -11,11 +14,38 @@
     <uses-permission
         android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />
+    <!-- Tell the employee when sync has stopped and needs them (Android 13 and later asks first) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <!-- Lets the employee allow background sync on phones that stop it to save battery -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- The background job library asks for this, but this app never runs a foreground service. Left out on purpose. -->
+    <uses-permission
+        android:name="android.permission.FOREGROUND_SERVICE"
+        tools:node="remove" />
+
+    <!--
+      Deliberately NOT requested: READ_PHONE_STATE, RECORD_AUDIO, MANAGE_EXTERNAL_STORAGE, contacts, location, SMS,
+      accessibility. This app does not record, does not listen to calls and does not read anything but the call list
+      and the dialer's own recording files.
+    -->
+
+    <!-- So the app can show the name of the phone's own Phone app, and open it for the test call -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
+    </queries>
+
+    <!--
+      No backup and no copy to a new phone: allowBackup covers Android 11 and earlier, dataExtractionRules covers
+      Android 12 and later (where allowBackup alone does not stop a phone-to-phone copy).
+    -->
     <application
         android:allowBackup="false"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:fullBackupContent="false"
+        tools:targetApi="s"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher"
@@ -37,5 +67,18 @@
             android:name=".LoginActivity"
             android:exported="false"
             android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".PermissionsActivity"
+            android:exported="false" />
+
+        <activity
+            android:name=".SetupWizardActivity"
+            android:exported="false"
+            android:launchMode="singleTop" />
+
+        <activity
+            android:name=".DiagnosticsActivity"
+            android:exported="false" />
     </application>
 </manifest>

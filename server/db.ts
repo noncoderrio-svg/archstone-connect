@@ -700,6 +700,204 @@ addColumn('leads', 'kyc_pan_enc', `TEXT NOT NULL DEFAULT ''`);
 addColumn('leads', 'kyc_aadhaar_last4', `TEXT NOT NULL DEFAULT ''`);
 addColumn('leads', 'kyc_aadhaar_hash', `TEXT NOT NULL DEFAULT ''`);
 
+// ---------- Call module version 2 (docs/CALL-MODULE-PLAN.md, section 3). Additive only. ----------
+addColumn('call_devices', 'android_id', `TEXT NOT NULL DEFAULT ''`);
+addColumn('call_devices', 'phone_uid', `TEXT NOT NULL DEFAULT ''`); // identity of the physical phone, set once
+addColumn('call_devices', 'assigned_at', 'TEXT'); // when this employee got this phone
+addColumn('call_devices', 'released_at', 'TEXT'); // when they stopped having it
+addColumn('call_devices', 'sdk_int', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('call_devices', 'app_version_code', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('call_devices', 'dialer_package', `TEXT NOT NULL DEFAULT ''`);
+addColumn('call_devices', 'dialer_label', `TEXT NOT NULL DEFAULT ''`);
+addColumn('call_devices', 'battery_percent', 'INTEGER');
+addColumn('call_devices', 'charging', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('call_devices', 'network', `TEXT NOT NULL DEFAULT ''`); // wifi | mobile | none | ''
+addColumn('call_devices', 'permissions', `TEXT NOT NULL DEFAULT '{}'`); // JSON, see heartbeat
+addColumn('call_devices', 'recording_source', `TEXT NOT NULL DEFAULT ''`); // mediastore | folder | none | ''
+addColumn('call_devices', 'recording_folder', `TEXT NOT NULL DEFAULT ''`);
+addColumn('call_devices', 'queue_calls', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('call_devices', 'queue_pending', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('call_devices', 'queue_failed', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('call_devices', 'last_failures', `TEXT NOT NULL DEFAULT '[]'`); // JSON, newest 20
+addColumn('call_devices', 'last_error', `TEXT NOT NULL DEFAULT ''`);
+addColumn('call_devices', 'free_storage_mb', 'INTEGER');
+addColumn('call_devices', 'last_call_sync_at', 'TEXT');
+addColumn('call_devices', 'last_call_s', 'INTEGER NOT NULL DEFAULT 0'); // newest call start stored for this phone, epoch seconds
+addColumn('call_devices', 'compat_status', `TEXT NOT NULL DEFAULT 'unknown'`); // unknown | compatible | partial | not_compatible
+addColumn('call_devices', 'compat_checked_at', 'TEXT');
+addColumn('call_devices', 'notice_ack_at', 'TEXT');
+addColumn('call_devices', 'policy_version_seen', 'INTEGER NOT NULL DEFAULT 0');
+
+addColumn('call_recordings', 'phone_call_id', 'INTEGER');
+addColumn('call_recordings', 'flagged_at', 'TEXT');
+addColumn('call_recordings', 'flagged_by', 'INTEGER');
+addColumn('call_recordings', 'flag_reason', `TEXT NOT NULL DEFAULT ''`);
+
+// Safe to repeat: only fills rows made before these columns existed.
+db.exec(`
+UPDATE call_devices SET phone_uid = device_key WHERE phone_uid = '';
+UPDATE call_devices SET assigned_at = registered_at WHERE assigned_at IS NULL;
+`);
+
+db.exec(`
+CREATE TABLE IF NOT EXISTS phone_calls (
+  id INTEGER PRIMARY KEY,
+  device_id INTEGER NOT NULL REFERENCES call_devices(id),
+  phone_uid TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  origin TEXT NOT NULL DEFAULT 'log',
+  type TEXT NOT NULL,
+  answered INTEGER NOT NULL DEFAULT 0,
+  number TEXT NOT NULL DEFAULT '',
+  number_raw TEXT NOT NULL DEFAULT '',
+  started_at TEXT NOT NULL,
+  started_s INTEGER NOT NULL,
+  duration_seconds INTEGER NOT NULL DEFAULT 0,
+  sim_id TEXT NOT NULL DEFAULT '',
+  log_id TEXT NOT NULL DEFAULT '',
+  lead_id INTEGER REFERENCES leads(id),
+  call_id INTEGER REFERENCES calls(id),
+  match_status TEXT NOT NULL DEFAULT 'unmatched',
+  match_method TEXT NOT NULL DEFAULT '',
+  match_candidates TEXT NOT NULL DEFAULT '[]',
+  contact_kind TEXT NOT NULL DEFAULT '',
+  contact_label TEXT NOT NULL DEFAULT '',
+  matched_by INTEGER REFERENCES users(id),
+  matched_at TEXT,
+  recording_status TEXT NOT NULL DEFAULT 'none',
+  note TEXT NOT NULL DEFAULT '',
+  tags TEXT NOT NULL DEFAULT '[]',
+  dismissed_at TEXT,
+  dismissed_by INTEGER REFERENCES users(id),
+  dismiss_reason TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (phone_uid, started_s, type, number_raw, duration_seconds)
+);
+CREATE INDEX IF NOT EXISTS idx_phone_calls_time ON phone_calls(started_at);
+CREATE INDEX IF NOT EXISTS idx_phone_calls_user ON phone_calls(user_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_phone_calls_lead ON phone_calls(lead_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_phone_calls_number ON phone_calls(number);
+CREATE INDEX IF NOT EXISTS idx_phone_calls_match ON phone_calls(match_status, started_at);
+CREATE INDEX IF NOT EXISTS idx_phone_calls_device ON phone_calls(device_id, started_at);
+CREATE INDEX IF NOT EXISTS idx_phone_calls_call ON phone_calls(call_id);
+
+CREATE TABLE IF NOT EXISTS lead_phones (
+  id INTEGER PRIMARY KEY,
+  lead_id INTEGER NOT NULL REFERENCES leads(id),
+  phone TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL DEFAULT 'manual',
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  UNIQUE (lead_id, phone)
+);
+CREATE INDEX IF NOT EXISTS idx_lead_phones_phone ON lead_phones(phone);
+
+CREATE TABLE IF NOT EXISTS call_recordings_parked (
+  id INTEGER PRIMARY KEY,
+  phone_call_id INTEGER REFERENCES phone_calls(id),
+  user_id INTEGER REFERENCES users(id),
+  device_id INTEGER REFERENCES call_devices(id),
+  purpose TEXT NOT NULL DEFAULT 'review',
+  original_filename TEXT NOT NULL DEFAULT '',
+  storage_name TEXT NOT NULL UNIQUE,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  duration_seconds INTEGER,
+  file_hash TEXT NOT NULL UNIQUE,
+  recorded_at TEXT,
+  simulated INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_parked_call ON call_recordings_parked(phone_call_id);
+
+CREATE TABLE IF NOT EXISTS call_ignored_numbers (
+  phone TEXT PRIMARY KEY,
+  note TEXT NOT NULL DEFAULT '',
+  created_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+
+CREATE TABLE IF NOT EXISTS call_device_reports (
+  id INTEGER PRIMARY KEY,
+  device_id INTEGER NOT NULL REFERENCES call_devices(id),
+  user_id INTEGER REFERENCES users(id),
+  manufacturer TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  android_version TEXT NOT NULL DEFAULT '',
+  sdk_int INTEGER NOT NULL DEFAULT 0,
+  app_version TEXT NOT NULL DEFAULT '',
+  dialer_package TEXT NOT NULL DEFAULT '',
+  dialer_label TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL,
+  claimed_status TEXT NOT NULL DEFAULT '',
+  recording_source TEXT NOT NULL DEFAULT '',
+  recording_folder TEXT NOT NULL DEFAULT '',
+  recording_format TEXT NOT NULL DEFAULT '',
+  detection_delay_seconds INTEGER,
+  upload_result TEXT NOT NULL DEFAULT '',
+  test_parked_id INTEGER,
+  checks TEXT NOT NULL DEFAULT '[]',
+  scenarios TEXT NOT NULL DEFAULT '{}',
+  notes TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_device_reports ON call_device_reports(device_id, id);
+
+CREATE TABLE IF NOT EXISTS call_ai (
+  id INTEGER PRIMARY KEY,
+  recording_id INTEGER NOT NULL UNIQUE REFERENCES call_recordings(id) ON DELETE CASCADE,
+  lead_id INTEGER NOT NULL REFERENCES leads(id),
+  phone_call_id INTEGER,
+  status TEXT NOT NULL DEFAULT 'queued',
+  step TEXT NOT NULL DEFAULT 'full',
+  error TEXT NOT NULL DEFAULT '',
+  attempts INTEGER NOT NULL DEFAULT 0,
+  next_attempt_at TEXT,
+  requested_by INTEGER REFERENCES users(id),
+  audio_seconds INTEGER NOT NULL DEFAULT 0,
+  transcript TEXT NOT NULL DEFAULT '',
+  transcript_language TEXT NOT NULL DEFAULT '',
+  analysis TEXT NOT NULL DEFAULT '',
+  summary TEXT NOT NULL DEFAULT '',
+  qualification TEXT NOT NULL DEFAULT '',
+  interest_level TEXT NOT NULL DEFAULT '',
+  objections TEXT NOT NULL DEFAULT '[]',
+  transcribe_provider TEXT NOT NULL DEFAULT '',
+  transcribe_model TEXT NOT NULL DEFAULT '',
+  analyse_provider TEXT NOT NULL DEFAULT '',
+  analyse_model TEXT NOT NULL DEFAULT '',
+  simulated INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  completed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_call_ai_lead ON call_ai(lead_id);
+CREATE INDEX IF NOT EXISTS idx_call_ai_status ON call_ai(status, next_attempt_at);
+
+CREATE TABLE IF NOT EXISTS call_ai_suggestions (
+  id INTEGER PRIMARY KEY,
+  call_ai_id INTEGER NOT NULL REFERENCES call_ai(id) ON DELETE CASCADE,
+  lead_id INTEGER NOT NULL REFERENCES leads(id),
+  kind TEXT NOT NULL,
+  payload TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'suggested',
+  result_id INTEGER,
+  decided_by INTEGER REFERENCES users(id),
+  decided_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_call_ai_sugg ON call_ai_suggestions(call_ai_id);
+CREATE INDEX IF NOT EXISTS idx_call_ai_sugg_lead ON call_ai_suggestions(lead_id, status);
+`);
+// Audio already handed to AI today by earlier runs of the same job, so running one call again cannot slip past the daily limit.
+addColumn('call_ai', 'spent_seconds', 'INTEGER NOT NULL DEFAULT 0');
+// "Who listened" and the listen check both look the log up by what was touched.
+db.exec('CREATE INDEX IF NOT EXISTS idx_audit_entity ON audit_log(entity, entity_id)');
+// Two things only a person can judge after a working day with the phone, written on its compatibility report.
+addColumn('call_device_reports', 'battery_impact', `TEXT NOT NULL DEFAULT ''`);
+addColumn('call_device_reports', 'background_reliability', `TEXT NOT NULL DEFAULT ''`);
+
 type Row = Record<string, any>;
 type Params = SQLInputValue[];
 

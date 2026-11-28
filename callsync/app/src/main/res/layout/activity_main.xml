@@ -1,6 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:id="@+id/root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:background="@color/surface">
@@ -11,14 +12,12 @@
         android:orientation="vertical"
         android:padding="16dp">
 
-        <!-- Who is signed in -->
+        <!-- Who is signed in, and on which phone -->
         <TextView
             android:id="@+id/name"
+            style="@style/Heading"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:textColor="@color/ink"
-            android:textSize="24sp"
-            android:textStyle="bold" />
+            android:layout_height="wrap_content" />
         <TextView
             android:id="@+id/who"
             style="@style/Label"
@@ -26,155 +25,197 @@
             android:layout_height="wrap_content"
             android:layout_marginBottom="12dp" />
 
-        <!-- Sync status -->
+        <!-- The monitoring notice. Always on screen. -->
         <com.google.android.material.card.MaterialCardView
             style="@style/Card"
             android:layout_width="match_parent"
-            android:layout_height="wrap_content">
+            android:layout_height="wrap_content"
+            app:strokeColor="@color/warn">
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
                 <TextView
-                    android:id="@+id/health"
+                    style="@style/CardTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:textSize="15sp"
-                    android:textStyle="bold" />
-                <GridLayout
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp"
-                    android:columnCount="3">
-                    <LinearLayout android:layout_columnWeight="1" android:orientation="vertical" android:layout_width="0dp">
-                        <TextView android:id="@+id/waiting" style="@style/Value" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" />
-                        <TextView style="@style/Label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Waiting" />
-                    </LinearLayout>
-                    <LinearLayout android:layout_columnWeight="1" android:orientation="vertical" android:layout_width="0dp">
-                        <TextView android:id="@+id/synced" style="@style/Value" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" />
-                        <TextView style="@style/Label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Uploaded" />
-                    </LinearLayout>
-                    <LinearLayout android:layout_columnWeight="1" android:orientation="vertical" android:layout_width="0dp">
-                        <TextView android:id="@+id/failed" style="@style/Value" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="0" />
-                        <TextView style="@style/Label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Failed" />
-                    </LinearLayout>
-                </GridLayout>
+                    android:text="@string/notice_title" />
                 <TextView
-                    android:id="@+id/lastSync"
-                    style="@style/Label"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="12dp" />
+                    android:id="@+id/notice"
+                    style="@style/Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/syncNow"
+                    android:id="@+id/understand"
                     android:layout_width="match_parent"
                     android:layout_height="52dp"
-                    android:layout_marginTop="12dp"
-                    android:text="Sync now"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/i_understand"
+                    android:visibility="gone"
                     app:cornerRadius="14dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Permissions -->
+        <!-- Shown only when the admin requires a newer app -->
         <com.google.android.material.card.MaterialCardView
+            android:id="@+id/updateCard"
             style="@style/Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp">
-            <LinearLayout
-                android:id="@+id/permissions"
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-                <TextView style="@style/CardTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Permissions" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
-
-        <!-- Where recordings are found -->
-        <com.google.android.material.card.MaterialCardView
-            style="@style/Card"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:layout_marginTop="12dp">
+            android:layout_marginTop="12dp"
+            android:visibility="gone"
+            app:strokeColor="@color/bad">
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
-                <TextView style="@style/CardTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Call recordings" />
                 <TextView
-                    android:id="@+id/folder"
+                    style="@style/CardTitle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
-                    android:textColor="@color/ink" />
+                    android:text="@string/update_title" />
                 <TextView
-                    android:id="@+id/compat"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="8dp"
-                    android:textColor="@color/warn"
-                    android:visibility="gone" />
+                    android:id="@+id/updateText"
+                    style="@style/Body"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content" />
                 <com.google.android.material.button.MaterialButton
-                    android:id="@+id/chooseFolder"
-                    style="@style/Widget.Material3.Button.OutlinedButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    android:id="@+id/update"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
                     android:layout_marginTop="8dp"
-                    android:text="Choose recordings folder" />
+                    android:text="@string/update_title"
+                    app:cornerRadius="14dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Settings -->
+        <!-- Shown until the set-up test has been run -->
         <com.google.android.material.card.MaterialCardView
+            android:id="@+id/setupCard"
             style="@style/Card"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp">
+            android:layout_marginTop="12dp"
+            android:visibility="gone">
             <LinearLayout
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:orientation="vertical">
-                <TextView style="@style/CardTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Settings" />
-                <com.google.android.material.materialswitch.MaterialSwitch
-                    android:id="@+id/wifiOnly"
+                <TextView
+                    style="@style/CardTitle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:text="@string/setup_title" />
+                <TextView
+                    style="@style/Body"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="Upload on Wi-Fi only" />
-                <TextView
-                    style="@style/Label"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:text="When off, recordings also upload over mobile data. Calls sync every 15 minutes in the background." />
+                    android:text="@string/setup_text" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/startSetup"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:layout_marginTop="8dp"
+                    android:text="@string/setup_start"
+                    app:cornerRadius="14dp" />
+            </LinearLayout>
+        </com.google.android.material.card.MaterialCardView>
+
+        <!-- Sync status -->
+        <com.google.android.material.card.MaterialCardView
+            style="@style/Card"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="12dp">
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+                <TextView style="@style/Label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/label_connection" />
+                <TextView android:id="@+id/connection" style="@style/Value" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <TextView style="@style/Label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="@string/label_recording_sync" />
+                <TextView android:id="@+id/recordingStatus" style="@style/Value" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <TextView android:id="@+id/problem" style="@style/Body" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:textColor="@color/bad" android:visibility="gone" />
+
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="14dp" android:orientation="horizontal" android:baselineAligned="false">
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                        <TextView android:id="@+id/callsToday" style="@style/Big" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/zero" />
+                        <TextView style="@style/Label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/label_calls_today" />
+                    </LinearLayout>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                        <TextView android:id="@+id/recordingsToday" style="@style/Big" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/zero" />
+                        <TextView style="@style/Label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/label_recordings_today" />
+                    </LinearLayout>
+                </LinearLayout>
+                <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:orientation="horizontal" android:baselineAligned="false">
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                        <TextView android:id="@+id/waiting" style="@style/Big" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/zero" />
+                        <TextView style="@style/Label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/label_waiting" />
+                    </LinearLayout>
+                    <LinearLayout android:layout_width="0dp" android:layout_height="wrap_content" android:layout_weight="1" android:orientation="vertical">
+                        <TextView android:id="@+id/failed" style="@style/Big" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/zero" />
+                        <TextView style="@style/Label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="@string/label_failed" />
+                    </LinearLayout>
+                </LinearLayout>
+                <TextView android:id="@+id/todayNote" style="@style/Label" android:layout_width="match_parent" android:layout_height="wrap_content" android:layout_marginTop="6dp" />
+
+                <TextView style="@style/Label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="@string/label_last_sync" />
+                <TextView android:id="@+id/lastSync" style="@style/Value" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <TextView style="@style/Label" android:layout_width="wrap_content" android:layout_height="wrap_content" android:layout_marginTop="10dp" android:text="@string/label_compat" />
+                <TextView android:id="@+id/compat" style="@style/Value" android:layout_width="match_parent" android:layout_height="wrap_content" />
+                <TextView android:id="@+id/compatNote" style="@style/Label" android:layout_width="match_parent" android:layout_height="wrap_content" />
+
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/syncNow"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
+                    android:layout_marginTop="14dp"
+                    android:text="@string/sync_now"
+                    app:cornerRadius="14dp" />
                 <com.google.android.material.button.MaterialButton
                     android:id="@+id/retry"
-                    style="@style/Widget.Material3.Button.TextButton"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="52dp"
                     android:layout_marginTop="4dp"
-                    android:text="Retry failed uploads" />
+                    android:text="@string/retry_failed"
+                    android:visibility="gone"
+                    app:cornerRadius="14dp" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
 
-        <!-- Diagnostics -->
-        <com.google.android.material.card.MaterialCardView
-            style="@style/Card"
+        <!-- The other screens -->
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/openPermissions"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="12dp"
+            android:text="@string/open_permissions"
+            app:cornerRadius="14dp" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/openWizard"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="4dp"
+            android:text="@string/open_wizard"
+            app:cornerRadius="14dp" />
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/openDiagnostics"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="52dp"
+            android:layout_marginTop="4dp"
+            android:text="@string/open_diagnostics"
+            app:cornerRadius="14dp" />
+
+        <TextView
+            style="@style/Small"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="12dp">
-            <LinearLayout
-                android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical">
-                <TextView style="@style/CardTitle" android:layout_width="wrap_content" android:layout_height="wrap_content" android:text="Diagnostics" />
-                <TextView
-                    android:id="@+id/diagnostics"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:fontFamily="monospace"
-                    android:textColor="@color/muted"
-                    android:textIsSelectable="true"
-                    android:textSize="12sp" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
+            android:layout_marginTop="12dp"
+            android:text="@string/dashboard_footer" />
 
         <com.google.android.material.button.MaterialButton
             android:id="@+id/signOut"
@@ -182,8 +223,8 @@
             android:layout_width="wrap_content"
             android:layout_height="wrap_content"
             android:layout_gravity="center_horizontal"
-            android:layout_marginTop="12dp"
-            android:text="Sign out"
+            android:layout_marginTop="8dp"
+            android:text="@string/sign_out"
             android:textColor="@color/bad" />
     </LinearLayout>
 </ScrollView>

@@ -1,5 +1,5 @@
 import {
-  ArrowLeft, ArrowRightLeft, Bot, CalendarPlus, CheckCircle2, ClipboardList, Contact, Download, FileText, HardDriveUpload, IndianRupee, MessageCircle, Phone,
+  ArrowLeft, ArrowRightLeft, Bot, CalendarPlus, CheckCircle2, ClipboardList, Contact, Download, FileText, HardDriveUpload, IndianRupee, MessageCircle, Mic, Phone,
   PhoneCall, ShieldAlert, ShieldCheck, Sparkles, StickyNote, Upload,
 } from 'lucide-react';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -24,6 +24,8 @@ const ACTIVITY_ICONS: Record<string, ReactNode> = {
   call: <Phone size={15} />, whatsapp: <MessageCircle size={15} />, note: <StickyNote size={15} />, visit: <CalendarPlus size={15} />,
   task: <ClipboardList size={15} />, compliance: <ShieldAlert size={15} />, approval: <CheckCircle2 size={15} />,
   bot: <Bot size={15} />, payment: <IndianRupee size={15} />, document: <FileText size={15} />,
+  // Calls the company phones reported, their recordings, and AI summaries of those calls.
+  phone_call: <PhoneCall size={15} />, recording: <Mic size={15} />, ai_call: <Sparkles size={15} />,
 };
 
 function CallModal({ id, onClose }: { id: number; onClose: () => void }) {
@@ -244,7 +246,7 @@ function CostSheetModal({ lead, onClose }: { lead: any; onClose: () => void }) {
 /** PAN and Aadhaar numbers. Aadhaar is checked, then only its last 4 digits are kept. Every look is logged. */
 /** Groups for the activity filter on a lead. */
 const ACTIVITY_GROUPS: { value: string; label: string; types: string[] }[] = [
-  { value: 'call', label: 'Calls', types: ['call'] },
+  { value: 'call', label: 'Calls', types: ['call', 'phone_call', 'recording', 'ai_call'] },
   { value: 'whatsapp', label: 'WhatsApp', types: ['whatsapp', 'bot', 'automation'] },
   { value: 'visit', label: 'Visits', types: ['visit'] },
   { value: 'task', label: 'Follow-ups', types: ['task'] },
@@ -448,7 +450,7 @@ export default function LeadDetail() {
 
   if (loading) return <Spinner />;
   if (error || !data) return <Page><ErrorNote>{error || 'Lead not found.'}</ErrorNote></Page>;
-  const { lead, project, timeline, tasks, visits, approvals, calls, documents, booking } = data;
+  const { lead, project, timeline, tasks, visits, approvals, documents, booking } = data;
   const leader = isManager(user!.role);
   const addManagerNote = async () => {
     if (await run(() => api.post(`/leads/${id}/manager-note`, { body: managerNote }), 'Manager note added')) { setManagerNote(''); void reload(); }
@@ -645,7 +647,8 @@ export default function LeadDetail() {
             </Card>
           )}
 
-          {!readOnly && <CallHistory calls={calls} />}
+          {/* The key starts the card afresh for another lead, so one lead's open call or filters never show on the next. */}
+          {!readOnly && <CallHistory key={id} leadId={id} numbersHidden={Boolean(lead.phone_masked)} />}
 
           {!readOnly && <Documents leadId={id} documents={documents} onChange={reload} />}
           <PartnerCard lead={lead} onChange={reload} />
