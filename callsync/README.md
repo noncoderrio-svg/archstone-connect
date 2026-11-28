@@ -11,7 +11,9 @@ Verified from public sources (November 2026). Confirm each model with one test p
 | Phone | Recordings can be synced? |
 | --- | --- |
 | **Samsung Galaxy** (Samsung's own Phone app, Indian model) | **Yes, expected.** Auto-record exists. Files go to `Recordings/Call`, which other apps can read. |
-| Xiaomi, Redmi, Poco with Xiaomi's own dialer | Possibly. Newer models often ship the Google Phone app instead. Check before buying. |
+| Poco M7 5G (Indian model) | **Only by hand.** Tested November 2026: it auto-records, but keeps the file inside the Phone app. The upload works only after the salesperson plays it and taps save for every call. Not suitable for the team. |
+| Other Xiaomi, Redmi, Poco with Xiaomi's own dialer | Possibly. Newer models often ship the Google Phone app instead. Check before buying. |
+| Samsung Galaxy Z Fold (the one tested) | **No recordings found** in the November 2026 test. The cause is not known yet: it may not be an Indian model. |
 | Vivo, iQOO | Unverified on current software. Check before buying. |
 | Oppo, Realme, OnePlus, Motorola, Nothing, Pixel, and any phone using the **Google Phone** app | **No.** Google Phone stores recordings where no other app can read them, and has no auto-record. |
 
