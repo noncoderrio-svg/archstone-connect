@@ -1,11 +1,11 @@
 // Pieces shared by the tabs of the Calls and Recordings section: the address-bar state,
 // the filter bar, small formatters and the list furniture (loading, error, pages).
-import { ChevronLeft, ChevronRight, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Phone, Play, RefreshCw } from 'lucide-react';
+import { AlertTriangle, Check, ChevronLeft, ChevronRight, CircleDashed, Clock, Loader2, PhoneIncoming, PhoneMissed, PhoneOff, PhoneOutgoing, Phone, Play, RefreshCw, Sparkles } from 'lucide-react';
 import { createContext, useCallback, useContext, useEffect, useRef, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { SOURCES } from '../../../../shared/domain.ts';
 import { DatePill, FilterBar, FilterPill, SearchBox, toOptions, type Option } from '../../components/Filters.tsx';
-import { Badge, Button, ErrorNote, cx } from '../../components/ui.tsx';
+import { Badge, Button, ErrorNote, Skeleton, Switch, cx } from '../../components/ui.tsx';
 import { dateTime, prettyPhone } from '../../lib/format.ts';
 
 // ---------- Shapes the server sends (docs/CALL-MODULE-PLAN.md section 5.3) ----------
@@ -259,15 +259,22 @@ export function MatchBadge({ call }: { call: Pick<CallRow, 'match_status' | 'dis
   return call.contact_kind ? <Badge>Not a lead</Badge> : <Badge tone="amber">No lead found</Badge>;
 }
 
+const RECORDING_ICON: Record<string, ReactNode> = {
+  uploaded: <Check size={11} />, pending: <Clock size={11} />, parked: <AlertTriangle size={11} />,
+};
 const RECORDING_WORDS: Record<string, [string, 'neutral' | 'green' | 'amber' | 'red']> = {
   none: ['No recording', 'neutral'], pending: ['Recording still on the phone', 'amber'], uploaded: ['Recorded', 'green'],
   parked: ['Recording not linked yet', 'amber'], deleted: ['Recording deleted', 'neutral'],
 };
 export function RecordingBadge({ status }: { status: string }) {
   const [text, tone] = RECORDING_WORDS[status] ?? [status, 'neutral'];
-  return <Badge tone={tone}>{text}</Badge>;
+  return <Badge tone={tone}>{RECORDING_ICON[status]}{text}</Badge>;
 }
 
+const AI_ICON: Record<string, ReactNode> = {
+  queued: <CircleDashed size={11} />, transcribing: <Loader2 size={11} className="animate-spin" />, analysing: <Loader2 size={11} className="animate-spin" />,
+  done: <Sparkles size={11} />, failed: <AlertTriangle size={11} />,
+};
 const AI_WORDS: Record<string, [string, 'neutral' | 'green' | 'amber' | 'red' | 'brand']> = {
   queued: ['AI waiting', 'neutral'], transcribing: ['AI listening', 'brand'], analysing: ['AI reading', 'brand'],
   done: ['AI summary ready', 'green'], failed: ['AI failed', 'red'], skipped: ['AI skipped', 'neutral'],
@@ -275,23 +282,14 @@ const AI_WORDS: Record<string, [string, 'neutral' | 'green' | 'amber' | 'red' | 
 export function AiBadge({ status }: { status?: string | null }) {
   if (!status) return null;
   const [text, tone] = AI_WORDS[status] ?? [status, 'neutral'];
-  return <Badge tone={tone}>{text}</Badge>;
+  return <Badge tone={tone}>{AI_ICON[status]}{text}</Badge>;
 }
 
 // ---------- List furniture ----------
-export const ListLoading = ({ rows = 5 }: { rows?: number }) => (
-  <div className="space-y-2 p-4" role="status" aria-label="Loading">
-    {Array.from({ length: rows }, (_, i) => <div key={i} className="skeleton h-12" style={{ animationDelay: `${i * 100}ms` }} />)}
-  </div>
-);
+export const ListLoading = ({ rows = 5 }: { rows?: number }) => <div className="p-4"><Skeleton kind="list" rows={rows} /></div>;
 
 export function LoadError({ error, onRetry }: { error: string; onRetry: () => void }) {
-  return (
-    <div className="space-y-2 p-4">
-      <ErrorNote>{error}</ErrorNote>
-      <Button size="sm" onClick={onRetry}><RefreshCw size={14} />Try again</Button>
-    </div>
-  );
+  return <div className="p-4"><ErrorNote onRetry={onRetry}>{error || 'Something went wrong. Please try again.'}</ErrorNote></div>;
 }
 
 export function Pager({ p, total }: { p: CallParams; total: number }) {
@@ -309,19 +307,19 @@ export function Pager({ p, total }: { p: CallParams; total: number }) {
 
 /** An on/off switch in the same style as Settings. */
 export function Toggle({ checked, onChange, label, disabled }: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean }) {
-  return (
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} title={label} disabled={disabled} onClick={() => onChange(!checked)}
-      className={cx('relative h-6 w-11 shrink-0 rounded-full transition-colors disabled:opacity-50', checked ? 'bg-brand' : 'bg-line')}>
-      <span className={cx('absolute top-0.5 left-0.5 size-5 rounded-full bg-white shadow transition-transform', checked && 'translate-x-5')} />
-    </button>
-  );
+  return <Switch checked={checked} onChange={onChange} label={label} disabled={disabled} />;
 }
 
 /** Numbered steps shown where there is nothing to list yet. */
 export function SetupSteps({ steps }: { steps: ReactNode[] }) {
   return (
-    <ol className="mx-auto mt-3 max-w-md list-decimal space-y-1.5 pl-5 text-left text-sm text-body">
-      {steps.map((s, i) => <li key={i}>{s}</li>)}
+    <ol className="mx-auto mt-4 max-w-md space-y-2 text-left text-sm text-body">
+      {steps.map((st, i) => (
+        <li key={i} className="flex gap-3 rounded-xl bg-surface-2 px-3 py-2.5">
+          <span className="num grid size-6 shrink-0 place-items-center rounded-full bg-brand-soft text-xs font-semibold text-brand-ink" aria-hidden="true">{i + 1}</span>
+          <span className="min-w-0">{st}</span>
+        </li>
+      ))}
     </ol>
   );
 }

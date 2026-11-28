@@ -88,7 +88,7 @@ export function QueueTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
         ) : (
           <ul className="divide-y divide-line">
             {data.rows.map((c) => (
-              <li key={c.key} className="px-4 py-3 text-sm">
+              <li key={c.key} className="px-4 py-3 text-sm hover:bg-surface-2/40">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
                     <p className="flex items-center gap-1.5 font-medium text-ink">

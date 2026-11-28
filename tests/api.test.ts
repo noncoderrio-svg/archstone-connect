@@ -398,6 +398,29 @@ test('seeded text keeps its rupee sign and arrows intact', async () => {
   assert.ok(timeline.some((a: any) => a.title.includes('→ Future Prospect')));
 });
 
+test('dashboard trend, brief links and menu counts are sent', async () => {
+  const dash = (await users.admin.get('/api/dashboard')).data;
+  for (const key of ['leads', 'calls', 'visits', 'bookings']) {
+    assert.equal(dash.trend[key].length, 14, `trend.${key} has 14 days`);
+    assert.ok(dash.trend[key].every((n: unknown) => Number.isInteger(n) && (n as number) >= 0));
+  }
+  assert.equal(dash.trend.leads[13], dash.stats.newToday);
+  const mine = (await users.tele1.get('/api/dashboard')).data;
+  assert.equal(mine.trend.calls[13], mine.stats.callsToday);
+
+  for (const c of [users.admin, users.tele1]) {
+    const brief = (await c.get('/api/brief')).data;
+    assert.equal(brief.links.length, brief.items.length);
+    assert.ok(brief.links.every((l: unknown) => l === null || (typeof l === 'string' && l.startsWith('/'))));
+  }
+
+  const counts = (await users.admin.get('/api/followups/summary')).data;
+  for (const key of ['overdue', 'today', 'upcoming', 'unread', 'approvals', 'visits_today']) assert.ok(Number.isInteger(counts[key]) && counts[key] >= 0, key);
+  assert.equal(counts.unread, dash.stats.unread);
+  assert.equal(counts.approvals, dash.stats.pendingApprovals);
+  assert.equal(counts.visits_today, dash.visitsToday.filter((v: any) => ['Scheduled', 'Confirmed'].includes(v.status)).length);
+});
+
 test('exported cells cannot run as spreadsheet formulas', async () => {
   await users.admin.post('/api/leads', { name: '=HYPERLINK("x")', phone: '9899999999' });
   const csv = await users.admin.get('/api/leads/export');

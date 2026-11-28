@@ -1,6 +1,6 @@
 import { Plus, Printer, Trash2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { COMPANY, HANDOVER_STAGES } from '../../../shared/domain.ts';
 import { ConfirmErase, EraseBooking, EraseButton } from '../components/Erase.tsx';
 import { DatePill, FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, toOptions, useFilters } from '../components/Filters.tsx';
@@ -190,7 +190,8 @@ export function Receipt() {
 
 export default function Bookings() {
   const { data, error, loading, reload } = useApi('/bookings', ['bookings']);
-  const [open, setOpen] = useState<number | null>(null);
+  const [urlParams] = useSearchParams();
+  const [open, setOpen] = useState<number | null>(Number(urlParams.get('open')) || null);
   const { f, set, clear, activeCount } = useFilters(['q', 'status', 'project', 'handover', 'payment', 'date', 'from', 'to', 'sort'] as const);
   if (loading) return <Spinner />;
   if (error || !data) return <Page><ErrorNote>{error}</ErrorNote></Page>;

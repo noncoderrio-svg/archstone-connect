@@ -70,38 +70,44 @@ insights.post('/ai/ask', requirePermission('reports.view'), requirePermission('a
   res.json({ answer: await answerFromReport(report, question) });
 });
 
-function briefItems(userId: number, userScope: ReturnType<typeof leadScope>) {
+/** Today's suggestions, each with the screen that shows the records it talks about (null when there is none). */
+function briefList(userId: number, userScope: ReturnType<typeof leadScope>): { text: string; link: string | null }[] {
   const now = nowIso();
-  const items: string[] = [];
+  const list: { text: string; link: string | null }[] = [];
+  const items = { push: (text: string, link: string | null) => list.push({ text, link }) };
+  const waitingLink = '/leads?stage=Not%20Contacted';
   const count = (sql: string, ...p: (string | number)[]) => get<{ n: number }>(sql, ...p)!.n;
   // People who lead a team also need the team's picture, not only their own work.
   const role = get<{ role: string }>('SELECT role FROM users WHERE id = ?', userId)?.role ?? '';
   if (isManager(role)) {
     const waiting = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.first_response_at IS NULL AND l.stage = 'Not Contacted'`, ...userScope.params);
-    if (waiting) items.push(`${waiting} lead${waiting > 1 ? 's are' : ' is'} still waiting for a first response.`);
+    if (waiting) items.push(`${waiting} lead${waiting > 1 ? 's are' : ' is'} still waiting for a first response.`, waitingLink);
     const approvals = count(`SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${userScope.sql} AND a.status = 'pending'`, ...userScope.params);
-    if (approvals) items.push(`Review ${approvals} pending approval${approvals > 1 ? 's' : ''}.`);
+    if (approvals) items.push(`Review ${approvals} pending approval${approvals > 1 ? 's' : ''}.`, '/approvals?status=pending');
     const unanswered = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.unread_count > 0`, ...userScope.params);
-    if (unanswered) items.push(`${unanswered} WhatsApp chat${unanswered > 1 ? 's are' : ' is'} unanswered across the team.`);
+    if (unanswered) items.push(`${unanswered} WhatsApp chat${unanswered > 1 ? 's are' : ' is'} unanswered across the team.`, '/inbox?view=unread');
   }
   const overdue = count(`SELECT COUNT(*) n FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE t.owner_id = ? AND t.completed_at IS NULL AND t.due_at < ? AND l.deleted_at IS NULL`, userId, now);
-  if (overdue) items.push(`Clear ${overdue} overdue follow-up${overdue > 1 ? 's' : ''}.`);
+  if (overdue) items.push(`Clear ${overdue} overdue follow-up${overdue > 1 ? 's' : ''}.`, isManager(role) ? `/followups?owner=${userId}` : '/followups');
   const unanswered = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.first_response_at IS NULL AND l.stage = 'Not Contacted'`, ...userScope.params, userId);
-  if (unanswered) items.push(`Call ${unanswered} new lead${unanswered > 1 ? 's' : ''} waiting for a first response.`);
+  if (unanswered) items.push(`Call ${unanswered} new lead${unanswered > 1 ? 's' : ''} waiting for a first response.`, `${waitingLink}&owner=${userId}`);
   const unread = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.unread_count > 0`, ...userScope.params, userId);
-  if (unread) items.push(`Reply to ${unread} WhatsApp conversation${unread > 1 ? 's' : ''}.`);
+  if (unread) items.push(`Reply to ${unread} WhatsApp conversation${unread > 1 ? 's' : ''}.`, '/inbox?view=unread');
   const visits = count(`SELECT COUNT(*) n FROM site_visits v WHERE v.host_id = ? AND v.status IN ('Scheduled','Confirmed') AND date(v.scheduled_at) = date(?)`, userId, now);
-  if (visits) items.push(`Prepare for ${visits} site visit${visits > 1 ? 's' : ''} today.`);
+  if (visits) items.push(`Prepare for ${visits} site visit${visits > 1 ? 's' : ''} today.`, '/visits?view=list&date=today');
   const hot = all<{ name: string }>(
     `SELECT l.name FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.temperature = 'Hot' AND l.stage NOT IN ('Booked','Lost') ORDER BY l.score DESC LIMIT 3`,
     ...userScope.params, userId,
   );
-  if (hot.length) items.push(`Prioritise hot leads: ${hot.map((h) => h.name).join(', ')}.`);
-  return items.length ? items : ['You are all caught up. Review your pipeline for your next opportunity.'];
+  if (hot.length) items.push(`Prioritise hot leads: ${hot.map((h) => h.name).join(', ')}.`, `/leads?temperature=Hot&owner=${userId}&sort=score`);
+  return list.length ? list : [{ text: 'You are all caught up. Review your pipeline for your next opportunity.', link: null }];
 }
 
+const briefItems = (userId: number, userScope: ReturnType<typeof leadScope>) => briefList(userId, userScope).map((i) => i.text);
+
 insights.get('/brief', (req, res) => {
-  res.json({ items: briefItems(req.user.id, leadScope(req.user)), progress: targetProgress(req.user.id) });
+  const list = briefList(req.user.id, leadScope(req.user));
+  res.json({ items: list.map((i) => i.text), links: list.map((i) => i.link), progress: targetProgress(req.user.id) });
 });
 
 insights.post('/ai/brief', requirePermission('ai.use'), async (req, res) => {

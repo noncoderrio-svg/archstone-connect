@@ -323,11 +323,13 @@ function Live() {
           <CardHeader title="Live activity" />
           {!feed.length && <Empty title="Nothing yet" />}
           <ul className="scroll-thin max-h-[28rem] divide-y divide-line overflow-y-auto">
-            {feed.map((a: any) => (
-              <li key={a.id} className="px-4 py-2 text-sm">
-                <Link to={`/leads/${a.lead_id}`} className="font-medium text-ink hover:underline">{a.lead_name}</Link>
-                <p className="text-[13px]">{a.title}</p>
-                <p className="text-xs text-muted">{a.actor ?? 'Automatic'} · {timeAgo(a.created_at)}</p>
+            {feed.map((a: any, i: number) => (
+              <li key={a.id} className="page-in" style={{ animationDelay: `${Math.min(i, 8) * 25}ms` }}>
+                <Link to={`/leads/${a.lead_id}`} className="tile-row block min-h-11 px-4 py-2 text-sm hover:bg-surface-2">
+                  <span className="font-medium text-ink">{a.lead_name}</span>
+                  <span className="block text-[13px]">{a.title}</span>
+                  <span className="block text-xs text-muted">{a.actor ?? 'Automatic'} · {timeAgo(a.created_at)}</span>
+                </Link>
               </li>
             ))}
           </ul>

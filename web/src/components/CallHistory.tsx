@@ -6,7 +6,7 @@ import { api, useApi } from '../lib/api.ts';
 import { dateTime, isOverdue, prettyPhone, timeOnly } from '../lib/format.ts';
 import { CallAiPanel, CallPlayer, callLength, callStatusLabel, qualificationLabel, qualificationTone } from './CallPlayer.tsx';
 import { CountTabs, SearchBox } from './Filters.tsx';
-import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Input, Modal, Select, Textarea, cx, useAction, useToast } from './ui.tsx';
+import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Input, Modal, Select, Skeleton, Textarea, cx, useAction, useToast } from './ui.tsx';
 
 interface CallItem {
   key: string;
@@ -330,7 +330,7 @@ export function CallHistory({ leadId, numbersHidden }: { leadId: number; numbers
     return (
       <Card>
         <CardHeader title="Call history" hint="Calls and recordings from the company phones" />
-        {error ? <div className="px-4 pb-4"><ErrorNote>{error}</ErrorNote></div> : <p className="px-4 pb-4 text-sm text-muted" role="status">Loading calls…</p>}
+        {error ? <div className="px-4 pb-4"><ErrorNote>{error}</ErrorNote></div> : <div className="px-4 pb-4"><Skeleton kind="list" rows={3} /></div>}
       </Card>
     );
   }

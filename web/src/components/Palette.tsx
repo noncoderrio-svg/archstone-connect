@@ -23,8 +23,11 @@ export function CommandPalette({ pages }: { pages: { to: string; label: string }
       }
       if (e.key === 'Escape') setOpen(false);
     };
+    // The phone top bar asks for the palette by name.
+    const onOpen = () => setOpen(true);
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    window.addEventListener('palette-open', onOpen);
+    return () => { window.removeEventListener('keydown', onKey); window.removeEventListener('palette-open', onOpen); };
   }, []);
 
   useEffect(() => {

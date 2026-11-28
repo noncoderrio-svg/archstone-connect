@@ -214,8 +214,8 @@ export default function Inbox() {
   const nav = useNavigate();
   const activeId = params.id ? Number(params.id) : null;
   const [q, setQ] = useState('');
-  const [view, setView] = useState<'all' | 'unread' | 'awaiting'>('all');
   const [search] = useSearchParams();
+  const [view, setView] = useState<'all' | 'unread' | 'awaiting'>(search.get('view') === 'unread' ? 'unread' : search.get('view') === 'awaiting' ? 'awaiting' : 'all');
   const [number, setNumber] = useState(search.get('number') ?? '');
   const { data: numbers } = useApi('/wa-numbers/mine');
   const flag = view === 'unread' ? '&unread=1' : view === 'awaiting' ? '&awaiting=1' : '';

@@ -510,7 +510,20 @@ function followUpCounts(req: Request) {
   return { overdue: count('overdue'), today: count('today'), upcoming: count('upcoming') };
 }
 
-crm.get('/followups/summary', (req, res) => res.json(followUpCounts(req)));
+// The three follow-up counts, plus the counts the menu shows as badges. All of them stay inside what this person may see.
+crm.get('/followups/summary', (req, res) => {
+  const scope = leadScope(req.user);
+  const n = (sql: string, ...p: (string | number)[]) => get<{ n: number }>(sql, ...scope.params, ...p)!.n;
+  res.json({
+    ...followUpCounts(req),
+    unread: n(`SELECT COUNT(*) n FROM leads l WHERE ${scope.sql} AND l.unread_count > 0`),
+    approvals: n(`SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${scope.sql} AND a.status = 'pending'`),
+    visits_today: n(
+      `SELECT COUNT(*) n FROM site_visits v JOIN leads l ON l.id = v.lead_id WHERE ${scope.sql} AND v.status IN ('Scheduled','Confirmed') AND date(v.scheduled_at) = date(?)`,
+      nowIso(),
+    ),
+  });
+});
 
 crm.get('/followups', (req, res) => {
   const q = req.query as Record<string, string | undefined>;

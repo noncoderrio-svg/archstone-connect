@@ -1,10 +1,10 @@
 // The Overview tab: the cards from the owner's brief (each one opens the matching list), calls by hour,
 // what needs attention, the employee table and storage. All numbers come from the server for the chosen dates.
-import { useRef, type ReactNode } from 'react';
+import { useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { ROLE_LABELS, type Role } from '../../../../shared/domain.ts';
-import { BarList } from '../../components/Charts.tsx';
-import { Badge, Button, Card, CardHeader, CountUp, Empty, Notice, cx } from '../../components/ui.tsx';
+import { BarList, StackBar } from '../../components/Charts.tsx';
+import { Badge, Button, Card, CardHeader, Empty, Notice, Stat, StatusDot, cx } from '../../components/ui.tsx';
 import { useApi } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { ago } from '../../lib/format.ts';
@@ -30,18 +30,9 @@ interface EmployeeRow {
 
 const FILTER_KEYS = ['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match', 'device'] as const;
 
-function Tile({ label, value, hint, alert, onClick }: { label: string; value: number | string; hint?: ReactNode; alert?: boolean; onClick: () => void }) {
-  return (
-    // The inline display keeps the text at the top of the card when a neighbour in the row is taller.
-    <button type="button" onClick={onClick} style={{ display: 'flex' }}
-      className={cx('card stat tile flex-col items-stretch justify-start rounded-2xl border border-line/80 bg-surface px-4 py-3.5 text-left', alert && 'stat-alert')}>
-      <span className="block text-[13px] text-muted">{label}</span>
-      <span className={cx('mt-0.5 block text-[28px] leading-tight font-semibold tabular-nums max-sm:text-2xl', alert ? 'text-red-700 dark:text-red-400' : 'text-ink')}>
-        {typeof value === 'number' ? <CountUp value={value} /> : value}
-      </span>
-      {hint && <span className="block text-[13px] text-muted">{hint}</span>}
-    </button>
-  );
+/** One overview card. It opens the list that makes up its number. */
+function Tile({ label, value, hint, alert, onClick }: { label: string; value: number | string; hint?: string; alert?: boolean; onClick: () => void }) {
+  return <Stat label={label} value={value} hint={hint} tone={alert ? 'alert' : undefined} onClick={onClick} />;
 }
 
 const hourWords = (h: number) => {
@@ -74,10 +65,10 @@ function EmployeeTable({ p, query }: { p: CallParams; query: string }) {
             </Empty>
           )
       ) : (
-        <div className="scroll-thin overflow-x-auto">
+        <div className="scroll-thin max-h-[34rem] overflow-auto">
           <table className="w-full min-w-[68rem] text-sm">
             <thead>
-              <tr className="border-b border-line text-left text-[13px] text-muted">
+              <tr className="sticky top-0 z-10 border-b border-line bg-surface-2 text-left text-[13px] text-muted">
                 <th className="px-4 py-2 font-medium">Employee</th>
                 <th className="px-2 py-2 font-medium">Phone</th>
                 {['Total', 'Incoming', 'Outgoing', 'Missed', 'Connected', 'Talk time', 'Average', 'Recorded', 'Follow-ups done'].map((h) => <th key={h} className={head}>{h}</th>)}
@@ -95,7 +86,7 @@ function EmployeeTable({ p, query }: { p: CallParams; query: string }) {
                     {r.device ? (
                       <>
                         <span className="flex items-center gap-1.5 text-ink">
-                          <span className={cx('size-2 shrink-0 rounded-full', r.device.online ? 'bg-emerald-500' : 'bg-red-500')} aria-hidden="true" />
+                          <StatusDot tone={r.device.online ? 'ok' : 'danger'} />
                           <span className="max-w-40 truncate">{r.device.name}</span>
                         </span>
                         <span className="block text-xs text-muted">
@@ -141,6 +132,13 @@ export function OverviewTab({ p, lookups }: { p: CallParams; lookups: Lookups })
   const carried = Object.fromEntries(['type', 'status', 'recording', 'match', 'device'].map((k) => [k, p.get(k)]));
   const toCalls = (patch: Record<string, string> = {}) => p.go('calls', { ...carried, ...patch });
   const manage = can('recording.manage');
+  // The same address p.go('calls', ...) would make, so the chart parts can be real links.
+  const callsUrl = (patch: Record<string, string>) => {
+    const q = new URLSearchParams({ tab: 'calls' });
+    for (const k of ['date', 'from', 'to', 'employee', 'team', 'project', 'source']) { const v = p.get(k); if (v) q.set(k, v); }
+    for (const [k, v] of Object.entries({ ...carried, ...patch })) { if (v) q.set(k, v); else q.delete(k); }
+    return `?${q.toString()}`;
+  };
 
   const bar = (
     <CallFilterBar p={p} lookups={lookups} todayDefault show={['employee', 'team', 'project', 'source', 'type', 'status', 'recording']} />
@@ -199,6 +197,20 @@ export function OverviewTab({ p, lookups }: { p: CallParams; lookups: Lookups })
           onClick={() => { p.set({ idle: '1' }); table.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} />
         <Tile label="Phones offline" value={c.devices_offline} alert={c.devices_offline > 0} hint={`of ${c.devices_total} signed in`} onClick={() => p.go('phones', { health: 'offline' })} />
       </div>
+
+      {c.total > 0 && (
+        <Card className="mt-3">
+          <CardHeader title={`Call mix ${when}`} hint="Tap a colour to open those calls" />
+          <div className="px-4 pb-4">
+            <StackBar label={`Calls ${when}: ${c.incoming} incoming, ${c.outgoing} outgoing, ${c.missed} missed, ${c.rejected} rejected`} parts={[
+              { label: 'Incoming', value: c.incoming, tone: 'ok', to: callsUrl({ type: 'incoming' }) },
+              { label: 'Outgoing', value: c.outgoing, tone: 'brand', to: callsUrl({ type: 'outgoing' }) },
+              { label: 'Missed', value: c.missed, tone: 'danger', to: callsUrl({ type: 'missed' }) },
+              { label: 'Rejected', value: c.rejected, tone: 'warn', to: callsUrl({ type: 'rejected' }) },
+            ]} />
+          </div>
+        </Card>
+      )}
 
       <div className="mt-3 grid gap-3 lg:grid-cols-2">
         <Card>

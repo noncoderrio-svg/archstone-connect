@@ -242,7 +242,34 @@ admin.get('/dashboard', (req, res) => {
       )
     : null;
 
+  // The last 14 days, oldest first and ending today. Days are cut by UTC date, the same way as dayStart().
+  const dayList = Array.from({ length: 14 }, (_, i) => new Date(Date.parse(`${today.slice(0, 10)}T00:00:00Z`) - (13 - i) * 86400000).toISOString().slice(0, 10));
+  const since = `${dayList[0]} 00:00:00`;
+  const perDay = (sql: string, ...p: (string | number)[]) => {
+    const found = new Map(all<{ d: string; n: number }>(sql, ...scope.params, ...p).map((r) => [r.d, r.n]));
+    return dayList.map((d) => found.get(d) ?? 0);
+  };
+  const trend = {
+    leads: perDay(`SELECT substr(l.created_at, 1, 10) d, COUNT(*) n FROM leads l WHERE ${scope.sql} AND l.created_at >= ? GROUP BY d`, since),
+    calls: perDay(
+      `SELECT substr(a.created_at, 1, 10) d, COUNT(*) n FROM activities a JOIN leads l ON l.id = a.lead_id
+       WHERE ${scope.sql} AND a.type = 'call' AND a.created_at >= ? ${!isManager(user.role) ? `AND a.actor_id = ${Number(user.id)}` : ''} GROUP BY d`,
+      since,
+    ),
+    visits: perDay(
+      `SELECT substr(v.scheduled_at, 1, 10) d, COUNT(*) n FROM site_visits v JOIN leads l ON l.id = v.lead_id
+       WHERE ${scope.sql} AND v.status != 'Cancelled' AND v.scheduled_at >= ? GROUP BY d`,
+      since,
+    ),
+    bookings: perDay(
+      `SELECT substr(b.created_at, 1, 10) d, COUNT(*) n FROM bookings b JOIN leads l ON l.id = b.lead_id
+       WHERE ${scope.sql} AND b.status = 'active' AND b.created_at >= ? GROUP BY d`,
+      since,
+    ),
+  };
+
   res.json({
+    trend,
     top_telecallers: topTele,
     latest_bookings: latestBookings,
     stats: {

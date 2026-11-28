@@ -1,16 +1,16 @@
 import {
-  ArrowLeft, ArrowRightLeft, Bot, CalendarPlus, CheckCircle2, ClipboardList, Contact, Download, FileText, HardDriveUpload, IndianRupee, MessageCircle, Mic, Phone,
-  PhoneCall, ShieldAlert, ShieldCheck, Sparkles, StickyNote, Upload,
+  ArrowLeft, ArrowRightLeft, CalendarPlus, ClipboardList, Contact, Download, FileText, HardDriveUpload, IndianRupee, MessageCircle, Phone,
+  PhoneCall, ShieldAlert, ShieldCheck, Sparkles, Upload,
 } from 'lucide-react';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BUYER_FIELDS, DISPOSITIONS, DOCUMENT_TYPES, LANGUAGES, LOST_REASONS, STAGES, isManager, isViewOnly, CLOSING_ROLES } from '../../../shared/domain.ts';
+import { ActivityTimeline } from '../components/ActivityTimeline.tsx';
 import { CallHistory } from '../components/CallHistory.tsx';
 import { ConfirmErase, EraseButton } from '../components/Erase.tsx';
 import { openAssistant } from '../components/Assistant.tsx';
 import { LabelButton, LabelChip, useLabels } from '../components/Labels.tsx';
 import { Page } from '../components/Layout.tsx';
-import { CountTabs } from '../components/Filters.tsx';
 import {
   Badge, Input, Button, Card, CardHeader, Empty, ErrorNote, Modal, Notice, Select, SelectField, Spinner, TempBadge, TextField, Textarea, TextareaField, useAction, useToast,
 } from '../components/ui.tsx';
@@ -19,14 +19,6 @@ import { useAuth } from '../lib/auth.tsx';
 import { dateTime, downloadVcard, googleCalendarLink, isOverdue, lakhs, localToUtc, prettyPhone } from '../lib/format.ts';
 import { callSeconds, emailLink, placeCall, smsLink } from '../lib/calling.ts';
 import { postOrQueue } from '../lib/offline.ts';
-
-const ACTIVITY_ICONS: Record<string, ReactNode> = {
-  call: <Phone size={15} />, whatsapp: <MessageCircle size={15} />, note: <StickyNote size={15} />, visit: <CalendarPlus size={15} />,
-  task: <ClipboardList size={15} />, compliance: <ShieldAlert size={15} />, approval: <CheckCircle2 size={15} />,
-  bot: <Bot size={15} />, payment: <IndianRupee size={15} />, document: <FileText size={15} />,
-  // Calls the company phones reported, their recordings, and AI summaries of those calls.
-  phone_call: <PhoneCall size={15} />, recording: <Mic size={15} />, ai_call: <Sparkles size={15} />,
-};
 
 function CallModal({ id, onClose }: { id: number; onClose: () => void }) {
   const [disposition, setDisposition] = useState<string>('Connected');
@@ -244,17 +236,6 @@ function CostSheetModal({ lead, onClose }: { lead: any; onClose: () => void }) {
 }
 
 /** PAN and Aadhaar numbers. Aadhaar is checked, then only its last 4 digits are kept. Every look is logged. */
-/** Groups for the activity filter on a lead. */
-const ACTIVITY_GROUPS: { value: string; label: string; types: string[] }[] = [
-  { value: 'call', label: 'Calls', types: ['call', 'phone_call', 'recording', 'ai_call'] },
-  { value: 'whatsapp', label: 'WhatsApp', types: ['whatsapp', 'bot', 'automation'] },
-  { value: 'visit', label: 'Visits', types: ['visit'] },
-  { value: 'task', label: 'Follow-ups', types: ['task'] },
-  { value: 'note', label: 'Notes', types: ['note', 'manager_note'] },
-  { value: 'change', label: 'Changes', types: [] }, // Everything else: stage, assignment, documents, payments...
-];
-const activityGroup = (type: string) => ACTIVITY_GROUPS.find((g) => g.types.includes(type))?.value ?? 'change';
-
 function KycNumbers({ leadId }: { leadId: number }) {
   const { data, reload } = useApi(`/leads/${leadId}/kyc`);
   const [editing, setEditing] = useState(false);
@@ -441,7 +422,6 @@ export default function LeadDetail() {
   const [modal, setModal] = useState<'call' | 'task' | 'visit' | 'handoff' | 'book' | 'cost' | 'edit' | 'script' | null>(null);
   const { data: next, reload: reloadNext } = useApi(`/leads/${id}/next-action`, ['leads', 'inbox', 'visits']);
   const [note, setNote] = useState('');
-  const [activityKind, setActivityKind] = useState('');
   const [managerNote, setManagerNote] = useState('');
   const catalog = useLabels();
   const [summary, setSummary] = useState('');
@@ -552,7 +532,7 @@ export default function LeadDetail() {
           </Card>
 
           <Card>
-            <CardHeader title="Activity" hint="Calls, WhatsApp, visits and changes in one timeline" />
+            <CardHeader title="Activity" hint="Calls, messages, notes, visits and changes, newest first" />
             {!readOnly && (
               <div className="flex gap-2 px-4 pb-3">
                 <Textarea aria-label="Add a note" rows={1} placeholder="Add a note" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -565,24 +545,12 @@ export default function LeadDetail() {
                 <Button busy={busy} disabled={!managerNote.trim()} onClick={addManagerNote}>Add</Button>
               </div>
             )}
-            <div className="border-t border-line px-4 pt-3">
-              <CountTabs label="Show activity" value={activityKind} onChange={setActivityKind} tabs={[
-                { value: '', label: 'All', count: timeline.length },
-                ...ACTIVITY_GROUPS.map((g) => ({ value: g.value, label: g.label, count: timeline.filter((a: any) => activityGroup(a.type) === g.value).length })).filter((t) => t.count),
-              ]} />
-            </div>
-            <ol className="border-t border-line">
-              {timeline.filter((a: any) => !activityKind || activityGroup(a.type) === activityKind).map((a: any) => (
-                <li key={a.id} className="flex gap-3 border-b border-line px-4 py-2.5 last:border-0">
-                  <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-ink">{ACTIVITY_ICONS[a.type] ?? <FileText size={15} />}</span>
-                  <div className="min-w-0 flex-1">
-                    <p className="flex flex-wrap justify-between gap-x-3 text-sm"><span className="font-medium text-ink">{a.title}</span><span className="text-xs text-muted">{dateTime(a.created_at)}</span></p>
-                    {a.body && <p className="text-sm break-words whitespace-pre-line">{a.body}</p>}
-                    {a.actor && <p className="text-xs text-muted">{a.actor}</p>}
-                  </div>
-                </li>
-              ))}
-            </ol>
+            <ActivityTimeline
+              timeline={timeline} tasks={tasks} visits={visits} leadId={id} readOnly={readOnly}
+              canCall={!lead.phone_masked && !lead.do_not_contact}
+              onCall={async () => { await run(() => placeCall(id, lead.phone)); setModal('call'); }}
+              onDone={finishTask}
+            />
           </Card>
         </div>
 

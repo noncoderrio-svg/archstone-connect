@@ -4,7 +4,7 @@ import { Flag, Link2 } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CountTabs, FilterPill } from '../../components/Filters.tsx';
-import { Badge, Button, Card, Empty, Notice, cx } from '../../components/ui.tsx';
+import { Badge, Button, Card, Chip, Empty, Notice } from '../../components/ui.tsx';
 import { useApi } from '../../lib/api.ts';
 import { dateTime } from '../../lib/format.ts';
 import { LinkModal, type CallTarget } from './Dialogs.tsx';
@@ -45,10 +45,7 @@ export function RecordingsTab({ p, lookups }: { p: CallParams; lookups: Lookups 
       <CallFilterBar p={p} lookups={lookups} todayDefault={false} show={['employee', 'team', 'project', 'source', 'type', 'status']}
         shown={data?.total} noun={data?.total === 1 ? 'recording' : 'recordings'} searchPlaceholder="Number, lead, employee or file name">
         <FilterPill label="AI" value={p.get('ai')} options={AI_OPTIONS} onChange={(v) => p.set({ ai: v })} />
-        <button type="button" aria-pressed={flagged} onClick={() => p.set({ flagged: flagged ? '' : '1' })}
-          className={cx('flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[13px] whitespace-nowrap', flagged ? 'border-accent bg-accent-soft font-medium text-accent-ink' : 'border-line text-body hover:bg-surface-2')}>
-          <Flag size={13} />Flagged only
-        </button>
+        <Chip pressed={flagged} icon={<Flag size={13} />} onClick={() => p.set({ flagged: flagged ? '' : '1' })}>Flagged only</Chip>
       </CallFilterBar>
       {p.get('lead') && (
         <p className="mb-3 text-sm text-body">Showing recordings of one lead only. <button type="button" className="font-medium text-brand-ink hover:underline" onClick={() => p.set({ lead: '' })}>Show all leads</button></p>
@@ -72,7 +69,7 @@ export function RecordingsTab({ p, lookups }: { p: CallParams; lookups: Lookups 
         ) : (
           <ul className="divide-y divide-line">
             {data.rows.map((r) => (
-              <li key={r.ref} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-sm">
+              <li key={r.ref} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-sm hover:bg-surface-2/60">
                 <div className="min-w-0 flex-1 basis-64">
                   <p className="flex items-center gap-2 font-medium text-ink">
                     {r.lead

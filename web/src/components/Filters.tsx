@@ -64,9 +64,11 @@ export function useFilters<K extends string>(keys: readonly K[], options: { pref
     return next;
   }, { replace: true });
 
-  const clear = () => setParams((current) => {
+  // `opts.keep` leaves those keys in the address. Anything else passed in (such as a click event) means no options.
+  const clear = (opts?: { keep?: K[] } | unknown) => setParams((current) => {
+    const kept = opts && typeof opts === 'object' && Array.isArray((opts as { keep?: K[] }).keep) ? (opts as { keep: K[] }).keep : [];
     const next = new URLSearchParams(current);
-    for (const k of keys) if (k !== 'sort') next.delete(prefix + k);
+    for (const k of keys) if (k !== 'sort' && !kept.includes(k)) next.delete(prefix + k);
     return next;
   }, { replace: true });
 

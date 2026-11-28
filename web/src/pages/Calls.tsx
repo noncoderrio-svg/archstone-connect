@@ -4,7 +4,7 @@
 import { RefreshCw } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { Page } from '../components/Layout.tsx';
-import { Button, Card, Empty, PageHeader, cx } from '../components/ui.tsx';
+import { Button, Card, Empty, PageHeader, Tabs } from '../components/ui.tsx';
 import { useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { AccessTab } from './calls/Access.tsx';
@@ -70,13 +70,10 @@ export default function Calls() {
       <Page>
         <PageHeader title="Calls and Recordings" subtitle="Calls, recordings and phone health from the company phones"
           actions={<Button onClick={() => changed()}><RefreshCw size={16} />Refresh</Button>} />
-        <div className="scroll-thin mb-4 flex gap-1 overflow-x-auto border-b border-line" role="tablist" aria-label="Calls and Recordings">
-          {tabs.map((t) => (
-            <button key={t.key} type="button" role="tab" id={`calls-tab-${t.key}`} aria-selected={tab === t.key} aria-controls="calls-tabpanel" onClick={() => { if (tab !== t.key) p.go(t.key); }}
-              className={cx('-mb-px border-b-2 px-3 py-2 text-sm whitespace-nowrap max-sm:py-2.5', tab === t.key ? 'border-brand font-medium text-brand-ink' : 'border-transparent text-muted hover:text-ink')}>{t.label}</button>
-          ))}
+        <div className="mb-4">
+          <Tabs<TabKey> label="Calls and Recordings" value={tab} onChange={(k) => { if (tab !== k) p.go(k); }} tabs={tabs.map((t) => ({ value: t.key, label: t.label }))} />
         </div>
-        <div role="tabpanel" id="calls-tabpanel" aria-labelledby={`calls-tab-${tab}`}>
+        <div role="tabpanel" id="calls-tabpanel" key={tab} className="page-in" aria-label={tabs.find((t) => t.key === tab)?.label}>
           {tab === 'overview' && <OverviewTab p={p} lookups={lookups} />}
           {tab === 'calls' && <CallsTab p={p} lookups={lookups} />}
           {tab === 'recordings' && <RecordingsTab p={p} lookups={lookups} />}

@@ -22,6 +22,76 @@ export const ago = (s?: string | null) => { const t = timeAgo(s); return t === '
 
 export const isOverdue = (s?: string | null) => Boolean(s && toDate(s).getTime() < Date.now());
 
+// ---------- Friendly dates and "how late" labels ----------
+const IST_MS = 5.5 * 3600000;
+const istDay = (ms: number) => new Date(ms + IST_MS).toISOString().slice(0, 10);
+type TimeTone = 'danger' | 'warn' | 'muted';
+
+/** "12 Dec 2026". A date with no time is printed as that calendar day, with no time-zone shift. */
+export function prettyDate(s?: string | null) {
+  if (!s) return '';
+  const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(s);
+  const opts = { day: 'numeric', month: 'short', year: 'numeric' } as const;
+  if (day) return new Date(Date.UTC(Number(day[1]), Number(day[2]) - 1, Number(day[3]))).toLocaleDateString('en-IN', { ...opts, timeZone: 'UTC' });
+  return toDate(s).toLocaleDateString('en-IN', { ...opts, timeZone: TZ });
+}
+
+/** "Today 4:30 pm", "Tomorrow 10:00 am" or "12 Dec, 10:00 am", by the India calendar. */
+function dayAndTime(s: string, at: number, now: number) {
+  const day = istDay(at);
+  if (day === istDay(now)) return `Today ${timeOnly(s)}`;
+  if (day === istDay(now + 86400000)) return `Tomorrow ${timeOnly(s)}`;
+  return `${toDate(s).toLocaleDateString('en-IN', { timeZone: TZ, day: 'numeric', month: 'short' })}, ${timeOnly(s)}`;
+}
+
+/** True when the time falls on today's date in India. */
+export const isToday = (s?: string | null) => Boolean(s) && istDay(toDate(s!).getTime()) === istDay(Date.now());
+
+/** How late a follow-up is, or when it is due. */
+export function dueLabel(dueAt?: string | null): { text: string; tone: TimeTone } {
+  if (!dueAt) return { text: '—', tone: 'muted' };
+  const at = toDate(dueAt).getTime();
+  const now = Date.now();
+  if (at < now) {
+    const mins = Math.max(1, Math.round((now - at) / 60000));
+    const text = mins < 60 ? `${mins} min late` : mins < 1440 ? `${Math.floor(mins / 60)}h late` : `${Math.floor(mins / 1440)}d late`;
+    return { text, tone: 'danger' };
+  }
+  const mins = Math.ceil((at - now) / 60000);
+  if (mins <= 60) return { text: `due in ${Math.max(1, mins)} min`, tone: 'warn' };
+  return { text: dayAndTime(dueAt, at, now), tone: 'muted' };
+}
+
+/** When an event such as a site visit happens, counted from now. */
+export function timeUntil(when?: string | null): { text: string; tone: TimeTone } {
+  if (!when) return { text: '—', tone: 'muted' };
+  const at = toDate(when).getTime();
+  const now = Date.now();
+  const mins = Math.round(Math.abs(at - now) / 60000);
+  const sameDay = istDay(at) === istDay(now);
+  if (at >= now) {
+    if (mins <= 60) return { text: `in ${Math.max(1, mins)} min`, tone: 'warn' };
+    return { text: sameDay ? `in ${Math.floor(mins / 60)}h` : dayAndTime(when, at, now), tone: 'muted' };
+  }
+  if (mins < 60) return { text: `${Math.max(1, mins)} min ago`, tone: 'muted' };
+  if (sameDay || mins < 1440) return { text: `${Math.floor(mins / 60)}h ago`, tone: 'muted' };
+  return { text: `${toDate(when).toLocaleDateString('en-IN', { timeZone: TZ, day: 'numeric', month: 'short' })}, ${timeOnly(when)}`, tone: 'muted' };
+}
+
+/** A visit whose time passed more than 30 minutes ago without the customer arriving. */
+export const visitLate = (status: string, scheduledAt: string) =>
+  ['Scheduled', 'Confirmed'].includes(status) && toDate(scheduledAt).getTime() < Date.now() - 30 * 60000;
+
+/** A visit in the next 48 hours that the customer has not confirmed yet. */
+export const visitToConfirm = (status: string, scheduledAt: string) =>
+  status === 'Scheduled' && toDate(scheduledAt).getTime() - Date.now() < 48 * 3600000 && !visitLate(status, scheduledAt);
+
+/** Change from an earlier number as a signed, rounded percent. Null when there is nothing to compare with. */
+export const delta = (now: number, prev: number): number | null => (prev ? Math.round(((now - prev) / prev) * 100) : null);
+
+/** A part of a whole as a rounded percent. 0 when the whole is 0. */
+export const pct = (part: number, whole: number) => (whole ? Math.round((part / whole) * 100) : 0);
+
 /** Converts a browser datetime-local value to the server's UTC format. */
 export const localToUtc = (value: string) => new Date(value).toISOString().slice(0, 19).replace('T', ' ');
 

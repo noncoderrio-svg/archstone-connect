@@ -2,7 +2,7 @@
 import { Ban, Link2, Undo2, Unlink } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Badge, Button, Card, Empty, Modal, cx, useAction } from '../../components/ui.tsx';
+import { Badge, Button, Card, Chip, Empty, Modal, cx, useAction } from '../../components/ui.tsx';
 import { api, useApi } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { dateTime } from '../../lib/format.ts';
@@ -128,6 +128,9 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
   const { data, error, loading, reload } = useApi<{ rows: CallRow[]; total: number }>(`/phone-calls?${query}`, ['leads']);
   useReloadOnChange(reload);
   const [open, setOpen] = useState<number | null>(null);
+  const [linking, setLinking] = useState<CallTarget | null>(null);
+  const { changed } = usePlayer();
+  const manage = can('recording.manage');
   const listen = can('recording.listen');
   const filtered = ['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match', 'device', 'q'].some((k) => p.get(k));
   const when = dateWords(dateChoice(p, true));
@@ -136,10 +139,9 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
     <>
       <CallFilterBar p={p} lookups={lookups} todayDefault show={['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match']}
         shown={data?.total} noun={data?.total === 1 ? 'call' : 'calls'} searchPlaceholder="Number, lead or employee">
-        <button type="button" aria-pressed={showDismissed} onClick={() => p.set({ dismissed: showDismissed ? '' : '1' })}
-          className={cx('h-9 rounded-lg border px-2.5 text-[13px] whitespace-nowrap', showDismissed ? 'border-accent bg-accent-soft font-medium text-accent-ink' : 'border-line text-body hover:bg-surface-2')}>
+        <Chip pressed={showDismissed} onClick={() => p.set({ dismissed: showDismissed ? '' : '1' })}>
           {showDismissed ? 'Showing set-aside calls too' : 'Show set-aside calls'}
-        </button>
+        </Chip>
       </CallFilterBar>
       <Card>
         {loading && !data ? <ListLoading /> : error || !data ? <LoadError error={error} onRetry={() => void reload()} /> : !data.rows.length ? (
@@ -158,7 +160,7 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
         ) : (
           <ul className="divide-y divide-line">
             {data.rows.map((c) => (
-              <li key={c.key} className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-sm', c.dismissed && 'opacity-70')}>
+              <li key={c.key} className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-sm hover:bg-surface-2/60', c.dismissed && 'opacity-70')}>
                 <div className="min-w-0 flex-1 basis-64">
                   <p className="flex items-center gap-1.5 font-medium text-ink">
                     <CallIcon type={c.type} status={c.status} />
@@ -180,6 +182,9 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
                 </div>
                 <div className="flex items-center gap-1.5">
                   <PlayButton item={playFromCall(c)} canListen={listen} />
+                  {manage && !c.lead && !c.lead_hidden && !c.dismissed && c.match_status !== 'matched' && (
+                    <Button size="sm" onClick={() => setLinking(targetOf(c))}><Link2 size={14} />Link</Button>
+                  )}
                   <Button size="sm" variant="ghost" onClick={() => setOpen(c.phone_call_id)}>Details</Button>
                 </div>
               </li>
@@ -188,6 +193,7 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
         )}
         {data && <Pager p={p} total={data.total} />}
       </Card>
+      {linking && <LinkModal call={linking} onClose={() => setLinking(null)} onDone={() => { changed(linking); setLinking(null); }} />}
       {open !== null && <CallDetail id={open} onClose={() => setOpen(null)} />}
     </>
   );

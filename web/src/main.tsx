@@ -1,9 +1,9 @@
-import { StrictMode, lazy, Suspense, type ReactNode } from 'react';
+import { Component, StrictMode, lazy, Suspense, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { lazyPage, pageLoadSettled } from './lib/lazy.ts';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { Layout } from './components/Layout.tsx';
-import { Logo, Spinner, ToastProvider } from './components/ui.tsx';
+import { Button, Logo, Spinner, ToastProvider } from './components/ui.tsx';
 import { AuthProvider, useAuth } from './lib/auth.tsx';
 import './lib/install.ts';
 import './lib/theme.ts';
@@ -49,6 +49,25 @@ void pageLoadSettled();
 
 const Lazy = ({ children }: { children: ReactNode }) => <Suspense fallback={<Spinner />}>{children}</Suspense>;
 
+/** If a screen breaks, show a plain card with a way out instead of a blank page. */
+class ErrorBoundary extends Component<{ children: ReactNode }, { failed: boolean }> {
+  state = { failed: false };
+  static getDerivedStateFromError() { return { failed: true }; }
+  componentDidCatch(error: unknown) { console.error(error); }
+  render() {
+    if (!this.state.failed) return this.props.children;
+    return (
+      <div className="flex min-h-dvh items-center justify-center p-6">
+        <div className="card w-full max-w-sm rounded-2xl border border-line bg-surface p-6 text-center" role="alert">
+          <h1 className="text-lg font-semibold">Something went wrong</h1>
+          <p className="mt-1 mb-4 text-muted">This screen could not be shown. Your saved work is safe. Reload to try again.</p>
+          <Button variant="primary" onClick={() => location.reload()}>Reload</Button>
+        </div>
+      </div>
+    );
+  }
+}
+
 function ForcedTwoFactor() {
   const { refresh, logout } = useAuth();
   return (
@@ -72,6 +91,7 @@ function Root() {
   if (mustSetupTwoFactor) return <ForcedTwoFactor />;
   return (
     <BrowserRouter>
+      <ErrorBoundary>
       <Routes>
         <Route path="leads/:id/cost-sheet" element={<Lazy><CostSheet /></Lazy>} />
         <Route path="bookings/:id/receipt/:paymentId" element={<Lazy><Receipt /></Lazy>} />
@@ -107,6 +127,7 @@ function Root() {
           <Route path="*" element={<Navigate to="/" replace />} />
         </Route>
       </Routes>
+      </ErrorBoundary>
     </BrowserRouter>
   );
 }

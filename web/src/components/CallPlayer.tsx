@@ -121,8 +121,15 @@ export function CallPlayer({ src, canDownload, durationSeconds, compact, seekTo,
           <button type="button" className={skip} aria-label="Back 10 seconds" title="Back 10 seconds" onClick={() => jump(time - 10)}><RotateCcw size={16} /></button>
         )}
         <div className="min-w-0 flex-1">
-          <input type="range" aria-label="Position in the recording" min={0} max={total || 1} step={1} value={Math.min(time, total || 1)} disabled={!total}
-            onChange={(e) => jump(Number(e.target.value))} className="block h-5 w-full cursor-pointer accent-[var(--brand)] disabled:cursor-default" />
+          <div className="relative h-5 w-full">
+            <input type="range" aria-label="Position in the recording" min={0} max={total || 1} step={1} value={Math.min(time, total || 1)} disabled={!total}
+              onChange={(e) => jump(Number(e.target.value))} className="peer absolute inset-0 z-10 m-0 block h-full w-full cursor-pointer opacity-0 disabled:cursor-default" />
+            <div className="pointer-events-none absolute inset-x-0 top-1/2 h-1.5 -translate-y-1/2 overflow-hidden rounded-full bg-line">
+              <div className="h-full w-full origin-left bg-brand will-change-transform" style={{ transform: `scaleX(${total ? Math.min(1, time / total) : 0})` }} />
+            </div>
+            <span aria-hidden="true" className="pointer-events-none absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-brand bg-surface peer-focus-visible:ring-2 peer-focus-visible:ring-brand/40"
+              style={{ left: `${total ? Math.min(1, time / total) * 100 : 0}%`, opacity: total ? 1 : 0 }} />
+          </div>
           <div className="flex justify-between text-[11px] leading-none text-muted tabular-nums">
             <span>{clock(time)}{waiting && playing ? ' · loading' : ''}</span>
             <span>{total ? clock(total) : 'Length not known'}</span>

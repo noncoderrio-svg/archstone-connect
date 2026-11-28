@@ -1,14 +1,14 @@
 import {
   Check, Palette, Activity, AlarmClock, Award, BadgeCheck, Bell, Building2, CalendarCheck, CalendarDays, ChartColumn, FolderOpen, Handshake, Landmark, LayoutDashboard, LogOut, Megaphone, Menu, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, ReceiptIndianRupee, Route, Search, Settings, Sparkles, Sun, Users, UserCog, Wallet, WifiOff, X,
-  CalendarClock,
+  CalendarClock, Ellipsis, UserPlus,
 } from 'lucide-react';
-import { useEffect, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { BOOKING_ROLES, CLOSING_ROLES, LEAD_ROLES, ROLE_LABELS, type Action, type FeatureKey } from '../../../shared/domain.ts';
 import { POPUP_KINDS, playChime } from '../lib/alerts.ts';
 import { api, connectLiveUpdates, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
-import { initials, timeAgo } from '../lib/format.ts';
+import { initials, isToday, timeAgo } from '../lib/format.ts';
 import { inAndroidApp, keepDeviceRegistered, safeLink, takeNotificationLink } from '../lib/device.ts';
 import { enableWebPush, webPushMissing } from '../lib/install.ts';
 import { useConnection } from '../lib/offline.ts';
@@ -49,6 +49,37 @@ const NAV: NavItem[] = [
 ];
 const GROUPS: NavGroup[] = ['Daily work', 'Sales', 'Growth', 'Admin'];
 
+type Access = { can: (a: Action) => boolean; on: (f: FeatureKey) => boolean; role: string };
+const allowed = (i: NavItem, { can, on, role }: Access) => (!i.need || can(i.need)) && (!i.roles || i.roles.includes(role)) && (!i.show || i.show({ can, on }));
+
+/** Tells whether this person's menu has the page a link points to. Use it before showing a link to a screen some roles cannot open. */
+export function useCanOpen(): (path: string) => boolean {
+  const { can, on, user } = useAuth();
+  const role = user?.role ?? '';
+  return useCallback((path: string) => {
+    const segment = `/${path.split(/[?#]/)[0].split('/')[1] ?? ''}`;
+    if (segment === '/' || segment === '/account') return true;
+    const item = NAV.find((i) => i.to === segment);
+    return !item || allowed(item, { can, on, role });
+  }, [can, on, role]);
+}
+
+/** Counts shown on the menu and the phone tab bar. Any field can be missing. */
+type Counts = { overdue?: number; unread?: number; approvals?: number; visits_today?: number } | null;
+
+/** Closes a small floating panel when Esc is pressed. */
+function useEscape(open: boolean, close: () => void) {
+  useEffect(() => {
+    if (!open) return;
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') close(); };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [open, close]);
+}
+
+const PAGE_TITLES: [RegExp, string][] = [[/^\/account/, 'My Account'], [/^\/leads\/\d+/, 'Lead'], [/^\/inbox\/\d+/, 'Chat']];
+const pageTitle = (path: string) => PAGE_TITLES.find(([re]) => re.test(path))?.[1] ?? NAV.find((i) => i.to === `/${path.split('/')[1]}`)?.label ?? 'Archstone';
+
 /** Desktop sidebar width choice, remembered per browser. Ctrl+B (Cmd+B on Mac) toggles it. */
 function useSidebarCollapsed() {
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('sidebar-collapsed') === '1');
@@ -69,16 +100,17 @@ function useSidebarCollapsed() {
 /** Colour theme picker in the top bar. Each theme changes only the brand and menu colours, and is saved on this device. */
 function ThemePicker({ theme, onPick }: { theme: string; onPick: (t: any) => void }) {
   const [open, setOpen] = useState(false);
+  useEscape(open, useCallback(() => setOpen(false), []));
   return (
     <div className="relative">
       <IconButton label="Colour theme" onClick={() => setOpen((o) => !o)} aria-expanded={open}><Palette size={19} /></IconButton>
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <div className="dialog absolute right-0 z-40 mt-1 w-52 rounded-2xl border border-line bg-surface p-1.5 shadow-xl" role="menu" aria-label="Colour theme">
+          <div className="pop absolute right-0 z-40 mt-1 w-52 rounded-2xl border border-line bg-surface p-1.5 shadow-[var(--shadow-pop)]" role="menu" aria-label="Colour theme">
             {COLOR_THEMES.map((t) => (
               <button key={t.key} type="button" role="menuitemradio" aria-checked={theme === t.key} onClick={() => { onPick(t.key); setOpen(false); }}
-                className={cx('flex w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm hover:bg-surface-2', theme === t.key && 'bg-surface-2 font-medium text-ink')}>
+                className={cx('flex min-h-10 w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm hover:bg-surface-2', theme === t.key && 'bg-surface-2 font-medium text-ink')}>
                 <span className="size-5 shrink-0 rounded-full ring-2 ring-white/70 dark:ring-black/30" style={{ background: t.swatch }} />
                 <span className="flex-1">{t.label}</span>
                 {theme === t.key && <Check size={15} className="text-brand-ink" />}
@@ -109,14 +141,20 @@ function useRailTip(enabled: boolean) {
   return { bind, node };
 }
 
-function Sidebar({ items, onNavigate, collapsed = false, onToggle }: { items: NavItem[]; onNavigate?: () => void; collapsed?: boolean; onToggle?: () => void }) {
-  const { user, logout } = useAuth();
-  const { data: followUps } = useApi('/followups/summary', ['leads', 'notifications']);
+function Sidebar({ items, counts, onNavigate, collapsed = false, onToggle }: { items: NavItem[]; counts: Counts; onNavigate?: () => void; collapsed?: boolean; onToggle?: () => void }) {
+  const { user, logout, can } = useAuth();
   const { bind, node: tipNode } = useRailTip(collapsed);
-  const overdue = followUps?.overdue ?? 0;
+  const overdue = counts?.overdue ?? 0;
+  // One count per menu item. A missing or zero number shows no badge.
+  const badges: Record<string, { n: number; cls: string; activeCls?: string; what: string }> = {
+    '/followups': { n: overdue, cls: 'bg-danger-solid text-white', what: 'overdue' },
+    '/inbox': { n: counts?.unread ?? 0, cls: 'bg-wa text-white', what: 'unread' },
+    '/approvals': { n: can('approval.review') ? counts?.approvals ?? 0 : 0, cls: 'bg-warn-soft text-warn-ink', what: 'waiting' },
+    '/visits': { n: counts?.visits_today ?? 0, cls: 'bg-white/15 text-white', activeCls: 'bg-slate-900/10 text-slate-900', what: 'today' },
+  };
   const groups = GROUPS.map((g) => [g, items.filter((i) => i.group === g)] as const).filter(([, list]) => list.length);
   return (
-    <div className="sidebar flex h-full flex-col overflow-hidden text-slate-300 lg:rounded-3xl lg:shadow-[0_18px_40px_-18px_rgb(0_0_0/0.55)] lg:ring-1 lg:ring-white/5">
+    <div className="sidebar flex h-full flex-col overflow-hidden text-nav-ink lg:rounded-3xl lg:shadow-[0_18px_40px_-18px_rgb(0_0_0/0.55)] lg:ring-1 lg:ring-white/5">
       <div className={cx('flex items-start', collapsed ? 'flex-col items-center gap-2 px-2 pt-4 pb-3' : 'justify-between px-5 pt-5 pb-4')}>
         <Link to="/" onClick={onNavigate} className="block min-w-0" aria-label="Archstone Connect home" {...bind('Dashboard')}>
           {collapsed
@@ -124,7 +162,7 @@ function Sidebar({ items, onNavigate, collapsed = false, onToggle }: { items: Na
             : (
               <>
                 <Logo variant="light" className="w-36" />
-                <span className="mt-2 block text-[10px] font-medium tracking-[0.2em] whitespace-nowrap text-slate-400 uppercase">Connect · Mandate CRM</span>
+                <span className="mt-2 block text-[10px] font-medium tracking-[0.2em] whitespace-nowrap text-nav-muted uppercase">Connect · Mandate CRM</span>
               </>
             )}
         </Link>
@@ -135,7 +173,7 @@ function Sidebar({ items, onNavigate, collapsed = false, onToggle }: { items: Na
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-expanded={!collapsed}
             title={`${collapsed ? 'Expand' : 'Collapse'} sidebar (Ctrl+B)`}
-            className={cx('flex size-8 shrink-0 items-center justify-center rounded-lg text-slate-400 transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none', !collapsed && '-mr-2')}
+            className={cx('flex size-8 shrink-0 items-center justify-center rounded-lg text-nav-muted transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none', !collapsed && '-mr-2')}
           >
             {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
           </button>
@@ -146,16 +184,16 @@ function Sidebar({ items, onNavigate, collapsed = false, onToggle }: { items: Na
           <div key={group} className={cx(gi > 0 && 'mt-3')}>
             {collapsed
               ? gi > 0 && <div className="mx-auto mb-3 h-px w-8 bg-white/10" aria-hidden="true" />
-              : <p className="px-3 pb-1.5 text-[10.5px] font-semibold tracking-[0.18em] text-slate-400 uppercase">{group}</p>}
+              : <p className="px-3 pb-1.5 text-[10.5px] font-semibold tracking-[0.18em] text-nav-muted uppercase">{group}</p>}
             <div className="space-y-0.5">
-              {list.map((item) => (
+              {list.map((item) => { const badge = badges[item.to]?.n ? badges[item.to] : null; return (
                 <NavLink
                   key={item.to}
                   to={item.to}
                   end={item.to === '/'}
                   onClick={onNavigate}
                   aria-label={collapsed ? item.label : undefined}
-                  {...bind(item.label + (item.to === '/followups' && overdue ? ` · ${overdue} overdue` : ''))}
+                  {...bind(item.label + (badge ? ` · ${badge.n} ${badge.what}` : ''))}
                   className={({ isActive }) =>
                     cx(
                       'group relative flex h-10 items-center rounded-xl text-sm transition-colors duration-150',
@@ -168,18 +206,18 @@ function Sidebar({ items, onNavigate, collapsed = false, onToggle }: { items: Na
                     <>
                       <span className={cx('relative shrink-0 transition-transform duration-150 group-hover:translate-x-0.5', isActive && 'text-[var(--brand-strong)] dark:text-[var(--banner-from)]')}>
                         {item.icon}
-                        {collapsed && item.to === '/followups' && overdue > 0 && (
-                          <span className="absolute -top-1 -right-1.5 size-2.5 rounded-full bg-red-600 ring-2 ring-[#1B1F27]" aria-hidden="true" />
+                        {collapsed && badge && (item.to === '/followups' || item.to === '/inbox') && (
+                          <span className={cx('absolute -top-1 -right-1.5 size-2.5 rounded-full ring-2 ring-[var(--nav-ring)]', item.to === '/inbox' ? 'bg-wa' : 'bg-danger-solid')} aria-hidden="true" />
                         )}
                       </span>
                       {!collapsed && <span className="truncate">{item.label}</span>}
-                      {!collapsed && item.to === '/followups' && overdue > 0 && (
-                        <span className="ml-auto flex h-5 min-w-5 items-center justify-center rounded-full bg-red-600 px-1 text-[11px] font-semibold text-white" title={`${overdue} overdue`}>{overdue}</span>
+                      {!collapsed && badge && (
+                        <span className={cx('nav-count ml-auto', (isActive && badge.activeCls) || badge.cls)} title={`${badge.n} ${badge.what}`}>{badge.n > 99 ? '99+' : badge.n}</span>
                       )}
                     </>
                   )}
                 </NavLink>
-              ))}
+              ); })}
             </div>
           </div>
         ))}
@@ -190,16 +228,21 @@ function Sidebar({ items, onNavigate, collapsed = false, onToggle }: { items: Na
           {!collapsed && (
             <span className="min-w-0">
               <span className="block truncate text-sm font-medium text-white">{user?.name}</span>
-              <span className="block truncate text-xs text-slate-400">{user && ROLE_LABELS[user.role]}</span>
+              <span className="block truncate text-xs text-nav-muted">{user && ROLE_LABELS[user.role]}</span>
             </span>
           )}
         </Link>
-        <span {...bind('Sign out')}><IconButton label="Sign out" onClick={logout} className="text-slate-300 hover:bg-white/10 hover:text-white"><LogOut size={18} /></IconButton></span>
+        <span {...bind('Sign out')}><IconButton label="Sign out" onClick={logout} className="text-nav-ink hover:bg-white/10 hover:text-white"><LogOut size={18} /></IconButton></span>
       </div>
       {tipNode}
     </div>
   );
 }
+
+const KIND_ICONS: Record<string, ReactNode> = {
+  new_lead: <UserPlus size={15} />, followup: <AlarmClock size={15} />, overdue: <AlarmClock size={15} />, team: <Users size={15} />, message: <MessageCircle size={15} />,
+};
+const kindTone = (kind: string) => (kind === 'overdue' ? 'bg-danger-soft text-danger-ink' : kind === 'message' ? 'bg-wa-soft text-ok-ink' : kind === 'new_lead' ? 'bg-accent-soft text-accent-ink' : 'bg-brand-soft text-brand-ink');
 
 const KIND_TABS: [string, string, string[]][] = [
   ['all', 'All', []], ['leads', 'Leads', ['new_lead']], ['followups', 'Follow-ups', ['followup', 'overdue', 'team']], ['messages', 'Messages', ['message']],
@@ -211,7 +254,7 @@ function LiveAlerts({ alerts, onClose, onOpen }: { alerts: any[]; onClose: (id: 
   return (
     <div className="fixed top-16 right-3 z-50 w-80 max-w-[calc(100vw-1.5rem)] space-y-2">
       {alerts.map((a) => (
-        <div key={a.id} role="alert" className={cx('fade-in rounded-xl border-l-4 bg-surface p-3 shadow-xl ring-1 ring-line', a.kind === 'overdue' ? 'border-red-600' : a.kind === 'new_lead' ? 'border-accent' : 'border-brand')}>
+        <div key={a.id} role="alert" className={cx('pop rounded-xl border-l-4 bg-surface p-3 shadow-xl ring-1 ring-line', a.kind === 'overdue' ? 'border-danger' : a.kind === 'new_lead' ? 'border-accent' : 'border-brand')}>
           <p className="text-sm font-semibold text-ink">{a.title}</p>
           {a.body && <p className="truncate text-[13px] text-muted">{a.body}</p>}
           <div className="mt-2 flex justify-end gap-1.5">
@@ -264,6 +307,7 @@ function Notifications() {
   const [live, setLive] = useState<any[]>([]);
   const seen = useRef<number | null>(null);
   const dismiss = (id: number) => setLive((l) => l.filter((a) => a.id !== id));
+  useEscape(open, useCallback(() => setOpen(false), []));
 
   useEffect(() => {
     if (!data) return;
@@ -292,29 +336,39 @@ function Notifications() {
     <div className="relative">
       <IconButton label={`Notifications${data?.unread ? `, ${data.unread} unread` : ''}`} onClick={toggle} aria-expanded={open}>
         <Bell size={19} />
-        {!!data?.unread && <span className="absolute top-1.5 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-red-700 px-1 text-[10px] font-medium text-white">{data.unread}</span>}
+        {!!data?.unread && <span className="absolute top-1.5 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger-solid px-1 text-[10px] font-semibold text-white ring-2 ring-surface">{data.unread}</span>}
       </IconButton>
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <div className="fade-in scroll-thin absolute right-0 z-40 mt-1 max-h-[min(24rem,calc(100dvh-6rem))] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl border border-line bg-surface shadow-xl">
+          <div className="pop scroll-thin absolute right-0 z-40 mt-1 max-h-[min(26rem,calc(100dvh-6rem))] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl border border-line bg-surface shadow-[var(--shadow-pop)]">
             <p className="px-4 pt-2.5 text-sm font-semibold text-ink">Notifications</p>
             <div className="flex gap-1 border-b border-line px-3 py-1.5" role="tablist" aria-label="Notification type">
               {KIND_TABS.map(([key, label]) => (
-                <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={cx('rounded-md px-2 py-1 text-xs', tab === key ? 'bg-brand-soft font-medium text-brand-ink' : 'text-muted hover:bg-surface-2')}>{label}</button>
+                <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={cx('min-h-8 rounded-lg px-2.5 py-1 text-xs max-sm:min-h-10', tab === key ? 'bg-brand-soft font-medium text-brand-ink' : 'text-muted hover:bg-surface-2')}>{label}</button>
               ))}
             </div>
             {!shown.length && <p className="px-4 py-6 text-center text-sm text-muted">You are all caught up.</p>}
-            {shown.map((n: any) => (
-              <button
-                key={n.id}
-                onClick={() => { setOpen(false); if (n.link) nav(n.link); }}
-                className="block w-full border-b border-line px-4 py-2.5 text-left last:border-0 hover:bg-surface-2"
-              >
-                <span className="flex justify-between gap-2 text-sm font-medium text-ink"><span>{n.title}</span><span className="text-xs font-normal text-muted">{timeAgo(n.created_at)}</span></span>
-                {n.body && <span className="block truncate text-[13px] text-muted">{n.body}</span>}
-              </button>
-            ))}
+            {shown.map((n: any, i: number) => {
+              const today = isToday(n.created_at);
+              const header = i === 0 || isToday(shown[i - 1].created_at) !== today ? (today ? 'Today' : 'Earlier') : null;
+              return (
+                <div key={n.id}>
+                  {header && <p className="bg-surface-2/70 px-4 py-1 text-[11px] font-semibold tracking-wide text-muted uppercase">{header}</p>}
+                  <button
+                    type="button"
+                    onClick={() => { setOpen(false); if (n.link) nav(n.link); }}
+                    className="flex w-full items-start gap-2.5 border-b border-line px-4 py-2.5 text-left hover:bg-surface-2"
+                  >
+                    <span className={cx('mt-0.5 grid size-7 shrink-0 place-items-center rounded-full', kindTone(n.kind))} aria-hidden="true">{KIND_ICONS[n.kind] ?? <Bell size={15} />}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex justify-between gap-2 text-sm font-medium text-ink"><span>{n.title}</span><span className="shrink-0 text-xs font-normal text-muted">{timeAgo(n.created_at)}</span></span>
+                      {n.body && <span className="block truncate text-[13px] text-muted">{n.body}</span>}
+                    </span>
+                  </button>
+                </div>
+              );
+            })}
           </div>
         </>
       )}
@@ -337,7 +391,15 @@ export function Layout() {
     nav(`/leads?q=${encodeURIComponent(query.trim())}`);
     setQuery('');
   };
-  const items = NAV.filter((i) => (!i.need || can(i.need)) && (!i.roles || i.roles.includes(user!.role)) && (!i.show || i.show({ can, on })));
+  const items = NAV.filter((i) => allowed(i, { can, on, role: user!.role }));
+  // One fetch for the counts on the menu and the phone tab bar.
+  const { data: counts } = useApi('/followups/summary', ['leads', 'notifications', 'inbox', 'approvals', 'visits']);
+  const segment = `/${location.pathname.split('/')[1]}`;
+  // Phone tab bar: four everyday pages for this role, then More. A page this person cannot open is left out.
+  const tabs = (user!.role === 'telecaller' ? ['/', '/dial', '/followups', '/inbox'] : ['/', '/leads', '/inbox', '/visits'])
+    .map((to) => items.find((i) => i.to === to)).filter((i): i is NavItem => Boolean(i));
+  const tabIndex = tabs.findIndex((t) => t.to === segment);
+  const tabDot: Record<string, number> = { '/followups': counts?.overdue ?? 0, '/inbox': counts?.unread ?? 0 };
 
   useEffect(() => connectLiveUpdates(), []);
   useEffect(() => keepDeviceRegistered(), []);
@@ -348,23 +410,29 @@ export function Layout() {
     return () => { delete window.archstoneOpen; };
   }, [nav]);
   useEffect(() => setMenuOpen(false), [location.pathname]);
+  // The command palette asks for the dark switch by name, so there is only one copy of the theme state.
+  useEffect(() => {
+    window.addEventListener('theme-toggle-dark', toggle);
+    return () => window.removeEventListener('theme-toggle-dark', toggle);
+  });
+  useEscape(menuOpen, useCallback(() => setMenuOpen(false), []));
 
   return (
     <div className="flex h-dvh">
       <aside className={cx('hidden shrink-0 py-3 pl-3 transition-[width] duration-200 ease-out lg:block', sidebar.collapsed ? 'w-[84px]' : 'w-64')}>
-        <Sidebar items={items} collapsed={sidebar.collapsed} onToggle={sidebar.toggle} />
+        <Sidebar items={items} counts={counts} collapsed={sidebar.collapsed} onToggle={sidebar.toggle} />
       </aside>
       {menuOpen && (
         // Above the header (z-40), so the open menu is never covered by it.
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
           <div className="absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]" onClick={() => setMenuOpen(false)} />
-          <div className="dialog relative h-full w-[min(18rem,82vw)] overflow-hidden rounded-r-3xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl"><Sidebar items={items} onNavigate={() => setMenuOpen(false)} /></div>
+          <div className="dialog relative h-full w-[min(18rem,82vw)] overflow-hidden rounded-r-3xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl"><Sidebar items={items} counts={counts} onNavigate={() => setMenuOpen(false)} /></div>
           <IconButton label="Close menu" className="absolute top-[calc(env(safe-area-inset-top)+0.75rem)] right-3 bg-surface shadow-md" onClick={() => setMenuOpen(false)}><X size={18} /></IconButton>
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
         {demoMode && !whatsappLive && (
-          <p className="bg-amber-100 px-4 py-1 text-center text-[13px] text-amber-950">Demo mode: sample data, and WhatsApp messages are simulated, not sent.</p>
+          <p className="bg-warn-soft px-4 py-1 text-center text-[13px] text-warn-ink">Demo mode: sample data, and WhatsApp messages are simulated, not sent.</p>
         )}
         <NotificationsReminder />
         {(!online || pending > 0) && (
@@ -377,36 +445,46 @@ export function Layout() {
         )}
         <header className="frost relative z-40 flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b border-line/70 px-2 pt-[env(safe-area-inset-top)] sm:gap-2 sm:px-3 lg:px-5">
           <IconButton label="Open menu" className="shrink-0 lg:hidden" onClick={() => setMenuOpen(true)}><Menu size={20} /></IconButton>
-          <span className="min-w-0 truncate font-display text-[17px] font-semibold whitespace-nowrap text-ink sm:hidden">Archstone</span>
+          <span className="min-w-0 truncate font-display text-[17px] font-semibold whitespace-nowrap text-ink sm:hidden">{pageTitle(location.pathname)}</span>
           <form onSubmit={search} role="search" className="relative hidden max-w-md flex-1 sm:block">
             <Search size={16} className="absolute top-2.5 left-3 text-muted" />
             <Input aria-label="Search all leads" placeholder="Search leads  (Ctrl+K for everything)" className="h-9 bg-surface-2 pl-9" value={query} onChange={(e) => setQuery(e.target.value)} />
           </form>
           <div className="flex-1" />
+          <IconButton label="Search everything" className="shrink-0 sm:hidden" onClick={() => window.dispatchEvent(new Event('palette-open'))}><Search size={19} /></IconButton>
           {can('ai.use') && <IconButton label="Open AI assistant" className="text-brand-ink lg:hidden" onClick={() => openAssistant()}><Sparkles size={19} /></IconButton>}
           <ThemePicker theme={theme} onPick={setTheme} />
           <IconButton label={dark ? 'Use light mode' : 'Use dark mode'} onClick={toggle}>{dark ? <Sun size={19} /> : <Moon size={19} />}</IconButton>
           <Notifications />
         </header>
         <BulletinBar />
-        <main className="scroll-thin min-h-0 flex-1 overflow-y-auto"><div key={location.pathname.split('/')[1]} className="fade-in h-full"><Outlet /></div></main>
+        <main className="scroll-thin min-h-0 flex-1 overflow-y-auto"><div key={location.pathname.split('/')[1]} className="page-in h-full"><Outlet /></div></main>
         {/* A chat needs the whole screen for its messages and reply box. */}
         {!/^\/inbox\/\d+/.test(location.pathname) && (
           <div className="shrink-0 px-3 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.6rem)] lg:hidden">
-            <nav className="frost grid auto-cols-fr grid-flow-col gap-1 rounded-[1.4rem] p-1.5 shadow-[0_10px_30px_-12px_rgb(0_0_0/0.35)] ring-1 ring-line" aria-label="Quick">
-              {items.filter((i) => i.mobile).map((i) => (
-                <NavLink key={i.to} to={i.to} end={i.to === '/'} className={({ isActive }) => cx(
-                  'flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-[10.5px] transition-colors',
-                  isActive ? 'bg-brand font-semibold text-white shadow-sm dark:text-slate-950' : 'text-muted hover:text-ink',
-                )}>
-                  {({ isActive }) => (
-                    <>
-                      <span className="shrink-0">{i.icon}</span>
-                      <span className="max-w-full truncate">{i.label.replace('WhatsApp ', '').replace('Site ', '')}</span>
-                    </>
-                  )}
-                </NavLink>
-              ))}
+            <nav className="frost rounded-[1.4rem] p-1.5 shadow-[0_10px_30px_-12px_rgb(0_0_0/0.35)] ring-1 ring-line" aria-label="Quick">
+              <div className="relative grid auto-cols-fr grid-flow-col">
+                {/* One pill slides between the tabs. It fades out on a page that is not a tab. */}
+                <span aria-hidden="true" className="seg-thumb absolute inset-y-0 left-0 rounded-2xl bg-brand shadow-sm"
+                  style={{ width: `${100 / (tabs.length + 1)}%`, transform: `translateX(${Math.max(0, tabIndex) * 100}%)`, opacity: tabIndex < 0 ? 0 : 1 }} />
+                {tabs.map((i, n) => (
+                  <NavLink key={i.to} to={i.to} end={i.to === '/'} className={cx(
+                    'relative flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-[10.5px] transition-colors',
+                    n === tabIndex ? 'font-semibold text-white dark:text-slate-950' : 'text-muted hover:text-ink',
+                  )}>
+                    <span className="relative shrink-0">
+                      {i.icon}
+                      {tabDot[i.to] > 0 && <span className={cx('absolute -top-1 -right-1.5 size-2.5 rounded-full ring-2 ring-surface', i.to === '/inbox' ? 'bg-wa' : 'bg-danger-solid')} aria-label={`${tabDot[i.to]} waiting`} />}
+                    </span>
+                    <span className="max-w-full truncate">{i.to === '/' ? 'Home' : i.label.replace('WhatsApp ', '').replace('Site ', '')}</span>
+                  </NavLink>
+                ))}
+                <button type="button" onClick={() => setMenuOpen(true)} aria-haspopup="dialog" aria-expanded={menuOpen}
+                  className="relative flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-[10.5px] text-muted hover:text-ink">
+                  <Ellipsis size={19} className="shrink-0" />
+                  <span className="max-w-full truncate">More</span>
+                </button>
+              </div>
             </nav>
           </div>
         )}
@@ -417,4 +495,4 @@ export function Layout() {
   );
 }
 
-export const Page = ({ children }: { children: ReactNode }) => <div className="stagger mx-auto max-w-7xl px-4 py-4 pb-8 lg:px-6 lg:py-5">{children}</div>;
+export const Page = ({ children, className }: { children: ReactNode; className?: string }) => <div className={cx('stagger mx-auto max-w-7xl px-4 py-4 pb-8 lg:px-6 lg:py-5', className)}>{children}</div>;

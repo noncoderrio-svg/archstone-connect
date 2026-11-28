@@ -3,7 +3,7 @@
 import { BatteryCharging, BatteryMedium, CircleAlert, CircleCheck, Download, Smartphone, Upload } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { CountTabs } from '../../components/Filters.tsx';
-import { Badge, Button, Card, CardHeader, Empty, ErrorNote, Input, Modal, Select, SelectField, TextField, TextareaField, cx, useAction, useToast } from '../../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, Empty, ErrorNote, Input, Modal, Progress, Select, SelectField, StatusDot, TextField, TextareaField, cx, useAction, useToast } from '../../components/ui.tsx';
 import { api, uploadWithProgress, useApi } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { ago, dateTime } from '../../lib/format.ts';
@@ -381,7 +381,7 @@ export function PhonesTab({ p }: { p: CallParams }) {
                   <Card key={d.id} className="p-4">
                     <div className="flex flex-wrap items-start justify-between gap-2">
                       <div className="flex min-w-0 items-start gap-2.5">
-                        <Smartphone size={20} className="mt-0.5 shrink-0 text-muted" />
+                        <span className="relative mt-0.5 shrink-0 text-muted"><Smartphone size={20} /><span className="absolute -right-1 -bottom-0.5"><StatusDot tone={active ? (d.online ? 'ok' : 'danger') : 'muted'} label={active ? (d.online ? 'Online' : 'Offline') : 'Not signed in'} /></span></span>
                         <div className="min-w-0">
                           <p className="truncate font-medium text-ink">{d.user_name}</p>
                           <p className="truncate text-[13px] text-muted">{[d.name, [d.manufacturer, d.model].filter(Boolean).join(' ')].filter(Boolean).join(' · ') || 'Phone'}</p>
@@ -395,6 +395,7 @@ export function PhonesTab({ p }: { p: CallParams }) {
                         {d.battery_percent == null ? 'Not reported' : (
                           <span className="inline-flex items-center gap-1">{d.charging ? <BatteryCharging size={15} className="text-emerald-600" /> : <BatteryMedium size={15} className={cx(d.battery_percent < 20 ? 'text-red-600' : 'text-muted')} />}{d.battery_percent}%{d.charging ? ', charging' : ''}</span>
                         )}
+                        {d.battery_percent != null && <Progress value={d.battery_percent} size="sm" tone={d.battery_percent < 20 ? 'danger' : 'ok'} label={`Battery ${d.battery_percent} percent`} />}
                       </Fact>
                       <Fact label="Network">{NETWORK_WORDS[d.network] ?? 'Not reported'}</Fact>
                       <Fact label="Android">{d.android_version || '—'}</Fact>

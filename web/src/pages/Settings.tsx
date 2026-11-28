@@ -1,3 +1,4 @@
+import { AuditLog } from '../components/AuditLog.tsx';
 import { CircleCheck, CircleDashed, Copy, Plus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { ROLES, ROLE_LABELS, SOURCES, STAGES } from '../../../shared/domain.ts';
@@ -663,47 +664,6 @@ function Automations({ items, reload }: { items: any[]; reload: () => void }) {
         ))}
       </ul>
     </Card>
-  );
-}
-
-function AuditLog() {
-  const { f, set, clear, activeCount } = useFilters(['q', 'actor', 'group', 'date', 'from', 'to'] as const, { prefix: 'audit_' });
-  const query = new URLSearchParams();
-  for (const k of ['q', 'actor', 'group'] as const) if (f[k]) query.set(k, f[k]);
-  const bounds = dateBounds(f.date, f.from, f.to);
-  if (bounds.from) query.set('created_from', bounds.from);
-  if (bounds.to) query.set('created_to', bounds.to);
-  const { data, error } = useApi(`/audit?${query}`);
-  const { data: directory } = useApi('/directory');
-  if (error) return <ErrorNote>{error}</ErrorNote>;
-  if (!data) return <Spinner />;
-  return (
-    <>
-    <FilterBar search={<SearchBox placeholder="Search actions and details" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={data.entries.length} noun="entries">
-      <DatePill preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => set({ date, from, to })} />
-      <FilterPill label="Who" value={f.actor} options={directory?.users.map((u: any) => ({ value: String(u.id), label: u.name })) ?? []} onChange={(actor) => set({ actor })} />
-      <FilterPill label="Area" value={f.group} options={data.groups.map((g: string) => ({ value: g, label: g }))} onChange={(group) => set({ group })} />
-    </FilterBar>
-    <Card>
-      <div className="overflow-x-auto">
-        <table className="w-full min-w-[40rem] text-sm">
-          <thead><tr className="border-b border-line text-left text-[13px] text-muted">
-            {['When', 'Who', 'Action', 'Detail'].map((h) => <th key={h} className="px-4 py-2 font-medium">{h}</th>)}
-          </tr></thead>
-          <tbody className="divide-y divide-line">
-            {data.entries.map((e: any) => (
-              <tr key={e.id}>
-                <td className="px-4 py-2 whitespace-nowrap text-muted">{dateTime(e.created_at)}</td>
-                <td className="px-4 py-2 whitespace-nowrap text-ink">{e.actor ?? 'System'}</td>
-                <td className="px-4 py-2 whitespace-nowrap">{e.action}</td>
-                <td className="px-4 py-2">{e.detail}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-      </div>
-    </Card>
-    </>
   );
 }
 
