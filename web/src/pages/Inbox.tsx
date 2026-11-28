@@ -4,6 +4,7 @@ import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'reac
 import { STAGES, isLeadRole, isViewOnly } from '../../../shared/domain.ts';
 import { DatePill, FilterPill, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
 import { Badge, Button, Empty, ErrorNote, Input, Modal, Notice, Select, Spinner, Textarea, cx, useAction } from '../components/ui.tsx';
+import { plainText } from '../components/RichText.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { initials, prettyPhone, timeAgo, timeOnly } from '../lib/format.ts';
@@ -81,7 +82,8 @@ function Thread({ leadId }: { leadId: number }) {
   };
   const draft = async () => {
     const r = await ai.run(() => api.post(`/leads/${leadId}/ai/draft`, { language }));
-    if (r) setText(r.text);
+    // WhatsApp shows ** literally, so the draft goes into the box as plain text.
+    if (r) setText(plainText(r.text));
   };
   const sendSimulated = async () => {
     if (await run(() => api.post(`/inbox/${leadId}/simulate`, { body: simulate }))) { setSimulate(''); void reload(); }

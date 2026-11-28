@@ -80,6 +80,8 @@ function readiness(): Readiness {
   return 'none';
 }
 const prefer = (s: AiSettings) => (s.analysis_provider === 'gemini' ? 'gemini' : 'claude');
+/** Call summaries can name their own AI; Automatic follows the CRM-wide switch. */
+const force = (s: AiSettings) => (s.analysis_provider === 'auto' ? undefined : s.analysis_provider);
 const transcribeModel = (s: AiSettings) => s.transcribe_model || config.gemini.model;
 
 const NOT_SET_UP = 'AI is not set up. Add a Gemini key in Settings, Integrations.';
@@ -116,7 +118,7 @@ export function aiStatus() {
   const s = aiSettings();
   const state = readiness();
   const used = usageToday();
-  const analysing = state === 'none' ? 'none' : brain(prefer(s));
+  const analysing = state === 'none' ? 'none' : brain(prefer(s), force(s));
   const available = state !== 'none';
   const count = (sql: string) => get<{ n: number }>(`SELECT COUNT(*) n FROM call_ai WHERE deleted_at IS NULL AND ${sql}`)!.n;
   let message: string;
@@ -437,6 +439,7 @@ export interface AnalyseInput {
   direction: string;
   duration_seconds: number;
   prefer: 'claude' | 'gemini';
+  force?: 'claude' | 'gemini';
   whatsapp_drafts: boolean;
   task_suggestions: boolean;
 }
@@ -505,7 +508,7 @@ const sampleAnalysis = (): Analysis => ({
 
 async function analyseWithLlm(input: AnalyseInput): Promise<AnalyseResult> {
   try {
-    const answer = await generate({ system: ANALYSE_SYSTEM, prompt: analysePrompt(input), schema: analysisSchema, sample: sampleAnalysis, prefer: input.prefer });
+    const answer = await generate({ system: ANALYSE_SYSTEM, prompt: analysePrompt(input), schema: analysisSchema, sample: sampleAnalysis, prefer: input.prefer, force: input.force });
     return { analysis: answer.data, provider: answer.provider, model: answer.model, simulated: answer.simulated };
   } catch (e) {
     if (e instanceof HttpError) throw faultFromLlm(e);
@@ -726,7 +729,7 @@ async function runJob(job: any) {
     }
     if (!touch(job.id, `status = 'analysing'`).changes) return;
     const result = await providers.analyse({
-      transcript, ...callContext(rec), duration_seconds: job.audio_seconds, prefer: prefer(s), whatsapp_drafts: s.whatsapp_drafts, task_suggestions: s.task_suggestions,
+      transcript, ...callContext(rec), duration_seconds: job.audio_seconds, prefer: prefer(s), force: force(s), whatsapp_drafts: s.whatsapp_drafts, task_suggestions: s.task_suggestions,
     });
     const checked = analysisSchema.safeParse(result.analysis);
     if (!checked.success) throw new AiFault(`The AI answer was missing parts: ${checked.error.issues[0]?.path.join('.')}`);

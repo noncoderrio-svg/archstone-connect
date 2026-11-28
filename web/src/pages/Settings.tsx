@@ -5,7 +5,7 @@ import { ROLES, ROLE_LABELS, SOURCES, STAGES } from '../../../shared/domain.ts';
 import { DatePill, FilterBar, FilterPill, SearchBox, dateBounds, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { LABEL_COLORS, LabelChip } from '../components/Labels.tsx';
-import { Badge, Button, Card, CardHeader, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, SelectField, Spinner, TextField, cx, useAction } from '../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Segmented, SelectField, Spinner, TextField, cx, useAction } from '../components/ui.tsx';
 import { api, uploadWithProgress, useApi } from '../lib/api.ts';
 import { dateTime } from '../lib/format.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -614,10 +614,46 @@ function ConnectionForm({ item, onClose, onSaved }: { item: any; onClose: () => 
   );
 }
 
+type AiChoice = 'auto' | 'claude' | 'gemini';
+const AI_WORDS: Record<string, string> = { claude: 'Claude', gemini: 'Gemini' };
+
+/** One switch for which AI answers everywhere in the CRM. */
+function AiSwitch({ canEdit }: { canEdit: boolean }) {
+  const { data, reload } = useApi<{ choice: AiChoice; using: 'claude' | 'gemini' | null; claude: boolean; gemini: boolean }>('/ai-provider');
+  const { busy, run } = useAction();
+  if (!data) return null;
+  const pick = async (choice: AiChoice) => {
+    if (choice === data.choice) return;
+    const done = await run(() => api.put('/ai-provider', { choice }), 'AI choice saved');
+    if (done) void reload();
+  };
+  const missing = data.choice !== 'auto' && !data[data.choice];
+  return (
+    <Card className="mb-4 max-w-3xl">
+      <CardHeader title="Which AI to use" hint="For the AI assistant, lead summaries, WhatsApp drafts, the morning brief, the AI marketing team and call summaries." />
+      <div className="space-y-2 px-4 pb-4">
+        {canEdit ? (
+          <Segmented<AiChoice> label="Which AI to use" value={data.choice} onChange={(v) => void pick(v)} options={[
+            { value: 'auto', label: 'Automatic' }, { value: 'claude', label: 'Claude' }, { value: 'gemini', label: 'Gemini' },
+          ]} />
+        ) : <p className="text-sm text-ink">{data.choice === 'auto' ? 'Automatic' : AI_WORDS[data.choice]}</p>}
+        <p className="text-[13px] text-muted">
+          {busy ? 'Saving…' : data.using ? <>Now using <span className="font-medium text-ink">{AI_WORDS[data.using]}</span>.</> : 'No AI key is set yet, so AI is off.'}
+          {data.choice === 'auto' && ' Automatic uses Claude when its key is set, otherwise Gemini.'}
+        </p>
+        {missing && <Notice>{AI_WORDS[data.choice]} has no key yet, so the CRM uses {data.using ? AI_WORDS[data.using] : 'nothing'} for now. Add the key below.</Notice>}
+        <p className="text-[13px] text-muted">Turning call recordings into text always needs Gemini, because Claude cannot listen to audio.</p>
+      </div>
+    </Card>
+  );
+}
+
 function Integrations({ items, reload }: { items: any[]; reload: () => void }) {
   const [editing, setEditing] = useState<any>(null);
   const canEdit = items.some((i) => i.fields);
   return (
+    <>
+    <AiSwitch canEdit={canEdit} />
     <Card className="max-w-3xl">
       <CardHeader title="Connections" hint={canEdit ? 'Add or change each connection here. No restart is needed.' : 'Only an administrator can change these.'} />
       <ul className="divide-y divide-line">
@@ -637,6 +673,7 @@ function Integrations({ items, reload }: { items: any[]; reload: () => void }) {
       </ul>
       {editing && <ConnectionForm item={editing} onClose={() => setEditing(null)} onSaved={() => { setEditing(null); reload(); }} />}
     </Card>
+    </>
   );
 }
 

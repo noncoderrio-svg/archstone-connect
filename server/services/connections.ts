@@ -53,7 +53,7 @@ const FIELDS: Field[] = [
   { key: 'smtp_user', label: 'Username', path: 'smtp.user' },
   { key: 'smtp_pass', label: 'Password', path: 'smtp.pass', secret: true, hint: 'For Gmail, use an app password.' },
   { key: 'smtp_from', label: 'Send from', path: 'smtp.from', placeholder: 'Archstone <crm@yourcompany.com>' },
-  { key: 'claude_key', label: 'API key', path: 'anthropic.key', secret: true, hint: 'From console.anthropic.com. Optional: without it the AI marketing team uses Gemini.' },
+  { key: 'claude_key', label: 'API key', path: 'anthropic.key', secret: true, hint: 'From console.anthropic.com. Choose which AI to use at the top of this page.' },
   { key: 'claude_model', label: 'Model', path: 'anthropic.model', pattern: /^[\w.-]+$/, rule: 'use a model name such as claude-opus-5-5.', hint: 'Leave empty to use claude-opus-5-5.' },
   { key: 'ads_token', label: 'System User access token', path: 'metaAds.token', secret: true, hint: 'From Meta Business Settings, System Users. It needs ads_read and ads_management on your ad account.' },
   { key: 'ads_account', label: 'Ad account ID', path: 'metaAds.accountId', ...DIGITS, hint: 'The number after act_ in Ads Manager.' },

@@ -5,21 +5,19 @@ import { zodOutputFormat } from '@anthropic-ai/sdk/helpers/zod';
 import { z } from 'zod';
 import { HttpError } from '../../auth.ts';
 import { config } from '../../config.ts';
+import { pickAi } from '../aiChoice.ts';
 
 const TIMEOUT_MS = 120_000;
 
 export interface Answer<T> { data: T; provider: 'claude' | 'gemini' | 'simulated'; model: string; simulated: boolean }
 
 /**
- * Which model answers. Claude plans and writes; Gemini researches and analyses. Each stands in
- * for the other when only one key is set. With neither, demo mode shows labelled sample work.
+ * Which model answers. The administrator's AI switch in Settings, Integrations decides for every agent
+ * (Automatic means Claude when its key is set, otherwise Gemini). With no key, demo mode shows labelled sample work.
+ * `prefer` is kept so callers need no change; the switch overrides it.
  */
-export function brain(prefer: 'claude' | 'gemini' = 'claude'): Answer<unknown>['provider'] | 'none' {
-  const has = { claude: Boolean(config.anthropic.key), gemini: Boolean(config.gemini.key) };
-  if (has[prefer]) return prefer;
-  if (has.claude) return 'claude';
-  if (has.gemini) return 'gemini';
-  return config.demoMode ? 'simulated' : 'none';
+export function brain(_prefer: 'claude' | 'gemini' = 'claude', force?: 'claude' | 'gemini'): Answer<unknown>['provider'] | 'none' {
+  return pickAi(force) ?? (config.demoMode ? 'simulated' : 'none');
 }
 
 async function askClaude<T>(system: string, prompt: string, schema: z.ZodType<T>): Promise<T> {
@@ -80,8 +78,8 @@ async function askGemini<T>(system: string, prompt: string, schema: z.ZodType<T>
  * Asks the model for an answer in a fixed shape. `sample` is what demo mode shows
  * when no AI key is set; it is always marked simulated and never used on a live system.
  */
-export async function generate<T>(o: { system: string; prompt: string; schema: z.ZodType<T>; sample: () => T; prefer?: 'claude' | 'gemini' }): Promise<Answer<T>> {
-  const which = brain(o.prefer);
+export async function generate<T>(o: { system: string; prompt: string; schema: z.ZodType<T>; sample: () => T; prefer?: 'claude' | 'gemini'; force?: 'claude' | 'gemini' }): Promise<Answer<T>> {
+  const which = brain(o.prefer, o.force);
   if (which === 'claude') return { data: await askClaude(o.system, o.prompt, o.schema), provider: 'claude', model: config.anthropic.model, simulated: false };
   if (which === 'gemini') return { data: await askGemini(o.system, o.prompt, o.schema), provider: 'gemini', model: config.gemini.model, simulated: false };
   if (which === 'simulated') return { data: o.schema.parse(o.sample()), provider: 'simulated', model: 'sample', simulated: true };

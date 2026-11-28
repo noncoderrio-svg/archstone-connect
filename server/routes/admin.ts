@@ -13,6 +13,7 @@ import { all, db, get, getSetting, nowIso, run, setSetting, tx } from '../db.ts'
 import { alertRules, quietStatus } from '../services/alerts.ts';
 import { writeBackup } from '../services/backup.ts';
 import { connectionList, saveConnection } from '../services/connections.ts';
+import { AI_CHOICES, aiChoice, pickAi } from '../services/aiChoice.ts';
 import { features } from '../services/workplace.ts';
 import { dataDir } from '../services/secrets.ts';
 import { audit, leadScope, subscribe } from '../services/core.ts';
@@ -461,6 +462,19 @@ admin.put('/connections/:key', requirePermission('settings.manage'), (req, res) 
   const changed = saveConnection(key, b.values, b.clear);
   if (changed.length) audit(req, 'connection.update', 'connection', key, changed.join(', '));
   res.json({ ok: true, changed });
+});
+
+// ---------- Which AI the CRM uses ----------
+admin.get('/ai-provider', requirePermission('settings.manage'), (_req, res) => {
+  res.json({ choice: aiChoice(), using: pickAi(), claude: Boolean(config.anthropic.key), gemini: Boolean(config.gemini.key) });
+});
+
+admin.put('/ai-provider', requirePermission('settings.manage'), (req, res) => {
+  if (req.user.role !== 'admin') throw new HttpError(403, 'Only an administrator can choose which AI the CRM uses.');
+  const b = z.object({ choice: z.enum(AI_CHOICES) }).parse(req.body);
+  setSetting('ai_provider', b.choice);
+  audit(req, 'settings.ai_provider', 'settings', 'ai_provider', b.choice);
+  res.json({ ok: true, choice: b.choice, using: pickAi() });
 });
 
 admin.put('/settings', requirePermission('settings.manage'), (req, res) => {

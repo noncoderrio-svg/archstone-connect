@@ -9,6 +9,7 @@ import { ActivityTimeline } from '../components/ActivityTimeline.tsx';
 import { CallHistory } from '../components/CallHistory.tsx';
 import { ConfirmErase, EraseButton } from '../components/Erase.tsx';
 import { openAssistant } from '../components/Assistant.tsx';
+import { RichText } from '../components/RichText.tsx';
 import { LabelButton, LabelChip, useLabels } from '../components/Labels.tsx';
 import { Page } from '../components/Layout.tsx';
 import {
@@ -524,11 +525,11 @@ export default function LeadDetail() {
         <div className="space-y-4 lg:col-span-2">
           <Card>
             <CardHeader title="AI assistant" hint="A short summary from this lead's own history" action={
-              <Button size="sm" busy={ai.busy} disabled={!aiEnabled} onClick={summarize} title={aiEnabled ? undefined : 'Add a Gemini key in the server settings'}><Sparkles size={15} />Summarise</Button>
+              <Button size="sm" busy={ai.busy} disabled={!aiEnabled} onClick={summarize} title={aiEnabled ? undefined : 'Add a Claude or Gemini key in Settings, Integrations'}><Sparkles size={15} />Summarise</Button>
             } />
-            <p className="px-4 pb-3.5 text-sm whitespace-pre-line text-muted">
-              {summary || (aiEnabled ? 'Get a quick overview and the next best action.' : 'AI is off until a Gemini key is added.')}
-            </p>
+            {summary ? <RichText text={summary} className="px-4 pb-3.5 text-sm text-ink" /> : (
+              <p className="px-4 pb-3.5 text-sm text-muted">{aiEnabled ? 'Get a quick overview and the next best action.' : 'AI is off until a Claude or Gemini key is added in Settings, Integrations.'}</p>
+            )}
           </Card>
 
           <Card>

@@ -1,5 +1,6 @@
 import Anthropic from '@anthropic-ai/sdk';
 import { HttpError } from '../auth.ts';
+import { pickAi } from './aiChoice.ts';
 import { config, DEFAULT_GEMINI_MODEL } from '../config.ts';
 
 const AI_TIMEOUT_MS = 45_000;
@@ -36,7 +37,7 @@ async function claude(prompt: string) {
 }
 
 async function gemini(prompt: string) {
-  if (config.anthropic.key) return claude(prompt);
+  if (pickAi() === 'claude') return claude(prompt);
   if (!config.gemini.key) throw new HttpError(503, 'AI is not connected. Add the key in Settings, Integrations to turn it on.');
   const url = `https://generativelanguage.googleapis.com/v1beta/models/${config.gemini.model}:generateContent`;
   let res: Response;
@@ -116,7 +117,12 @@ export async function askAssistant(context: unknown, lead: any | null, question:
   return gemini(
     `<data>${JSON.stringify(context)}</data>\n${lead ? leadContext(lead) : ''}
 You are the Archstone Connect assistant for this staff member. Help with sales, follow-ups, WhatsApp wording and the figures above.
-Be brief and practical. When drafting a customer message, keep it warm and short, and only use facts above.
+How to answer:
+- Answer exactly what was asked, nothing more. No greeting, no repeating the question, no summary of what you are about to do, no closing offer.
+- Keep it short: one to three sentences, or up to five short bullet points when a list really helps. A yes or no question gets a one-line answer.
+- Plain words a salesperson reads on a phone. Use **bold** only for a key figure or name, and bullets only for real lists. No tables, no headings.
+- When drafting a customer message, give only the message itself, warm and short, ready to send, using only the facts above.
+- If something is not in the facts, say in one line that the team will confirm it.
 <data>${past}</data>
 Question: <data>${question}</data>`,
   );
