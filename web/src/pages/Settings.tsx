@@ -344,6 +344,7 @@ function Rules({ initial }: { initial: any }) {
         <input type="checkbox" className="mt-1 accent-[var(--brand)]" checked={f.record_calls} onChange={(e) => setF({ ...f, record_calls: e.target.checked })} />
         <span>Record office line calls<span className="block text-xs text-muted">Customers must be told that calls are recorded, for example by a message at the start of the call.</span></span>
       </label>
+      <div className="mt-3 max-w-xs"><TextField label="Keep call recordings for (days)" hint="0 keeps them for ever. Older recordings are deleted each night." type="number" min="0" value={f.recording_retention_days ?? 0} onChange={(e) => setF({ ...f, recording_retention_days: Number(e.target.value) })} /></div>
       <fieldset className="mt-4">
         <legend className="text-[13px] font-medium">Default payment plan</legend>
         <p className="mb-2 text-xs text-muted">Pre-fills new booking schedules. Percentages should add up to 100.</p>

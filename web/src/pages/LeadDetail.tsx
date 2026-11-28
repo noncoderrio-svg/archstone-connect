@@ -5,6 +5,7 @@ import {
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { BUYER_FIELDS, DISPOSITIONS, DOCUMENT_TYPES, LANGUAGES, LOST_REASONS, STAGES, isManager, isViewOnly, CLOSING_ROLES } from '../../../shared/domain.ts';
+import { CallHistory } from '../components/CallHistory.tsx';
 import { ConfirmErase, EraseButton } from '../components/Erase.tsx';
 import { openAssistant } from '../components/Assistant.tsx';
 import { LabelButton, LabelChip, useLabels } from '../components/Labels.tsx';
@@ -644,23 +645,7 @@ export default function LeadDetail() {
             </Card>
           )}
 
-          {!!calls.length && (
-            <Card>
-              <CardHeader title="Calls" />
-              <ul className="divide-y divide-line">
-                {calls.map((c: any) => (
-                  <li key={c.id} className="px-4 py-2 text-sm">
-                    <span className="flex justify-between gap-2">
-                      <span className="font-medium text-ink capitalize">{c.status}{c.duration_seconds ? `, ${Math.floor(c.duration_seconds / 60)}m ${c.duration_seconds % 60}s` : ''}</span>
-                      {!!c.simulated && <Badge>Simulated</Badge>}
-                    </span>
-                    <span className="text-xs text-muted">{dateTime(c.created_at)} · {c.caller}</span>
-                    {!!c.has_recording && <audio controls preload="none" src={`/api/calls/${c.id}/recording`} className="mt-1 h-8 w-full" />}
-                  </li>
-                ))}
-              </ul>
-            </Card>
-          )}
+          {!readOnly && <CallHistory calls={calls} />}
 
           {!readOnly && <Documents leadId={id} documents={documents} onChange={reload} />}
           <PartnerCard lead={lead} onChange={reload} />

@@ -205,7 +205,10 @@ crm.get('/leads/:id', (req, res) => {
     }),
     project,
     calls: all(
-      `SELECT c.id, c.status, c.duration_seconds, c.simulated, c.created_at, c.recording_url != '' AS has_recording, u.name AS caller
+      `SELECT c.id, c.status, c.duration_seconds, c.simulated, c.created_at, c.recording_url != '' AS has_recording, u.name AS caller,
+         (c.provider_id NOT LIKE 'phone-%' OR c.synced_duration = 1) AS exact,
+         (SELECT r.id FROM call_recordings r WHERE r.call_id = c.id ORDER BY r.id LIMIT 1) AS recording_id,
+         (SELECT r.simulated FROM call_recordings r WHERE r.call_id = c.id ORDER BY r.id LIMIT 1) AS recording_simulated
        FROM calls c JOIN users u ON u.id = c.user_id WHERE c.lead_id = ? ORDER BY c.id DESC LIMIT 20`,
       lead.id,
     ),
@@ -303,7 +306,10 @@ crm.post('/leads/:id/call', (req, res) => {
     markResponded(lead.id);
     // Saving the result releases the agent to the next lead.
     run(
-      `UPDATE calls SET pending = 0, status = 'completed', duration_seconds = ? WHERE lead_id = ? AND user_id = ? AND pending = 1`,
+      `UPDATE calls SET pending = 0,
+         status = CASE WHEN provider_id LIKE 'phone-%' THEN 'completed' ELSE status END,
+         duration_seconds = CASE WHEN provider_id LIKE 'phone-%' AND synced_duration = 0 THEN ? ELSE duration_seconds END
+       WHERE lead_id = ? AND user_id = ? AND pending = 1`,
       body.duration_seconds ?? null, lead.id, req.user.id,
     );
     if (body.disposition === 'Qualified') {

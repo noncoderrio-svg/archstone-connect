@@ -132,7 +132,17 @@ export function loadUser(req: Request): SessionUser | null {
     hashToken(token),
     nowIso(),
   );
-  if (!row || row.status !== 'active') return null;
+  return row ? userFromRow(row) : null;
+}
+
+/** The same person as a browser session would give, for a signed-in phone. Null if the account is not active. */
+export function userById(id: number): SessionUser | null {
+  const row = get<any>('SELECT id, name, email, phone, role, must_change_password, status, totp_enabled, data_scope FROM users WHERE id = ?', id);
+  return row ? userFromRow(row) : null;
+}
+
+function userFromRow(row: any): SessionUser | null {
+  if (row.status !== 'active') return null;
   const project_ids = all<{ project_id: number }>('SELECT project_id FROM user_projects WHERE user_id = ?', row.id).map((r) => r.project_id);
   const { status: _status, totp_enabled, ...user } = row;
   return { ...user, two_factor: Boolean(totp_enabled), project_ids, permissions: permissionsFor(row.id, row.role) };

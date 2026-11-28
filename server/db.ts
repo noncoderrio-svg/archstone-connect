@@ -648,6 +648,47 @@ CREATE TABLE IF NOT EXISTS mkt_reports (
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );
 `);
+db.exec(`
+CREATE TABLE IF NOT EXISTS call_devices (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  device_key TEXT NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  manufacturer TEXT NOT NULL DEFAULT '',
+  model TEXT NOT NULL DEFAULT '',
+  android_version TEXT NOT NULL DEFAULT '',
+  app_version TEXT NOT NULL DEFAULT '',
+  token_hash TEXT NOT NULL UNIQUE,
+  token_expires_at TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'active',
+  registered_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_seen_at TEXT,
+  last_upload_at TEXT,
+  UNIQUE (user_id, device_key)
+);
+CREATE TABLE IF NOT EXISTS call_recordings (
+  id INTEGER PRIMARY KEY,
+  call_id INTEGER REFERENCES calls(id),
+  lead_id INTEGER NOT NULL REFERENCES leads(id),
+  user_id INTEGER REFERENCES users(id),
+  source TEXT NOT NULL,
+  device_id INTEGER REFERENCES call_devices(id),
+  original_filename TEXT NOT NULL DEFAULT '',
+  storage_name TEXT NOT NULL UNIQUE,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  duration_seconds INTEGER,
+  file_hash TEXT NOT NULL UNIQUE,
+  recorded_at TEXT,
+  simulated INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_call_recordings_lead ON call_recordings(lead_id);
+CREATE INDEX IF NOT EXISTS idx_call_recordings_user ON call_recordings(user_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_call_recordings_call ON call_recordings(call_id);
+CREATE INDEX IF NOT EXISTS idx_calls_user_time ON calls(user_id, created_at);
+`);
+addColumn('calls', 'synced_duration', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('site_visits', 'confirmed_at', 'TEXT');
 addColumn('site_visits', 'reschedules', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('site_visits', 'next_step', `TEXT NOT NULL DEFAULT ''`);

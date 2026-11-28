@@ -33,7 +33,7 @@ export const admin = Router();
 const passwordRule = z.string().min(10, 'Use at least 10 characters.').max(128);
 
 /** Checks an authenticator code (each usable once) or a one-time recovery code. */
-function acceptSecondFactor(user: any, code: string) {
+export function acceptSecondFactor(user: any, code: string) {
   if (/^\d{6}$/.test(code)) {
     const step = matchTotp(decryptText(user.totp_secret), code, user.totp_last_step);
     if (step === null) return false;
@@ -383,6 +383,7 @@ const settingKeys = {
   business_hours: { start: 10, end: 19 },
   mask_phone_roles: [] as string[],
   record_calls: false,
+  recording_retention_days: 0,
   payment_plan: [] as { label: string; percent: number }[],
   routing_mode: 'round_robin',
   inactive_alert_days: 3,
@@ -438,6 +439,7 @@ admin.put('/settings', requirePermission('settings.manage'), (req, res) => {
     business_hours: z.object({ start: z.number().int().min(0).max(23), end: z.number().int().min(1).max(24) }),
     mask_phone_roles: z.array(z.enum(ROLES)),
     record_calls: z.boolean(),
+    recording_retention_days: z.number().int().min(0).max(3650).optional(),
     payment_plan: z.array(z.object({ label: z.string().trim().min(2).max(80), percent: z.number().positive().max(100) })).max(40),
     routing_mode: z.enum(['round_robin', 'workload']),
     inactive_alert_days: z.number().int().min(0).max(90),
@@ -449,7 +451,7 @@ admin.put('/settings', requirePermission('settings.manage'), (req, res) => {
     custom_stages: z.array(z.string().trim().min(2).max(40)).max(10),
     enforce_call_updates: z.boolean(),
   }).parse(req.body);
-  for (const [key, value] of Object.entries(b)) setSetting(key, value);
+  for (const [key, value] of Object.entries(b)) if (value !== undefined) setSetting(key, value);
   audit(req, 'settings.update', 'settings');
   res.json({ ok: true });
 });

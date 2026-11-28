@@ -213,6 +213,9 @@ export const PERMISSION_GROUPS = [
       ['payment.followup', 'Log payment follow-ups'],
       ['partner.manage', 'Manage channel partners'],
       ['redevelopment.manage', 'Manage redevelopment deals'],
+      ['recording.listen', 'Listen to call recordings (only on leads they can see)'],
+      ['recording.download', 'Download call recordings'],
+      ['recording.manage', 'Manage call recordings and call sync phones'],
     ],
   },
   {
