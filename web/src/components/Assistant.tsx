@@ -38,7 +38,7 @@ export function Assistant() {
 
   const ask = async (question: string) => {
     if (!question.trim() || busy) return;
-    const history = lines.slice(-8);
+    const history = lines.slice(-8).map((l) => ({ role: l.role, text: l.text.slice(0, 1500) }));
     setLines((l) => [...l, { role: 'user', text: question }]);
     setText('');
     setBusy(true);

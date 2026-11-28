@@ -277,9 +277,11 @@ control.post('/inbox/:leadId/media', async (req, res) => {
 control.post('/ai/assistant', async (req, res) => {
   assertCan(req.user, 'ai.use');
   const b = z.object({
-    question: z.string().trim().min(2).max(1000),
+    question: z.string().trim().min(2, 'Type a question first.').max(4000, 'That question is too long. Keep it under 4,000 characters.'),
     lead_id: z.number().int().nullish(),
-    history: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().max(1500) })).max(8).default([]),
+    // Earlier answers can be long; only the start of each is needed as context, so it is shortened, not refused.
+    history: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().max(50_000).transform((t) => t.slice(0, 1500)) }))
+      .transform((h) => h.slice(-8)).default([]),
   }).parse(req.body);
   const lead = b.lead_id ? visibleLead(req.user, b.lead_id) : null;
   const context = {
