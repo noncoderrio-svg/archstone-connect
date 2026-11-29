@@ -4,7 +4,7 @@ import { randomBytes, createHash } from 'node:crypto';
 import { Router } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { HttpError, requirePermission, verifyPassword } from '../auth.ts';
+import { HttpError, adminTwoFactorRequired, requirePermission, verifyPassword } from '../auth.ts';
 import { config, googleReady } from '../config.ts';
 import { get, run } from '../db.ts';
 import { alertPrefs, quietStatus, saveAlertPrefs } from '../services/alerts.ts';
@@ -25,6 +25,8 @@ account.get('/account', (req, res) => {
   const u = get<any>('SELECT totp_enabled, google_email, recovery_codes FROM users WHERE id = ?', req.user.id)!;
   res.json({
     two_factor: Boolean(u.totp_enabled),
+    /** True when this admin would be blocked if they turned their own two-factor off (the company rule is on). */
+    admin_rule_blocks: req.user.role === 'admin' && !config.demoMode && adminTwoFactorRequired(),
     recovery_left: JSON.parse(u.recovery_codes).length,
     google_available: googleReady(),
     google_connected: isConnected(req.user.id),

@@ -43,6 +43,7 @@ const Marketing = lazyPage(() => import('./pages/Marketing.tsx'));
 const Redevelopment = lazyPage(() => import('./pages/Redevelopment.tsx'));
 const Calls = lazyPage(() => import('./pages/Calls.tsx'));
 const TwoFactorSetup = lazyPage(() => import('./pages/Account.tsx').then((m) => ({ default: m.TwoFactorSetup })));
+const MakeTwoFactorOptional = lazyPage(() => import('./pages/Account.tsx').then((m) => ({ default: m.MakeTwoFactorOptional })));
 
 if (import.meta.env.PROD && 'serviceWorker' in navigator) {
   void navigator.serviceWorker.register('/sw.js');
@@ -80,6 +81,7 @@ function ForcedTwoFactor() {
         <h1 className="text-center font-display text-2xl font-semibold">Protect this account</h1>
         <p className="mt-1 mb-5 text-center text-muted">Admin accounts need two-factor login.</p>
         <Lazy><TwoFactorSetup onDone={refresh} /></Lazy>
+        <Lazy><MakeTwoFactorOptional onDone={refresh} /></Lazy>
         <button className="mt-4 w-full text-sm text-muted" onClick={logout}>Sign out</button>
       </div>
     </div>

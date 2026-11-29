@@ -117,7 +117,11 @@ admin.get('/security/admin-2fa', (req, res) => {
  */
 admin.put('/security/admin-2fa', async (req, res) => {
   if (req.user.role !== 'admin') throw new HttpError(403, 'Only an admin can change this.');
-  const b = z.object({ required: z.boolean(), password: z.string().max(200), code: z.string().trim().max(20).optional() }).parse(req.body);
+  const b = z.object({
+    required: z.boolean(), password: z.string().max(200), code: z.string().trim().max(20).optional(),
+    /** When making it optional: also turn off two-factor on this admin's own account, in the same step. */
+    also_mine: z.boolean().optional(),
+  }).parse(req.body);
   const key = `admin-2fa|${req.user.id}`;
   assertNotLocked(key);
   const u = get<any>('SELECT id, password_hash, totp_enabled, totp_secret, totp_last_step, recovery_codes FROM users WHERE id = ?', req.user.id)!;
@@ -138,7 +142,13 @@ admin.put('/security/admin-2fa', async (req, res) => {
   if (before !== b.required) {
     audit(req, b.required ? 'security.admin_2fa_required_on' : 'security.admin_2fa_required_off', 'setting', 'admin_2fa_required');
   }
-  res.json({ required: b.required });
+  let mineOff = false;
+  if (!b.required && b.also_mine && u.totp_enabled) {
+    run(`UPDATE users SET totp_enabled = 0, totp_secret = '', recovery_codes = '[]' WHERE id = ?`, req.user.id);
+    audit(req, 'auth.2fa_disabled', 'user', req.user.id);
+    mineOff = true;
+  }
+  res.json({ required: b.required, mine_off: mineOff });
 });
 
 admin.post('/auth/logout', (req, res) => {
