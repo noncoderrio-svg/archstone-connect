@@ -7,7 +7,7 @@ import { soundTypeFor } from '../../shared/sounds.ts';
 import { ALERT_DEFAULTS, ROLES, SOURCES, isManager } from '../../shared/domain.ts';
 import {
   assertNotLocked, clearFailures, createSession, destroySession, destroyUserSessions, generatePassword, hashPassword,
-  HttpError, adminNeedsTwoFactor, recordFailure, requirePermission, sessionRemembered, verifyPassword,
+  HttpError, adminNeedsTwoFactor, adminTwoFactorRequired, recordFailure, requirePermission, sessionRemembered, verifyPassword,
 } from '../auth.ts';
 import { config, telephonyLive, whatsappLive } from '../config.ts';
 import { all, db, get, getSetting, nowIso, run, setSetting, tx } from '../db.ts';
@@ -103,6 +103,42 @@ admin.get('/auth/me', (req, res) => {
     mustSetupTwoFactor: adminNeedsTwoFactor(req.user),
     features: features(),
   });
+});
+
+// ---------- Security: whether admins must use two-factor login ----------
+admin.get('/security/admin-2fa', (req, res) => {
+  if (req.user.role !== 'admin') throw new HttpError(403, 'Only an admin can see this.');
+  res.json({ required: adminTwoFactorRequired(), demo: config.demoMode });
+});
+
+/**
+ * Switches the "admins must use two-factor login" rule on or off. Only an admin, and only after their own
+ * password (and their own code, if they use two-factor) is checked again. Every change is in the audit log.
+ */
+admin.put('/security/admin-2fa', async (req, res) => {
+  if (req.user.role !== 'admin') throw new HttpError(403, 'Only an admin can change this.');
+  const b = z.object({ required: z.boolean(), password: z.string().max(200), code: z.string().trim().max(20).optional() }).parse(req.body);
+  const key = `admin-2fa|${req.user.id}`;
+  assertNotLocked(key);
+  const u = get<any>('SELECT id, password_hash, totp_enabled, totp_secret, totp_last_step, recovery_codes FROM users WHERE id = ?', req.user.id)!;
+  if (!(await verifyPassword(b.password, u.password_hash))) {
+    recordFailure(key);
+    throw new HttpError(400, 'Your password is not correct.');
+  }
+  if (u.totp_enabled) {
+    if (!b.code) throw new HttpError(400, 'Enter the code from your authenticator app.');
+    if (!acceptSecondFactor(u, b.code)) {
+      recordFailure(key);
+      throw new HttpError(400, 'That code is not correct.');
+    }
+  }
+  clearFailures(key);
+  const before = adminTwoFactorRequired();
+  setSetting('admin_2fa_required', b.required);
+  if (before !== b.required) {
+    audit(req, b.required ? 'security.admin_2fa_required_on' : 'security.admin_2fa_required_off', 'setting', 'admin_2fa_required');
+  }
+  res.json({ required: b.required });
 });
 
 admin.post('/auth/logout', (req, res) => {

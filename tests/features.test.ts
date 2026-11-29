@@ -195,6 +195,36 @@ test('a live system forces admins to set up two-factor login', async () => {
   }
 });
 
+test('an admin can make two-factor login optional for admins, and switch it back on', async () => {
+  const { get } = await import('../server/db.ts');
+  assert.equal((await users.admin.get('/api/security/admin-2fa')).data.required, true, 'on by default');
+  assert.equal((await users.sales1.get('/api/security/admin-2fa')).status, 403, 'only an admin sees it');
+  assert.equal((await users.sales1.put('/api/security/admin-2fa', { required: false, password: NEW_PASSWORD })).status, 403, 'only an admin changes it');
+  assert.equal((await users.admin.put('/api/security/admin-2fa', { required: false, password: 'wrong' })).status, 400, 'password is checked');
+  assert.equal((await users.admin.get('/api/security/admin-2fa')).data.required, true, 'a wrong password changes nothing');
+
+  assert.equal((await users.admin.put('/api/security/admin-2fa', { required: false, password: NEW_PASSWORD })).status, 200);
+  const off = get<{ n: number }>(`SELECT COUNT(*) n FROM audit_log WHERE action = 'security.admin_2fa_required_off'`)!.n;
+  assert.equal(off, 1, 'switching it off is in the audit log');
+
+  config.demoMode = false;
+  try {
+    assert.equal((await users.admin.get('/api/leads')).status, 200, 'rule off: an admin without two-factor can work');
+    assert.equal((await users.admin.get('/api/auth/me')).data.mustSetupTwoFactor, false);
+  } finally {
+    config.demoMode = true;
+  }
+
+  assert.equal((await users.admin.put('/api/security/admin-2fa', { required: true, password: NEW_PASSWORD })).status, 200);
+  assert.equal(get<{ n: number }>(`SELECT COUNT(*) n FROM audit_log WHERE action = 'security.admin_2fa_required_on'`)!.n, 1);
+  config.demoMode = false;
+  try {
+    assert.equal((await users.admin.get('/api/leads')).status, 403, 'rule back on: blocked again, exactly as before');
+  } finally {
+    config.demoMode = true;
+  }
+});
+
 // ---------- Chatbot ----------
 test('chatbot qualifies a new WhatsApp contact, using only Project Master facts', async () => {
   await inbound('919711111111', 'Hi', 'bot.1');

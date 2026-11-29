@@ -161,8 +161,12 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   next();
 }
 
-/** On a live system, admin accounts cannot work without two-factor login. */
-export const adminNeedsTwoFactor = (user: SessionUser) => !config.demoMode && user.role === 'admin' && !user.two_factor;
+/** Company rule, changed by an admin in Settings, Security. On unless an admin has switched it off. */
+export const adminTwoFactorRequired = () => getSetting<boolean>('admin_2fa_required', true) !== false;
+
+/** On a live system, admin accounts cannot work without two-factor login, unless an admin has switched that rule off. */
+export const adminNeedsTwoFactor = (user: SessionUser) =>
+  !config.demoMode && user.role === 'admin' && !user.two_factor && adminTwoFactorRequired();
 
 export const requirePermission = (action: Action) => (req: Request, _res: Response, next: NextFunction) => {
   assertCan(req.user, action);

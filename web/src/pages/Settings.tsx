@@ -12,13 +12,13 @@ import { api, uploadWithProgress, useApi } from '../lib/api.ts';
 import { dateTime } from '../lib/format.ts';
 import { useAuth } from '../lib/auth.tsx';
 
-const TABS = ['Features', 'Mobile app', 'Rules', 'Calls and AI', 'Alerts', 'Sounds', 'Workflows', 'Labels', 'Reports', 'Integrations', 'Automations', 'Deleted leads', 'Audit log'] as const;
+const TABS = ['Features', 'Mobile app', 'Rules', 'Calls and AI', 'Alerts', 'Sounds', 'Workflows', 'Labels', 'Reports', 'Integrations', 'Automations', 'Security', 'Deleted leads', 'Audit log'] as const;
 
 /** The tabs sit in three groups so the row stays short. Which tabs show is still decided by the same admin check. */
 const TAB_GROUPS: { label: string; tabs: (typeof TABS)[number][] }[] = [
   { label: 'General', tabs: ['Features', 'Mobile app', 'Rules', 'Labels'] },
   { label: 'Alerts and automation', tabs: ['Calls and AI', 'Alerts', 'Sounds', 'Workflows', 'Automations', 'Reports'] },
-  { label: 'Data and security', tabs: ['Integrations', 'Deleted leads', 'Audit log'] },
+  { label: 'Data and security', tabs: ['Integrations', 'Security', 'Deleted leads', 'Audit log'] },
 ];
 
 const TRIGGERS = [{ value: 'lead_created', label: 'A new lead arrives' }, { value: 'stage_changed', label: 'A lead moves to a stage' }, { value: 'lead_idle', label: 'A lead goes quiet' }];
@@ -491,6 +491,49 @@ function ReportSchedule({ settings, runs, onSaved }: { settings: any; runs: any[
         </Card>
       )}
     </div>
+  );
+}
+
+/** Whether admin accounts must use two-factor login. Only an admin sees or changes it, after re-entering their password. */
+function SecuritySettings() {
+  const { user } = useAuth();
+  const { data, reload } = useApi(user?.role === 'admin' ? '/security/admin-2fa' : null);
+  const [want, setWant] = useState<boolean | null>(null);
+  const [f, setF] = useState({ password: '', code: '' });
+  const { busy, run } = useAction();
+  if (user?.role !== 'admin') return <Card className="max-w-3xl p-4 text-sm text-muted">Only an admin can change security settings.</Card>;
+  if (!data) return <Spinner />;
+  const turningOff = want === false;
+  const save = async () => {
+    const r = await run(() => api.put('/security/admin-2fa', { required: want, password: f.password, code: f.code || undefined }),
+      want ? 'Admins must use two-factor login again' : 'Two-factor login is now optional for admins');
+    if (r) { setWant(null); setF({ password: '', code: '' }); void reload(); }
+  };
+  return (
+    <Card tone={data.required ? 'ok' : 'warn'} className="max-w-3xl">
+      <CardHeader tone={data.required ? 'ok' : 'warn'} icon={<ShieldCheck size={16} />} title="Two-factor login for admins"
+        hint={data.required ? 'On: every admin must use a code from their phone to sign in.' : 'Off: each admin chooses on their own Account page.'}
+        action={<Switch label="Require two-factor login for admins" checked={want ?? data.required} onChange={(next) => setWant(next === data.required ? null : next)} />} />
+      <div className="space-y-3 px-4 pb-4">
+        {data.demo && <p className="text-[13px] text-muted">This is the demo copy, where the rule is never enforced. It applies on the live site.</p>}
+        {want !== null && (
+          <>
+            {turningOff
+              ? <Notice>Admin accounts will be protected by a password only. If an admin's password leaks, someone could take over the whole CRM. Turn this off only if you must.</Notice>
+              : <p className="text-[13px] text-muted">Admins without two-factor login will be asked to set it up before they can work.</p>}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <TextField label="Your login password" type="password" autoComplete="current-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
+              {user.two_factor && <TextField label="Code from your authenticator app" inputMode="numeric" autoComplete="one-time-code" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} />}
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Button variant="primary" busy={busy} disabled={!f.password || (user.two_factor && !f.code)} onClick={save}>{turningOff ? 'Yes, make it optional' : 'Turn the rule back on'}</Button>
+              <Button onClick={() => { setWant(null); setF({ password: '', code: '' }); }}>Cancel</Button>
+            </div>
+          </>
+        )}
+        <p className="text-[13px] text-muted">Every change is recorded in the Audit log.</p>
+      </div>
+    </Card>
   );
 }
 
@@ -1147,6 +1190,7 @@ export default function Settings() {
       {current === 'Workflows' && <Workflows />}
       {current === 'Labels' && <LabelSettings />}
       {current === 'Reports' && <ReportSchedule settings={data.settings} runs={data.report_runs} onSaved={reload} />}
+      {current === 'Security' && <SecuritySettings />}
       {current === 'Deleted leads' && <DeletedLeads />}
       {current === 'Integrations' && (
         <div className="space-y-3">
