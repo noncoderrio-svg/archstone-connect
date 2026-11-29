@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { ApiError, api, liveUpdates } from './api.ts';
-import { unregisterDevice } from './device.ts';
+import { listenForCaptures, unregisterDevice } from './device.ts';
 import { clearOfflineData } from './offline.ts';
 import { ACTION_FEATURE, FEATURE_DEFAULTS, effectiveFeatures, type Action, type FeatureKey, type FeatureSwitches, type Role } from '../../../shared/domain.ts';
 
@@ -54,6 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState({ ...EMPTY, ...data, loading: false });
       // In the Android app, follow the admin's screenshot switch. The app starts blocked and stays blocked unless told otherwise.
       window.ArchstoneApp?.setScreenProtection?.(data.screen?.block !== false);
+      if (data.user) listenForCaptures();
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) setState((s) => ({ ...s, user: null, loading: false }));
       else setState((s) => ({ ...s, loading: false }));

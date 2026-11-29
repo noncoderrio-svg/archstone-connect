@@ -1,6 +1,7 @@
 package com.archstone.connect;
 
 import android.Manifest;
+import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.os.Build;
@@ -56,6 +57,54 @@ public class MainActivity extends BridgeActivity {
     private void applyScreenProtection(boolean on) {
         if (on) getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+
+    private Object captureCallback;
+    private java.util.function.Consumer<Integer> recordingCallback;
+
+    @Override
+    public void onStart() {
+        super.onStart();
+        watchCaptures(true);
+    }
+
+    @Override
+    public void onStop() {
+        watchCaptures(false);
+        super.onStop();
+    }
+
+    /**
+     * Android's own signals: a screenshot of this app (Android 14 and later) and a screen recording that shows it
+     * (Android 15 and later). Each is handed to the CRM page, which reports who, where and on which screen.
+     */
+    private void watchCaptures(boolean on) {
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                if (on) {
+                    if (captureCallback == null) captureCallback = (Activity.ScreenCaptureCallback) () -> reportCapture("screenshot");
+                    registerScreenCaptureCallback(getMainExecutor(), (Activity.ScreenCaptureCallback) captureCallback);
+                } else if (captureCallback != null) {
+                    unregisterScreenCaptureCallback((Activity.ScreenCaptureCallback) captureCallback);
+                }
+            }
+            if (Build.VERSION.SDK_INT >= 35) {
+                if (on) {
+                    if (recordingCallback == null) recordingCallback = state -> { if (state == WindowManager.SCREEN_RECORDING_STATE_VISIBLE) reportCapture("recording"); };
+                    int state = getWindowManager().addScreenRecordingCallback(getMainExecutor(), recordingCallback);
+                    if (state == WindowManager.SCREEN_RECORDING_STATE_VISIBLE) reportCapture("recording");
+                } else if (recordingCallback != null) {
+                    getWindowManager().removeScreenRecordingCallback(recordingCallback);
+                }
+            }
+        } catch (RuntimeException e) {
+            // This phone's Android refused the watch. Blocking still works; only the alert is missing.
+        }
+    }
+
+    private void reportCapture(String kind) {
+        String script = "window.archstoneCapture && window.archstoneCapture(" + JSONObject.quote(kind) + ")";
+        getBridge().getWebView().evaluateJavascript(script, null);
     }
 
     @Override

@@ -20,6 +20,7 @@ import { dataDir } from '../services/secrets.ts';
 import { audit, broadcast, leadScope, subscribe } from '../services/core.ts';
 import { clientLabel, loginHistory, recordLogin } from '../services/logins.ts';
 import { screenProtection } from '../services/screen.ts';
+import { captureHistory, reportCapture } from '../services/captures.ts';
 import {
   clearFcmAccount, clearFcmClient, fcmClient, fcmProject, fcmReady, lastPhoneSend, parseGoogleServices, phonesByPerson, saveFcmAccount, saveFcmClient,
 } from '../services/fcm.ts';
@@ -118,13 +119,27 @@ admin.get('/security/screen', (req, res) => {
 
 admin.put('/security/screen', (req, res) => {
   if (req.user.role !== 'admin') throw new HttpError(403, 'Only an admin can change this.');
-  const b = z.object({ block: z.boolean(), watermark: z.boolean() }).parse(req.body);
   const before = screenProtection();
+  const p = z.object({ block: z.boolean(), watermark: z.boolean(), alerts: z.boolean().optional() }).parse(req.body);
+  const b = { block: p.block, watermark: p.watermark, alerts: p.alerts ?? before.alerts };
   setSetting('screen_protection', b);
   if (before.block !== b.block) audit(req, b.block ? 'security.screen_block_on' : 'security.screen_block_off', 'setting', 'screen_protection');
   if (before.watermark !== b.watermark) audit(req, b.watermark ? 'security.watermark_on' : 'security.watermark_off', 'setting', 'screen_protection');
+  if (before.alerts !== b.alerts) audit(req, b.alerts ? 'security.capture_alerts_on' : 'security.capture_alerts_off', 'setting', 'screen_protection');
   broadcast('features'); // every open screen and app picks up the change at once
   res.json(b);
+});
+
+// The CRM Android app saw a screenshot or a screen recording of itself. Any signed-in person's app reports its own.
+admin.post('/security/screen-capture', (req, res) => {
+  const b = z.object({ kind: z.enum(['screenshot', 'recording']), screen: z.string().max(200).default('') }).parse(req.body);
+  const [where, device = ''] = clientLabel(req.get('user-agent')).split(' · ');
+  res.json(reportCapture(req, req.user, b.kind, where, device, b.screen));
+});
+
+admin.get('/security/captures', (req, res) => {
+  if (req.user.role !== 'admin') throw new HttpError(403, 'Only an admin can see screenshot reports.');
+  res.json({ rows: captureHistory() });
 });
 
 // ---------- Security: everyone's sign-in history (admin only; passwords are never stored or shown) ----------

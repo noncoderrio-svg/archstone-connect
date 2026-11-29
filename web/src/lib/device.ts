@@ -5,10 +5,20 @@ declare global {
   interface Window {
     ArchstoneApp?: { pushToken: () => string; takeLink: () => string; configureFirebase?: (json: string) => void; setScreenProtection?: (on: boolean) => void };
     archstoneOpen?: (link: string) => void;
+    /** Called by the Android app when Android reports a screenshot or a screen recording of it. */
+    archstoneCapture?: (kind: string) => void;
   }
 }
 
 export const inAndroidApp = () => Boolean(window.ArchstoneApp);
+
+/** Lets the Android app report screenshots and screen recordings, with the screen they happened on. */
+export function listenForCaptures() {
+  window.archstoneCapture = (kind: string) => {
+    if (kind !== 'screenshot' && kind !== 'recording') return;
+    void api.post('/security/screen-capture', { kind, screen: location.pathname.slice(0, 200) }).catch(() => undefined);
+  };
+}
 
 /** Only paths inside this system may be opened from a notification. */
 export const safeLink = (link: string) => (/^\/(?!\/)/.test(link) ? link : '');

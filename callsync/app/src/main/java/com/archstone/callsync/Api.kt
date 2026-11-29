@@ -50,6 +50,10 @@ class Api(private val server: String, private val token: String? = null) {
 
     fun heartbeat(body: JSONObject) = request("POST", "/api/call-sync/heartbeat", body)
 
+    /** Android reported a screenshot or a screen recording of this app. */
+    fun screenCapture(kind: String, screen: String) =
+        request("POST", "/api/call-sync/screen-capture", JSONObject().put("kind", kind).put("screen", screen))
+
     fun sendCalls(calls: JSONArray, trigger: String) =
         request("POST", "/api/call-sync/calls", JSONObject().put("v", 2).put("trigger", trigger).put("calls", calls))
 

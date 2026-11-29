@@ -16,6 +16,9 @@
         android:maxSdkVersion="32" />
     <!-- Tell the employee when sync has stopped and needs them (Android 13 and later asks first) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Android tells the app when someone screenshots it (Android 14+) or records it (Android 15+), so admins can be alerted. Granted at install, no prompt. -->
+    <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
+    <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
     <!-- Lets the employee allow background sync on phones that stop it to save battery -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 

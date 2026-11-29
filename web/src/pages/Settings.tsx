@@ -502,6 +502,7 @@ function SecuritySettings() {
     <div className="space-y-3">
       <AdminTwoFactorCard />
       <ScreenProtectionCard />
+      <CaptureHistory />
       <LoginHistory />
     </div>
   );
@@ -513,7 +514,7 @@ function ScreenProtectionCard() {
   const { data, reload } = useApi('/security/screen');
   const { busy, run } = useAction();
   if (!data) return <Spinner />;
-  const save = async (next: { block: boolean; watermark: boolean }, message: string) => {
+  const save = async (next: { block: boolean; watermark: boolean; alerts: boolean }, message: string) => {
     if (await run(() => api.put('/security/screen', next), message)) { void reload(); void refresh(); }
   };
   return (
@@ -537,7 +538,44 @@ function ScreenProtectionCard() {
           <Switch label="Watermark on the website" checked={data.watermark} busy={busy}
             onChange={(watermark) => save({ ...data, watermark }, watermark ? 'Watermark is on' : 'Watermark is off')} />
         </div>
+        <div className="flex items-center justify-between gap-3 py-3">
+          <div>
+            <p className="text-sm font-medium text-ink">Alert admins about screenshot attempts</p>
+            <p className="text-[13px] text-muted">The Android apps report who took a screenshot (Android 14 and newer) or started a screen recording (Android 15 and newer), on which phone and screen. Every admin gets a notification. Older phones and browsers cannot report this.</p>
+          </div>
+          <Switch label="Alert admins about screenshot attempts" checked={data.alerts} busy={busy}
+            onChange={(alerts) => save({ ...data, alerts }, alerts ? 'Screenshot alerts are on' : 'Screenshot alerts are off')} />
+        </div>
         <p className="py-2 text-[13px] text-muted">Nothing can stop someone photographing a screen with another phone. Every change here is recorded in the Audit log.</p>
+      </div>
+    </Card>
+  );
+}
+
+/** Screenshots and screen recordings the Android apps reported: who, when, which phone and screen. */
+function CaptureHistory() {
+  const { data } = useApi('/security/captures');
+  return (
+    <Card className="max-w-5xl">
+      <CardHeader icon={<ShieldCheck size={16} />} title="Screenshot attempts" hint="Reported by the Android apps on Android 14 and newer (screenshots) and Android 15 and newer (screen recordings)." />
+      <div className="px-4 pb-4">
+        {!data ? <Spinner /> : !data.rows.length ? <Empty title="No screenshot attempts reported" art="files" /> : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-[13px]">
+              <thead className="text-left text-muted"><tr><th className="py-1.5 pr-3">When</th><th className="pr-3">Person</th><th className="pr-3">What</th><th className="pr-3">App</th><th className="pr-3">Phone</th><th>Screen</th></tr></thead>
+              <tbody className="divide-y divide-line">{data.rows.map((r: any) => (
+                <tr key={r.id}>
+                  <td className="whitespace-nowrap py-1.5 pr-3">{dateTime(r.at)}</td>
+                  <td className="pr-3 font-medium text-ink">{r.name || 'Unknown'}</td>
+                  <td className="pr-3 text-danger-ink">{r.kind === 'screenshot' ? 'Screenshot' : 'Screen recording'}</td>
+                  <td className="pr-3">{r.where}</td>
+                  <td className="pr-3">{r.device || '—'}</td>
+                  <td>{r.screen || '—'}</td>
+                </tr>
+              ))}</tbody>
+            </table>
+          </div>
+        )}
       </div>
     </Card>
   );

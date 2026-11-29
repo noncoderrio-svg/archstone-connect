@@ -21,6 +21,7 @@ import {
 import { signHmac, verifyHmac } from '../services/secrets.ts';
 import { acceptSecondFactor } from './admin.ts';
 import { recordLogin } from '../services/logins.ts';
+import { reportCapture } from '../services/captures.ts';
 
 export const callSync = Router();
 export const recordings = Router();
@@ -198,6 +199,13 @@ callSync.post('/logout', (req: DeviceRequest, res) => {
   run(`UPDATE call_devices SET status = 'signed_out', released_at = ? WHERE id = ?`, nowIso(), req.device!.id);
   recordLogin(req, 'callsync.logout', req.user.id, '');
   res.json({ ok: true });
+});
+
+// The Call Sync app saw a screenshot or a screen recording of itself.
+callSync.post('/screen-capture', (req: DeviceRequest, res) => {
+  const b = z.object({ kind: z.enum(['screenshot', 'recording']), screen: z.string().max(200).default('') }).parse(req.body);
+  const row = req.device!.row ?? {};
+  res.json(reportCapture(req, req.user, b.kind, 'Call Sync app', `${row.manufacturer ?? ''} ${row.model ?? ''}`.trim(), b.screen));
 });
 
 callSync.get('/policy', (req: DeviceRequest, res) => {

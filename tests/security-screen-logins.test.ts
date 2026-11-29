@@ -17,14 +17,14 @@ after(() => h.stop());
 
 test('screenshot protection is on by default, only an admin changes it, the apps follow it, and changes are audited', async () => {
   const { syncPolicy } = await import('../server/services/phoneCalls.ts');
-  assert.deepEqual((await h.call('GET', '/api/auth/me', 'tele')).data.screen, { block: true, watermark: true }, 'on for everyone by default');
+  assert.deepEqual((await h.call('GET', '/api/auth/me', 'tele')).data.screen, { block: true, watermark: true, alerts: true }, 'on for everyone by default');
   assert.equal(syncPolicy().screen_block, true, 'the Call Sync app is told to block');
 
   assert.equal((await h.call('GET', '/api/security/screen', 'tele')).status, 403);
   assert.equal((await h.call('PUT', '/api/security/screen', 'tele', { block: false, watermark: false })).status, 403, 'only an admin');
 
   assert.equal((await h.call('PUT', '/api/security/screen', 'admin', { block: false, watermark: true })).status, 200);
-  assert.deepEqual((await h.call('GET', '/api/auth/me', 'tele')).data.screen, { block: false, watermark: true }, 'everyone follows the switch');
+  assert.deepEqual((await h.call('GET', '/api/auth/me', 'tele')).data.screen, { block: false, watermark: true, alerts: true }, 'everyone follows the switch; alerts keep their setting');
   assert.equal(syncPolicy().screen_block, false, 'the Call Sync app follows it too');
   assert.ok(h.db.get(`SELECT 1 AS x FROM audit_log WHERE action = 'security.screen_block_off'`), 'switching it off is audited');
   assert.ok(!h.db.get(`SELECT 1 AS x FROM audit_log WHERE action LIKE 'security.watermark_%'`), 'an unchanged switch writes nothing');
@@ -68,4 +68,30 @@ test('login history shows every person\'s sign-ins and failures with where and w
   await h.call('POST', '/api/auth/logout', 'tele');
   const after = (await h.call('GET', `/api/security/logins?user=${h.ids.tele}&kind=signout`, 'admin')).data.rows;
   assert.equal(after.length, 1, 'signing out is listed');
+});
+
+test('a screenshot in the Android app alerts every admin with who, phone and screen, once per burst, and only while alerts are on', async () => {
+  await h.addUser('rep', 'telecaller'); // tele signed out in the test before
+  const report = () => fetch(`${h.base}/api/security/screen-capture`, {
+    method: 'POST', headers: { 'Content-Type': 'application/json', 'User-Agent': ANDROID_APP, cookie: h.cookie('rep') },
+    body: JSON.stringify({ kind: 'screenshot', screen: '/leads/42' }),
+  }).then((r) => r.json());
+
+  assert.deepEqual(await report(), { recorded: true });
+  assert.equal((await report()).recorded, false, 'a burst of screenshots is one alert');
+
+  const rows = (await h.call('GET', '/api/security/captures', 'admin')).data.rows;
+  assert.equal(rows[0].name, 'rep');
+  assert.equal(rows[0].kind, 'screenshot');
+  assert.equal(rows[0].where, 'Android app');
+  assert.equal(rows[0].device, 'Android 14');
+  assert.equal(rows[0].screen, '/leads/42');
+  assert.equal((await h.call('GET', '/api/security/captures', 'rep')).status, 403, 'admins only');
+  assert.ok(h.db.get(`SELECT 1 AS x FROM notifications WHERE user_id = ? AND title = 'rep took a screenshot'`, h.ids.admin), 'the admin is notified');
+
+  h.db.run(`DELETE FROM audit_log WHERE action = 'security.screenshot'`); // past the 30-second window
+  await h.call('PUT', '/api/security/screen', 'admin', { block: true, watermark: true, alerts: false });
+  assert.deepEqual(await report(), { recorded: false, reason: 'alerts are switched off' });
+  assert.ok(h.db.get(`SELECT 1 AS x FROM audit_log WHERE action = 'security.capture_alerts_off'`), 'switching alerts off is audited');
+  await h.call('PUT', '/api/security/screen', 'admin', { block: true, watermark: true, alerts: true });
 });

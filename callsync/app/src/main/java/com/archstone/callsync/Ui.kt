@@ -24,7 +24,10 @@ object Ui {
     fun protect(activity: android.app.Activity) {
         val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
         if (Store(activity).policy.screenBlock) activity.window.setFlags(flag, flag) else activity.window.clearFlags(flag)
+        // One watcher for every screen of the app, set up once.
+        if (!watching) { watching = true; activity.application.registerActivityLifecycleCallbacks(CaptureWatch) }
     }
+    private var watching = false
 
     /** Keeps the screen clear of the status bar, the navigation bar and the keyboard. */
     fun fitSystemBars(root: View) {
