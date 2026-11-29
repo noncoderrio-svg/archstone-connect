@@ -220,9 +220,17 @@ test('an admin can make two-factor login optional for admins, and switch it back
   config.demoMode = false;
   try {
     assert.equal((await users.admin.get('/api/leads')).status, 403, 'rule back on: blocked again, exactly as before');
+    // The trap: a blocked admin cannot reach Settings, but can still make two-factor optional from the set-up screen.
+    assert.equal((await users.admin.get('/api/account')).data.admin_rule_blocks, true, 'the account page warns before turning it off');
+    assert.equal((await users.admin.put('/api/security/admin-2fa', { required: false, password: 'wrong' })).status, 400, 'still needs the password');
+    assert.equal((await users.admin.put('/api/security/admin-2fa', { required: false, password: NEW_PASSWORD })).status, 200);
+    assert.equal((await users.admin.get('/api/leads')).status, 200, 'a blocked admin gets back in');
+    assert.equal((await users.admin.get('/api/account')).data.admin_rule_blocks, false);
   } finally {
     config.demoMode = true;
   }
+  // Leave the rule as it started, for the tests after this one.
+  assert.equal((await users.admin.put('/api/security/admin-2fa', { required: true, password: NEW_PASSWORD })).status, 200);
 });
 
 // ---------- Chatbot ----------

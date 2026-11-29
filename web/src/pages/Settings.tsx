@@ -496,18 +496,20 @@ function ReportSchedule({ settings, runs, onSaved }: { settings: any; runs: any[
 
 /** Whether admin accounts must use two-factor login. Only an admin sees or changes it, after re-entering their password. */
 function SecuritySettings() {
-  const { user } = useAuth();
+  const { user, refresh } = useAuth();
   const { data, reload } = useApi(user?.role === 'admin' ? '/security/admin-2fa' : null);
   const [want, setWant] = useState<boolean | null>(null);
   const [f, setF] = useState({ password: '', code: '' });
+  const [alsoMine, setAlsoMine] = useState(true);
   const { busy, run } = useAction();
   if (user?.role !== 'admin') return <Card className="max-w-3xl p-4 text-sm text-muted">Only an admin can change security settings.</Card>;
   if (!data) return <Spinner />;
   const turningOff = want === false;
   const save = async () => {
-    const r = await run(() => api.put('/security/admin-2fa', { required: want, password: f.password, code: f.code || undefined }),
-      want ? 'Admins must use two-factor login again' : 'Two-factor login is now optional for admins');
-    if (r) { setWant(null); setF({ password: '', code: '' }); void reload(); }
+    const mine = !want && user.two_factor && alsoMine;
+    const r = await run(() => api.put('/security/admin-2fa', { required: want, password: f.password, code: f.code || undefined, also_mine: mine }),
+      want ? 'Admins must use two-factor login again' : mine ? 'Two-factor login is optional, and off for your account' : 'Two-factor login is now optional for admins');
+    if (r) { setWant(null); setF({ password: '', code: '' }); void reload(); void refresh(); }
   };
   return (
     <Card tone={data.required ? 'ok' : 'warn'} className="max-w-3xl">
@@ -525,6 +527,12 @@ function SecuritySettings() {
               <TextField label="Your login password" type="password" autoComplete="current-password" value={f.password} onChange={(e) => setF({ ...f, password: e.target.value })} />
               {user.two_factor && <TextField label="Code from your authenticator app" inputMode="numeric" autoComplete="one-time-code" value={f.code} onChange={(e) => setF({ ...f, code: e.target.value })} />}
             </div>
+            {turningOff && user.two_factor && (
+              <label className="flex items-center gap-2 text-sm">
+                <input type="checkbox" checked={alsoMine} onChange={(e) => setAlsoMine(e.target.checked)} />
+                Also turn off two-factor login on my own account, so I'm not asked for a code when I sign in
+              </label>
+            )}
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" busy={busy} disabled={!f.password || (user.two_factor && !f.code)} onClick={save}>{turningOff ? 'Yes, make it optional' : 'Turn the rule back on'}</Button>
               <Button onClick={() => { setWant(null); setF({ password: '', code: '' }); }}>Cancel</Button>

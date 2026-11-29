@@ -28,6 +28,31 @@ function Section({ id, icon, tone = 'brand', title, hint, status, children }: { 
 }
 
 /** Used on the account page, and as a forced step for admins on a live system. */
+/**
+ * Shown to an admin who is blocked because the company rule requires two-factor login: instead of setting it up,
+ * they can make it optional for admins. Their password is checked again, and the change is in the audit log.
+ */
+export function MakeTwoFactorOptional({ onDone }: { onDone: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [password, setPassword] = useState('');
+  const { busy, run } = useAction();
+  if (!open) return <button className="mt-4 w-full text-sm font-medium text-brand-ink underline" onClick={() => setOpen(true)}>Make two-factor optional for admins instead</button>;
+  const save = async () => {
+    if (await run(() => api.put('/security/admin-2fa', { required: false, password }), 'Two-factor login is now optional for admins')) onDone();
+  };
+  return (
+    <Card className="mt-4 space-y-3 p-4 text-left">
+      <Notice>Admin accounts will be protected by a password only. If an admin's password leaks, someone could take over the whole CRM.</Notice>
+      <TextField label="Your login password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
+      <div className="flex flex-wrap gap-2">
+        <Button variant="primary" busy={busy} disabled={!password} onClick={save}>Yes, make it optional</Button>
+        <Button onClick={() => { setOpen(false); setPassword(''); }}>Cancel</Button>
+      </div>
+      <p className="text-[13px] text-muted">You can turn the rule back on in Settings, Data and security, Security.</p>
+    </Card>
+  );
+}
+
 export function TwoFactorSetup({ onDone }: { onDone: () => void }) {
   const [setup, setSetup] = useState<{ secret: string; qr: string } | null>(null);
   const [code, setCode] = useState('');
@@ -279,6 +304,9 @@ export default function Account() {
       </div>
       {disabling && (
         <Modal title="Turn off two-factor login" onClose={() => setDisabling(false)}>
+          {data.admin_rule_blocks && (
+            <div className="mb-3"><Notice>Right now every admin must use two-factor login. If you turn it off, you will be asked to set it up again before you can work. To stop that, first turn off the rule in Settings, Data and security, Security.</Notice></div>
+          )}
           <TextField label="Confirm your password" type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} />
           <div className="mt-3 flex justify-end gap-2"><Button onClick={() => setDisabling(false)}>Cancel</Button><Button variant="danger" busy={busy} onClick={disable}>Turn off</Button></div>
         </Modal>

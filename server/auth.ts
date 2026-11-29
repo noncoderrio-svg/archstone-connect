@@ -155,7 +155,9 @@ export function requireAuth(req: Request, res: Response, next: NextFunction) {
   renewRemembered(req, res);
   const passwordRoute = req.path === '/auth/password' || req.path === '/auth/logout' || req.path === '/auth/me';
   if (user.must_change_password && !passwordRoute) throw new HttpError(403, 'Please set a new password first.');
-  if (adminNeedsTwoFactor(user) && !passwordRoute && !req.path.startsWith('/account')) {
+  // A blocked admin may still reach their account page and the switch that makes two-factor optional for admins.
+  // That switch asks for their password; with it they could equally set up a new authenticator here, so this adds no way in.
+  if (adminNeedsTwoFactor(user) && !passwordRoute && !req.path.startsWith('/account') && req.path !== '/security/admin-2fa') {
     throw new HttpError(403, 'Please set up two-factor login first.');
   }
   next();
