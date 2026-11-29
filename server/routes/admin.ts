@@ -18,7 +18,8 @@ import { AI_CHOICES, aiChoice, pickAi } from '../services/aiChoice.ts';
 import { featureOn, features } from '../services/workplace.ts';
 import { dataDir } from '../services/secrets.ts';
 import { audit, broadcast, leadScope, subscribe } from '../services/core.ts';
-import { clientLabel, loginHistory, recordLogin } from '../services/logins.ts';
+import { clientLabel, loginHistory, recordLogin, recordOpen } from '../services/logins.ts';
+import { RULE_DEFAULTS, RULE_LABELS, listFlags, saveWatchRules, watchRules, type WatchRules } from '../services/watch.ts';
 import { screenProtection } from '../services/screen.ts';
 import { captureHistory, reportCapture } from '../services/captures.ts';
 import {
@@ -99,6 +100,7 @@ publicAuth.get('/meta', (_req, res) => {
 
 // ---------- Session ----------
 admin.get('/auth/me', (req, res) => {
+  recordOpen(req, req.user.id); // "Opened the CRM" in Login history, at most once every 30 minutes per device
   res.json({
     user: req.user,
     demoMode: config.demoMode,
@@ -135,6 +137,59 @@ admin.post('/security/screen-capture', (req, res) => {
   const b = z.object({ kind: z.enum(['screenshot', 'recording']), screen: z.string().max(200).default('') }).parse(req.body);
   const [where, device = ''] = clientLabel(req.get('user-agent')).split(' · ');
   res.json(reportCapture(req, req.user, b.kind, where, device, b.screen));
+});
+
+// ---------- Security alerts: unusual-activity flags (admins only) ----------
+const adminOnly = (req: Request) => { if (req.user.role !== 'admin') throw new HttpError(403, 'Only an admin can see security alerts.'); };
+
+admin.get('/security/flags', (req, res) => {
+  adminOnly(req);
+  const status = (['open', 'reviewed', 'all'] as const).find((s) => s === req.query.status) ?? 'open';
+  res.json(listFlags(status));
+});
+
+admin.post('/security/flags/:id/review', (req, res) => {
+  adminOnly(req);
+  const { note } = z.object({ note: z.string().trim().max(300).default('') }).parse(req.body ?? {});
+  const flag = get<{ id: number; reviewed_at: string | null }>('SELECT id, reviewed_at FROM activity_flags WHERE id = ?', Number(req.params.id));
+  if (!flag) throw new HttpError(404, 'That alert was not found.');
+  run('UPDATE activity_flags SET reviewed_at = COALESCE(reviewed_at, ?), reviewed_by = COALESCE(reviewed_by, ?), review_note = ? WHERE id = ?', nowIso(), req.user.id, note, flag.id);
+  audit(req, 'security.flag_reviewed', 'activity_flag', flag.id, note);
+  broadcast('security');
+  res.json({ ok: true });
+});
+
+admin.post('/security/flags/review-all', (req, res) => {
+  adminOnly(req);
+  const { changes } = run('UPDATE activity_flags SET reviewed_at = ?, reviewed_by = ? WHERE reviewed_at IS NULL', nowIso(), req.user.id);
+  audit(req, 'security.flags_reviewed_all', 'activity_flag', '', `${changes} alerts`);
+  broadcast('security');
+  res.json({ reviewed: changes });
+});
+
+admin.get('/security/rules', (req, res) => {
+  adminOnly(req);
+  res.json({ rules: watchRules(), labels: RULE_LABELS, defaults: RULE_DEFAULTS });
+});
+
+const ruleBody = z.object({
+  failed_logins: z.object({ on: z.boolean(), limit: z.number().int().min(2).max(100), minutes: z.number().int().min(1).max(1440) }),
+  new_device: z.object({ on: z.boolean() }),
+  odd_hours: z.object({ on: z.boolean(), start: z.number().int().min(0).max(23), end: z.number().int().min(0).max(23) }),
+  mass_view: z.object({ on: z.boolean(), limit: z.number().int().min(5).max(5000), minutes: z.number().int().min(1).max(1440) }),
+  bulk_export: z.object({ on: z.boolean(), limit: z.number().int().min(1).max(100), minutes: z.number().int().min(1).max(1440) }),
+  recordings: z.object({ on: z.boolean(), limit: z.number().int().min(2).max(1000), minutes: z.number().int().min(1).max(1440) }),
+  mass_change: z.object({ on: z.boolean(), limit: z.number().int().min(2).max(1000), minutes: z.number().int().min(1).max(1440) }),
+  phone_tamper: z.object({ on: z.boolean() }),
+  screen_capture: z.object({ on: z.boolean() }),
+});
+
+admin.put('/security/rules', (req, res) => {
+  adminOnly(req);
+  const rules = ruleBody.parse(req.body) as WatchRules;
+  saveWatchRules(rules);
+  audit(req, 'security.rules_changed', 'setting', 'activity_watch', JSON.stringify(rules).slice(0, 280));
+  res.json({ rules: watchRules() });
 });
 
 admin.get('/security/captures', (req, res) => {

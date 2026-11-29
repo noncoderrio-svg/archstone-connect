@@ -15,6 +15,7 @@ import { eraseLeadCalls } from '../services/phoneCalls.ts';
 import { featureOn } from '../services/workplace.ts';
 import { inboxNumberSql } from './messaging.ts';
 import { approvalsShownSql } from './sales.ts';
+import { noteLeadOpen, openFlagCount } from '../services/watch.ts';
 
 export const crm = Router();
 
@@ -194,6 +195,7 @@ crm.post('/leads/import', requirePermission('lead.import'), (req, res) => {
 // ---------- Lead 360 ----------
 crm.get('/leads/:id', (req, res) => {
   const lead = visibleLead(req.user, id(req.params.id));
+  noteLeadOpen(req.user.id); // many leads opened quickly is flagged to admins
   // Who opened which customer, at most once per person per lead every 30 minutes.
   if (featureOn('kyc') && !get(`SELECT 1 AS x FROM audit_log WHERE action = 'lead.view' AND actor_id = ? AND entity_id = ? AND created_at > ?`, req.user.id, String(lead.id), minutesFromNow(-30))) {
     audit(req, 'lead.view', 'lead', lead.id);
@@ -523,6 +525,8 @@ crm.get('/followups/summary', (req, res) => {
   res.json({
     ...followUpCounts(req),
     unread: n(`SELECT COUNT(*) n FROM leads l WHERE ${scope.sql} AND l.last_message_at IS NOT NULL AND l.unread_count > 0 ${inboxNumberSql(req.user)}`),
+    // Open security alerts, for the menu badge. Admins only.
+    security_flags: req.user.role === 'admin' ? openFlagCount() : 0,
     approvals: !featureOn('approvals') ? 0
       : n(`SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${scope.sql} ${shown.sql} AND a.status = 'pending'`, ...shown.params),
     visits_today: n(

@@ -1,6 +1,6 @@
 import {
   Check, Palette, Activity, AlarmClock, Award, BadgeCheck, Bell, Building2, CalendarCheck, CalendarDays, ChartColumn, FolderOpen, Handshake, Landmark, LayoutDashboard, LogOut, Megaphone, Menu, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, ReceiptIndianRupee, Route, Search, Settings, Sparkles, Sun, Users, UserCog, Wallet, WifiOff, X,
-  CalendarClock, Ellipsis, UserPlus, ArrowDown, ArrowUp, GripVertical, Pin, PinOff,
+  CalendarClock, Ellipsis, UserPlus, ArrowDown, ArrowUp, GripVertical, Pin, PinOff, ShieldAlert,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -49,6 +49,7 @@ const NAV: NavItem[] = [
   { to: '/calls', label: 'Calls', icon: <PhoneCall size={19} />, group: 'Admin', feature: 'calls', show: ({ can }) => can('calls.monitor') || can('recording.manage') },
   { to: '/team', label: 'Team', icon: <UserCog size={19} />, group: 'Admin', need: 'user.manage' },
   { to: '/workplace', label: 'Duty & Bulletin', icon: <CalendarClock size={19} />, group: 'Admin', show: ({ can, on }) => (on('duty') && can('duty.manage')) || (on('bulletin') && can('bulletin.manage')) },
+  { to: '/security', label: 'Security alerts', icon: <ShieldAlert size={19} />, group: 'Admin', roles: ['admin'] },
   { to: '/settings', label: 'Settings', icon: <Settings size={19} />, group: 'Admin', need: 'settings.manage' },
 ];
 const GROUPS: NavGroup[] = ['Daily work', 'Sales', 'Growth', 'Admin'];
@@ -93,7 +94,7 @@ export function useCanOpen(): (path: string) => boolean {
 }
 
 /** Counts shown on the menu and the phone tab bar. Any field can be missing. */
-type Counts = { overdue?: number; unread?: number; approvals?: number; visits_today?: number } | null;
+type Counts = { overdue?: number; unread?: number; approvals?: number; visits_today?: number; security_flags?: number } | null;
 
 /** Closes a small floating panel when Esc is pressed. */
 function useEscape(open: boolean, close: () => void) {
@@ -253,6 +254,7 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
     '/inbox': { n: counts?.unread ?? 0, cls: 'bg-wa text-white', what: 'unread' },
     '/approvals': { n: can('approval.review') ? counts?.approvals ?? 0 : 0, cls: 'bg-warn-soft text-warn-ink', what: 'waiting' },
     '/visits': { n: counts?.visits_today ?? 0, cls: 'bg-white/15 text-white', what: 'today' },
+    '/security': { n: counts?.security_flags ?? 0, cls: 'bg-danger-solid text-white', what: 'open' },
   };
   const groups = GROUPS.map((g) => [g, items.filter((i) => i.group === g)] as const).filter(([, list]) => list.length);
   const { pathname } = useLocation();
@@ -642,7 +644,7 @@ export function Layout() {
   const pathFeature = featureOfPath(location.pathname);
   const offFeature = pathFeature && !on(pathFeature) ? pathFeature : null;
   // One fetch for the counts on the menu and the phone tab bar.
-  const { data: counts } = useApi('/followups/summary', ['leads', 'notifications', 'inbox', 'approvals', 'visits']);
+  const { data: counts } = useApi('/followups/summary', ['leads', 'notifications', 'inbox', 'approvals', 'visits', 'security']);
   const segment = `/${location.pathname.split('/')[1]}`;
   const pins = usePins(items);
   // Phone tab bar: the first four pins, then More. With no pins, four everyday pages for this role. A page this person cannot open is left out.

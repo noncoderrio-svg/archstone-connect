@@ -87,7 +87,8 @@ test('a screenshot in the Android app alerts every admin with who, phone and scr
   assert.equal(rows[0].device, 'Android 14');
   assert.equal(rows[0].screen, '/leads/42');
   assert.equal((await h.call('GET', '/api/security/captures', 'rep')).status, 403, 'admins only');
-  assert.ok(h.db.get(`SELECT 1 AS x FROM notifications WHERE user_id = ? AND title = 'rep took a screenshot'`, h.ids.admin), 'the admin is notified');
+  assert.ok(h.db.get(`SELECT 1 AS x FROM notifications WHERE user_id = ? AND title = 'Security alert: Screenshot or screen recording'`, h.ids.admin), 'the admin is notified');
+  assert.ok(h.db.get(`SELECT 1 AS x FROM activity_flags WHERE rule = 'screen_capture' AND user_id = ?`, h.ids.rep), 'and it is listed in Security alerts');
 
   h.db.run(`DELETE FROM audit_log WHERE action = 'security.screenshot'`); // past the 30-second window
   await h.call('PUT', '/api/security/screen', 'admin', { block: true, watermark: true, alerts: false });

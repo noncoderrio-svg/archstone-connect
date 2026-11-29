@@ -1,5 +1,5 @@
 import type { Request } from 'express';
-import { all, run } from '../db.ts';
+import { all, get, run } from '../db.ts';
 
 /**
  * Where a sign-in came from, in plain words, from the browser's description of itself:
@@ -25,10 +25,24 @@ export function recordLogin(req: Request, action: string, userId: number | null,
   );
 }
 
+/**
+ * Records that someone opened the CRM (the website or the Android app) while already signed in. Most people stay
+ * signed in, so this is the real record of when they used it. At most once every 30 minutes per person and device.
+ */
+export function recordOpen(req: Request, userId: number) {
+  const detail = clientLabel(req.get('user-agent'));
+  const recent = get(
+    `SELECT 1 AS x FROM audit_log WHERE action = 'auth.open' AND actor_id = ? AND detail = ? AND datetime(created_at) > datetime('now', '-30 minutes')`,
+    userId, detail,
+  );
+  if (!recent) recordLogin(req, 'auth.open', userId, detail);
+}
+
 const SUCCESS = ['auth.login', 'callsync.login'];
+const OPENED = ['auth.open'];
 const FAILED = ['auth.failed', 'auth.2fa_failed', 'callsync.login_failed', 'callsync.login_refused'];
 const SIGNOUT = ['auth.logout', 'callsync.logout'];
-export const LOGIN_ACTIONS = [...SUCCESS, ...FAILED, ...SIGNOUT];
+export const LOGIN_ACTIONS = [...SUCCESS, ...OPENED, ...FAILED, ...SIGNOUT];
 
 /** The email typed in a failed attempt: the start of the detail, before " · ". */
 const EMAIL_SQL = `lower(trim(CASE WHEN instr(a.detail, ' · ') > 0 THEN substr(a.detail, 1, instr(a.detail, ' · ') - 1) ELSE a.detail END))`;
@@ -41,13 +55,13 @@ const BASE = `
   LEFT JOIN users u3 ON a.action IN ('auth.failed', 'callsync.login_failed') AND lower(u3.email) = ${EMAIL_SQL}
   WHERE a.action IN (${LOGIN_ACTIONS.map(() => '?').join(', ')})`;
 
-export interface LoginRow { id: number; at: string; user_id: number | null; name: string; role: string; result: string; kind: 'success' | 'failed' | 'signout'; where: string; device: string; ip: string; typed_email: string }
+export interface LoginRow { id: number; at: string; user_id: number | null; name: string; role: string; result: string; kind: 'success' | 'open' | 'failed' | 'signout'; where: string; device: string; ip: string; typed_email: string }
 
 function present(r: any): LoginRow {
   const parts = String(r.detail ?? '').split(' · ');
-  const kind: LoginRow['kind'] = SUCCESS.includes(r.action) ? 'success' : FAILED.includes(r.action) ? 'failed' : 'signout';
+  const kind: LoginRow['kind'] = SUCCESS.includes(r.action) ? 'success' : OPENED.includes(r.action) ? 'open' : FAILED.includes(r.action) ? 'failed' : 'signout';
   const phoneApp = r.action.startsWith('callsync.');
-  let result = kind === 'success' ? 'Signed in' : kind === 'signout' ? 'Signed out' : 'Wrong email or password';
+  let result = kind === 'success' ? 'Signed in' : kind === 'open' ? 'Opened the CRM' : kind === 'signout' ? 'Signed out' : 'Wrong email or password';
   if (r.action === 'auth.2fa_failed') result = 'Wrong two-factor code';
   if (r.action === 'callsync.login_refused') result = `Refused: ${r.detail}`;
   let where = phoneApp ? 'Call Sync app' : 'Website or app';
@@ -73,6 +87,7 @@ export function loginHistory(q: { user?: number; kind?: string; from?: string; t
   const params: (string | number)[] = [...LOGIN_ACTIONS];
   if (q.user) { where.push('COALESCE(u1.id, u2.id, u3.id) = ?'); params.push(q.user); }
   if (q.kind === 'success') where.push(`a.action IN (${SUCCESS.map((a) => `'${a}'`).join(', ')})`);
+  if (q.kind === 'open') where.push(`a.action IN (${OPENED.map((a) => `'${a}'`).join(', ')})`);
   if (q.kind === 'failed') where.push(`a.action IN (${FAILED.map((a) => `'${a}'`).join(', ')})`);
   if (q.kind === 'signout') where.push(`a.action IN (${SIGNOUT.map((a) => `'${a}'`).join(', ')})`);
   if (q.from) { where.push('datetime(a.created_at) >= datetime(?)'); params.push(q.from); }
@@ -88,10 +103,11 @@ export function loginHistory(q: { user?: number; kind?: string; from?: string; t
   const people = all<any>(
     `SELECT u.id, u.name, u.role, u.status,
        (SELECT MAX(a.created_at) ${BASE} AND COALESCE(u1.id, u2.id, u3.id) = u.id AND a.action IN ('auth.login', 'callsync.login')) AS last_login,
+       (SELECT MAX(a.created_at) ${BASE} AND COALESCE(u1.id, u2.id, u3.id) = u.id AND a.action IN ('auth.login', 'callsync.login', 'auth.open')) AS last_active,
        (SELECT COUNT(*) ${BASE} AND COALESCE(u1.id, u2.id, u3.id) = u.id AND a.action IN ('auth.login', 'callsync.login') AND datetime(a.created_at) >= datetime('now', '-30 days')) AS logins_30d,
        (SELECT COUNT(*) ${BASE} AND COALESCE(u1.id, u2.id, u3.id) = u.id AND a.action IN (${FAILED.map((a) => `'${a}'`).join(', ')}) AND datetime(a.created_at) >= datetime('now', '-30 days')) AS failed_30d
      FROM users u ORDER BY u.status = 'active' DESC, u.name`,
-    ...LOGIN_ACTIONS, ...LOGIN_ACTIONS, ...LOGIN_ACTIONS,
+    ...LOGIN_ACTIONS, ...LOGIN_ACTIONS, ...LOGIN_ACTIONS, ...LOGIN_ACTIONS,
   );
   return { rows, people };
 }

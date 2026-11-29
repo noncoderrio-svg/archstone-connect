@@ -22,6 +22,7 @@ import { signHmac, verifyHmac } from '../services/secrets.ts';
 import { acceptSecondFactor } from './admin.ts';
 import { recordLogin } from '../services/logins.ts';
 import { reportCapture } from '../services/captures.ts';
+import { notePhonePermissions } from '../services/watch.ts';
 
 export const callSync = Router();
 export const recordings = Router();
@@ -266,6 +267,11 @@ callSync.post('/heartbeat', (req: DeviceRequest, res) => {
   put('network', b.network);
   put('dialer_package', b.dialer_package);
   put('dialer_label', b.dialer_label);
+  if (b.permissions) {
+    let before: Record<string, boolean> = {};
+    try { before = JSON.parse(d.row.permissions || '{}'); } catch { /* first report */ }
+    notePhonePermissions(req.user.id, `${d.row.manufacturer ?? ''} ${d.row.model ?? ''}`.trim() || 'Company phone', before, b.permissions as Record<string, boolean>);
+  }
   put('permissions', b.permissions ? JSON.stringify(b.permissions) : undefined);
   put('recording_source', b.recording_source);
   put('recording_folder', b.recording_folder);

@@ -581,7 +581,7 @@ function CaptureHistory() {
   );
 }
 
-const LOGIN_KINDS = [{ value: '', label: 'All results' }, { value: 'success', label: 'Signed in' }, { value: 'failed', label: 'Failed' }, { value: 'signout', label: 'Signed out' }];
+const LOGIN_KINDS = [{ value: '', label: 'All results' }, { value: 'open', label: 'Opened the CRM' }, { value: 'success', label: 'Signed in' }, { value: 'failed', label: 'Failed' }, { value: 'signout', label: 'Signed out' }];
 
 /** Every person's sign-ins: who, when, result, where from, device and network address. Passwords are never stored or shown. */
 function LoginHistory() {
@@ -597,10 +597,11 @@ function LoginHistory() {
           <>
             <div className="overflow-x-auto">
               <table className="w-full text-[13px]">
-                <thead className="text-left text-muted"><tr><th className="py-1.5 pr-3">Person</th><th className="pr-3">Last sign-in</th><th className="pr-3">Sign-ins (30 days)</th><th>Failed (30 days)</th></tr></thead>
+                <thead className="text-left text-muted"><tr><th className="py-1.5 pr-3">Person</th><th className="pr-3">Last active</th><th className="pr-3">Last sign-in</th><th className="pr-3">Sign-ins (30 days)</th><th>Failed (30 days)</th></tr></thead>
                 <tbody className="divide-y divide-line">{data.people.map((p: any) => (
                   <tr key={p.id} className={p.status === 'active' ? '' : 'text-muted'}>
                     <td className="py-1.5 pr-3"><button className="text-left font-medium text-ink hover:underline" onClick={() => setPerson(String(p.id))}>{p.name}</button>{p.status !== 'active' && ' (inactive)'}</td>
+                    <td className="pr-3">{p.last_active ? dateTime(p.last_active) : 'Never'}</td>
                     <td className="pr-3">{p.last_login ? dateTime(p.last_login) : 'Never'}</td>
                     <td className="pr-3 num">{p.logins_30d}</td>
                     <td className={cx('num', p.failed_30d >= 5 && 'font-semibold text-danger-ink')}>{p.failed_30d}{p.failed_30d >= 5 && ' — check this'}</td>

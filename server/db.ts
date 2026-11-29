@@ -945,6 +945,27 @@ addColumn('call_devices', 'call_state_at', 'TEXT');
 
 addColumn('phone_calls', 'callback_task_id', 'INTEGER');
 
+// ---------- Unusual-activity flags (Security alerts). Additive only. ----------
+db.exec(`
+CREATE TABLE IF NOT EXISTS activity_flags (
+  id INTEGER PRIMARY KEY,
+  rule TEXT NOT NULL,
+  severity TEXT NOT NULL DEFAULT 'medium',
+  user_id INTEGER REFERENCES users(id),
+  title TEXT NOT NULL,
+  detail TEXT NOT NULL DEFAULT '',
+  link TEXT NOT NULL DEFAULT '',
+  count INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_at TEXT NOT NULL DEFAULT (datetime('now')),
+  reviewed_at TEXT,
+  reviewed_by INTEGER REFERENCES users(id),
+  review_note TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_activity_flags_open ON activity_flags(reviewed_at, last_at);
+CREATE INDEX IF NOT EXISTS idx_audit_actor_action ON audit_log(actor_id, action, created_at);
+`);
+
 type Row = Record<string, any>;
 type Params = SQLInputValue[];
 

@@ -20,6 +20,7 @@ import { rematchUnmatched } from './phoneCalls.ts';
 import { callAiTick } from './callAi.ts';
 import { purgeOldTrash } from './callTrash.ts';
 import { featureOn } from './workplace.ts';
+import { scanActivity } from './watch.ts';
 
 export function releaseExpiredHolds() {
   const expired = all<any>(`SELECT id FROM units WHERE status = 'Hold' AND hold_until <= ?`, nowIso());
@@ -358,6 +359,7 @@ export async function tick() {
   void syncMetaLeads().catch((e) => console.error('Meta pull failed:', e.message));
   void sendFeedback().catch((e) => console.error('Meta feedback failed:', e.message));
   try { purgeOldRecordings(); } catch (e) { console.error('Recording clean-up failed:', (e as Error).message); }
+  try { scanActivity(); } catch (e) { console.error('Security alert check failed:', (e as Error).message); }
   try { rematchUnmatched(); } catch (e) { console.error('Call re-match failed:', (e as Error).message); }
   try { purgeOldTrash(); } catch (e) { console.error('Call trash clean-up failed:', (e as Error).message); }
   try { checkOfflinePhones(); } catch (e) { console.error('Phone health check failed:', (e as Error).message); }

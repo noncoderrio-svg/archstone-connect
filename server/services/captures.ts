@@ -2,6 +2,7 @@ import type { Request } from 'express';
 import { all, get, run } from '../db.ts';
 import { notify } from './core.ts';
 import { screenProtection } from './screen.ts';
+import { raiseFlag, watchRules } from './watch.ts';
 
 export type CaptureKind = 'screenshot' | 'recording';
 const ACTION: Record<CaptureKind, string> = { screenshot: 'security.screenshot', recording: 'security.screen_recording' };
@@ -22,9 +23,15 @@ export function reportCapture(req: Request, user: { id: number; name: string }, 
   if (recent) return { recorded: false, reason: 'already reported a moment ago' };
   const detail = [where, device, screen].map((s) => s.replace(/ · /g, ' - ').trim().slice(0, 120)).join(' · ');
   run('INSERT INTO audit_log(actor_id, action, entity, entity_id, detail, ip) VALUES(?, ?, ?, ?, ?, ?)', user.id, action, 'user', String(user.id), detail, req.ip ?? '');
-  const what = kind === 'screenshot' ? 'took a screenshot' : 'started a screen recording';
-  for (const a of all<{ id: number }>(`SELECT id FROM users WHERE role = 'admin' AND status = 'active'`)) {
-    notify(a.id, `${user.name} ${what}`, `${where}${device ? `, ${device}` : ''}${screen ? `, on ${screen}` : ''}.`, '/settings?tab=Security', { kind: 'security' });
+  const what = kind === 'screenshot' ? 'Took a screenshot' : 'Started a screen recording';
+  // One flag in Security alerts, which also notifies every admin. With that rule off, a plain notification still goes out.
+  const place = `${where}${device ? `, ${device}` : ''}${screen ? `, on ${screen}` : ''}`;
+  if (watchRules().screen_capture.on) {
+    raiseFlag('screen_capture', user.id, `${what}: ${place}.`);
+  } else {
+    for (const a of all<{ id: number }>(`SELECT id FROM users WHERE role = 'admin' AND status = 'active'`)) {
+      notify(a.id, `${user.name} ${what.toLowerCase()}`, `${place}.`, '/settings?tab=Security', { kind: 'security' });
+    }
   }
   return { recorded: true };
 }
