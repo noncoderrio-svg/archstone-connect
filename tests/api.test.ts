@@ -398,6 +398,29 @@ test('seeded text keeps its rupee sign and arrows intact', async () => {
   assert.ok(timeline.some((a: any) => a.title.includes('→ Future Prospect')));
 });
 
+test('"New leads today" counts India days, the same as the leads list it opens', async () => {
+  const { get, run } = await import('../server/db.ts');
+  const { istDayStart, storedTime } = await import('../server/services/phoneCalls.ts');
+  const start = Date.parse(`${istDayStart().replace(' ', 'T')}Z`); // midnight India time today, as a UTC moment
+  const [a, b] = (await users.admin.get('/api/leads')).data.leads;
+  const original = [a, b].map((l: any) => get<{ c: string }>('SELECT created_at c FROM leads WHERE id = ?', l.id)!.c);
+  try {
+    run('UPDATE leads SET created_at = ? WHERE id = ?', storedTime(start - 60_000), a.id); // 11:59 PM yesterday, India time
+    run('UPDATE leads SET created_at = ? WHERE id = ?', storedTime(start + 60_000), b.id); // 12:01 AM today, India time
+    const dash = (await users.admin.get('/api/dashboard')).data;
+    const range = `created_from=${encodeURIComponent(new Date(start).toISOString())}&created_to=${encodeURIComponent(new Date(start + 86_400_000 - 1).toISOString())}`;
+    const list = (await users.admin.get(`/api/leads?${range}&page_size=500`)).data;
+    assert.equal(dash.stats.newToday, list.total, 'the tile and the list it opens agree');
+    const ids = list.leads.map((l: any) => l.id);
+    assert.ok(ids.includes(b.id), '12:01 AM India time is today');
+    assert.ok(!ids.includes(a.id), '11:59 PM India time yesterday is not today');
+    assert.equal(dash.trend.leads[13], dash.stats.newToday, 'the trend cuts days the same way');
+  } finally {
+    run('UPDATE leads SET created_at = ? WHERE id = ?', original[0], a.id);
+    run('UPDATE leads SET created_at = ? WHERE id = ?', original[1], b.id);
+  }
+});
+
 test('dashboard trend, brief links and menu counts are sent', async () => {
   const dash = (await users.admin.get('/api/dashboard')).data;
   for (const key of ['leads', 'calls', 'visits', 'bookings']) {

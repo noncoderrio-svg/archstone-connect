@@ -22,7 +22,7 @@ import {
   clearFcmAccount, clearFcmClient, fcmClient, fcmProject, fcmReady, lastPhoneSend, parseGoogleServices, phonesByPerson, saveFcmAccount, saveFcmClient,
 } from '../services/fcm.ts';
 import { pushToUser } from '../services/push.ts';
-import { signOutPhones } from '../services/phoneCalls.ts';
+import { istDayStart, signOutPhones, storedTime } from '../services/phoneCalls.ts';
 import { assertManager, teamOf } from '../services/hierarchy.ts';
 import { topTelecallers } from '../services/targets.ts';
 import { clauseSql, leadFilters } from '../services/filters.ts';
@@ -206,8 +206,17 @@ function countsFor(req: Request) {
   return { scope, count };
 }
 
-const dayStart = () => nowIso().slice(0, 10) + ' 00:00:00';
-const monthStart = () => nowIso().slice(0, 8) + '01 00:00:00';
+// The office works on Indian days. Times are stored in UTC, so "today" and "this month" start at midnight
+// India time, written as the matching UTC time. (Cutting by UTC date showed yesterday's leads as "new today"
+// between midnight and 5:30 AM, while the leads list, which uses India time, showed none.)
+const IST_MS = 330 * 60000;
+const dayStart = () => istDayStart();
+const monthStart = () => {
+  const ist = new Date(Date.now() + IST_MS);
+  return storedTime(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - IST_MS);
+};
+/** The India date of a stored UTC time, in SQL. */
+const istDate = (column: string) => `date(${column}, '+330 minutes')`;
 
 admin.get('/dashboard', (req, res) => {
   const { scope, count } = countsFor(req);
@@ -227,8 +236,8 @@ admin.get('/dashboard', (req, res) => {
   const visitsToday = !featureOn('visits') ? [] : all(
     `SELECT v.id, v.lead_id, v.scheduled_at, v.status, l.name AS lead_name, p.name AS project_name, h.name AS host_name
      FROM site_visits v JOIN leads l ON l.id = v.lead_id JOIN projects p ON p.id = v.project_id LEFT JOIN users h ON h.id = v.host_id
-     WHERE ${scope.sql} AND date(v.scheduled_at) = date(?) ORDER BY v.scheduled_at`,
-    ...scope.params, now,
+     WHERE ${scope.sql} AND ${istDate('v.scheduled_at')} = date('now', '+330 minutes') ORDER BY v.scheduled_at`,
+    ...scope.params,
   );
 
   const myTasks = all(
@@ -291,27 +300,29 @@ admin.get('/dashboard', (req, res) => {
       )
     : null;
 
-  // The last 14 days, oldest first and ending today. Days are cut by UTC date, the same way as dayStart().
-  const dayList = Array.from({ length: 14 }, (_, i) => new Date(Date.parse(`${today.slice(0, 10)}T00:00:00Z`) - (13 - i) * 86400000).toISOString().slice(0, 10));
-  const since = `${dayList[0]} 00:00:00`;
+  // The last 14 days, oldest first and ending today. Days are India days, the same way as dayStart().
+  const istNow = new Date(Date.now() + IST_MS);
+  const dayList = Array.from({ length: 14 }, (_, i) =>
+    new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate() - (13 - i))).toISOString().slice(0, 10));
+  const since = istDayStart(-13);
   const perDay = (sql: string, ...p: (string | number)[]) => {
     const found = new Map(all<{ d: string; n: number }>(sql, ...scope.params, ...p).map((r) => [r.d, r.n]));
     return dayList.map((d) => found.get(d) ?? 0);
   };
   const trend = {
-    leads: perDay(`SELECT substr(l.created_at, 1, 10) d, COUNT(*) n FROM leads l WHERE ${scope.sql} AND l.created_at >= ? GROUP BY d`, since),
+    leads: perDay(`SELECT ${istDate('l.created_at')} d, COUNT(*) n FROM leads l WHERE ${scope.sql} AND l.created_at >= ? GROUP BY d`, since),
     calls: perDay(
-      `SELECT substr(a.created_at, 1, 10) d, COUNT(*) n FROM activities a JOIN leads l ON l.id = a.lead_id
+      `SELECT ${istDate('a.created_at')} d, COUNT(*) n FROM activities a JOIN leads l ON l.id = a.lead_id
        WHERE ${scope.sql} AND a.type = 'call' AND a.created_at >= ? ${!isManager(user.role) ? `AND a.actor_id = ${Number(user.id)}` : ''} GROUP BY d`,
       since,
     ),
     visits: perDay(
-      `SELECT substr(v.scheduled_at, 1, 10) d, COUNT(*) n FROM site_visits v JOIN leads l ON l.id = v.lead_id
+      `SELECT ${istDate('v.scheduled_at')} d, COUNT(*) n FROM site_visits v JOIN leads l ON l.id = v.lead_id
        WHERE ${scope.sql} AND v.status != 'Cancelled' AND v.scheduled_at >= ? GROUP BY d`,
       since,
     ),
     bookings: perDay(
-      `SELECT substr(b.created_at, 1, 10) d, COUNT(*) n FROM bookings b JOIN leads l ON l.id = b.lead_id
+      `SELECT ${istDate('b.created_at')} d, COUNT(*) n FROM bookings b JOIN leads l ON l.id = b.lead_id
        WHERE ${scope.sql} AND b.status = 'active' AND b.created_at >= ? GROUP BY d`,
       since,
     ),
