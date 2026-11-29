@@ -144,6 +144,9 @@ class DeviceInfo(private val context: Context) {
             failures.put(item)
         }
         body.put("failures", failures)
+        body.put("selected_sim", store.selectedSim)
+        body.put("sim_slots", org.json.JSONArray(store.seenSims.toList()))
+        body.put("private_numbers_count", store.privateNumbers.size)
         if (store.noticeAckPending) body.put("notice_ack", true)
         return body
     }

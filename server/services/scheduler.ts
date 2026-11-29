@@ -314,6 +314,39 @@ export function backupDatabase() {
   for (const file of old) rmSync(join(folder, file), { force: true });
 }
 
+/** Alerts administrators once when an active company phone that was syncing calls stops checking in past the offline threshold. */
+export function checkOfflinePhones() {
+  if (!featureOn('calls')) return 0;
+  const offlineMins = getSetting<number>('call_offline_minutes', 60);
+  const cutoff = minutesFromNow(-offlineMins);
+  const alerted = getSetting<Record<string, string>>('call_offline_alerted', {});
+  let changed = false;
+  let count = 0;
+
+  const devices = all<any>(
+    `SELECT d.id, d.name, d.model, d.last_seen_at, d.user_id, u.name AS user_name
+     FROM call_devices d JOIN users u ON u.id = d.user_id
+     WHERE d.status = 'active' AND u.status = 'active' AND d.deleted_at IS NULL AND d.last_call_sync_at IS NOT NULL`,
+  );
+  const admins = all<{ id: number }>(`SELECT id FROM users WHERE role = 'admin' AND status = 'active'`);
+  for (const d of devices) {
+    const key = String(d.id);
+    const isOffline = !d.last_seen_at || d.last_seen_at < cutoff;
+    if (!isOffline) {
+      if (alerted[key]) { delete alerted[key]; changed = true; }
+      continue;
+    }
+    if (alerted[key] === d.last_seen_at) continue;
+    alerted[key] = d.last_seen_at || 'never';
+    changed = true;
+    count += 1;
+    const label = `${d.user_name} (${d.name || d.model || 'Phone'}) has not synced for over ${offlineMins} minutes`;
+    for (const a of admins) notify(a.id, 'Employee phone stopped syncing', label, '/calls?tab=phones&health=offline');
+  }
+  if (changed) setSetting('call_offline_alerted', alerted);
+  return count;
+}
+
 export async function tick() {
   releaseExpiredHolds();
   checkResponseSla();
@@ -327,6 +360,7 @@ export async function tick() {
   try { purgeOldRecordings(); } catch (e) { console.error('Recording clean-up failed:', (e as Error).message); }
   try { rematchUnmatched(); } catch (e) { console.error('Call re-match failed:', (e as Error).message); }
   try { purgeOldTrash(); } catch (e) { console.error('Call trash clean-up failed:', (e as Error).message); }
+  try { checkOfflinePhones(); } catch (e) { console.error('Phone health check failed:', (e as Error).message); }
   if (featureOn('calls')) void callAiTick().catch((e) => console.error('Call AI failed:', e.message));
   void marketingTick().catch((e) => console.error('Marketing team failed:', e.message));
   void checkPendingTemplates().catch((e) => console.error('Template status check failed:', e.message));

@@ -156,6 +156,30 @@ class PermissionRows(private val activity: AppCompatActivity, private val onChan
             "Recordings over ${policy.maxUploadMb} MB are not uploaded."
         box.addView(network.root)
 
+        val sims = store.seenSims.toList().sorted()
+        val simRow = row(
+            box, "Dual-SIM selection", true,
+            "Choose whether to sync both SIM cards or only your work SIM card. Calls on an excluded personal SIM never leave this phone.",
+            "Choose SIM to sync",
+            okText = if (store.selectedSim == "all") "Both SIMs synced" else "Only SIM ${store.selectedSim}",
+            neutral = true, alwaysButton = true,
+        ) { chooseSim(sims) }
+        if (sims.isEmpty()) simRow.rowAction.visibility = View.GONE
+
+        val privCount = store.privateNumbers.size
+        val privRow = row(
+            box, "Private numbers (on this phone)", true,
+            "Calls and recordings with these numbers never leave this phone and are never sent to the CRM.",
+            "Add private number",
+            okText = if (privCount == 0) "None added" else "$privCount private number(s) excluded on this phone",
+            neutral = true, alwaysButton = true,
+        ) { promptPrivateNumber() }
+        if (privCount > 0) {
+            privRow.rowSecond.visibility = View.VISIBLE
+            privRow.rowSecond.text = "Clear private numbers"
+            privRow.rowSecond.setOnClickListener { store.privateNumbers = emptySet(); changed() }
+        }
+
         val maker = (info.manufacturer + " " + info.brand).lowercase(Locale.ROOT)
         if (listOf("xiaomi", "redmi", "poco", "vivo", "iqoo", "oppo", "realme", "oneplus").any { maker.contains(it) }) {
             val auto = RowPermissionBinding.inflate(activity.layoutInflater, box, false)
@@ -169,6 +193,37 @@ class PermissionRows(private val activity: AppCompatActivity, private val onChan
             auto.rowAction.setOnClickListener { openAppSettings() }
             box.addView(auto.root)
         }
+    }
+
+    private fun chooseSim(sims: List<String>) {
+        val options = arrayOf("Sync both SIMs") + sims.map { "Only SIM code $it" }.toTypedArray()
+        val values = arrayOf("all") + sims.toTypedArray()
+        MaterialAlertDialogBuilder(activity)
+            .setTitle("Which SIM should sync with the CRM?")
+            .setItems(options) { _, which ->
+                store.selectedSim = values.getOrElse(which) { "all" }
+                changed()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
+    }
+
+    private fun promptPrivateNumber() {
+        val input = android.widget.EditText(activity).apply {
+            hint = "10-digit mobile number"
+            inputType = android.text.InputType.TYPE_CLASS_PHONE
+            val pad = Ui.dp(activity, 16)
+            setPadding(pad, pad, pad, pad)
+        }
+        MaterialAlertDialogBuilder(activity)
+            .setTitle("Add a private number")
+            .setMessage("Calls and recordings with this number will never leave this phone.")
+            .setView(input)
+            .setPositiveButton("Add") { _, _ ->
+                if (store.addPrivateNumber(input.text.toString())) changed()
+            }
+            .setNegativeButton("Cancel", null)
+            .show()
     }
 
     private fun row(

@@ -16,7 +16,7 @@ import { partners } from './routes/partners.ts';
 import { payments } from './routes/payments.ts';
 import { erase } from './routes/erase.ts';
 import { legal } from './routes/legal.ts';
-import { callSync, recordings } from './routes/callSync.ts';
+import { callSync, publicRecordingStream, recordings } from './routes/callSync.ts';
 import { callAppSignInPage, callMonitor } from './routes/callMonitor.ts';
 import { callDelete } from './routes/callDelete.ts';
 import { callAi } from './routes/callAi.ts';
@@ -95,6 +95,8 @@ export function createApp() {
   app.use('/api', rateLimit(1200), publicAuth, publicGoogle);
   // A browser that is not signed in gets a plain "sign in first" page here; everyone else goes on to the normal check.
   app.get('/api/call-app/download', callAppSignInPage);
+  // Signed expiring recording links validate their own HMAC signature, expiry, and user permissions.
+  app.use('/api', rateLimit(600), publicRecordingStream);
   app.use('/public', rateLimit(600), publicMedia, publicBuyer);
   // featureGate: a part switched off in Settings → Features answers 404 here, before any of its routes.
   app.use('/api', requireAuth, featureGate, erase, admin, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, sales, messaging, workplace, mobileApp, sounds, marketing, recordings, callMonitor, callDelete, callAi);

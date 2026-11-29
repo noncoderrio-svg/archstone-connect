@@ -10,7 +10,7 @@ import { all, get, getSetting, minutesFromNow, nowIso, run, tx } from '../db.ts'
 import { audit, broadcast, notify, phoneMasked, visibleLead, workableLead } from '../services/core.ts';
 import { managerChain } from '../services/hierarchy.ts';
 import {
-  callScopeSql, inCallScope, ingestCalls, istDayStart, lastCallMs, monitoringNotice, policyVersion, resolveCallForRecording, storedTime, syncPolicy,
+  callScopeSql, inCallScope, ingestCalls, istDayStart, lastCallMs, monitoringNotice, policyAllowsRecording, policyVersion, resolveCallForRecording, storedTime, syncPolicy,
   type CallIn, type DeviceRef, type Policy,
 } from '../services/phoneCalls.ts';
 import { trashParked, trashRecording } from '../services/callTrash.ts';
@@ -18,10 +18,12 @@ import {
   MAX_RECORDING_BYTES, audioType, fileParked, findByHash, fingerprint, parkRecording, readStored, saveRecording,
   storageFull, storageStats,
 } from '../services/recordings.ts';
+import { signHmac, verifyHmac } from '../services/secrets.ts';
 import { acceptSecondFactor } from './admin.ts';
 
 export const callSync = Router();
 export const recordings = Router();
+export const publicRecordingStream = Router();
 
 const TOKEN_DAYS = 90;
 const MB = 1024 * 1024;
@@ -228,12 +230,17 @@ const heartbeat = z.object({
   last_call_sync_ms: z.number().optional(),
   last_recording_sync_ms: z.number().optional(),
   notice_ack: z.boolean().optional(),
+  selected_sim: cut(40).optional(),
+  sim_slots: z.array(cut(40)).max(4).optional(),
+  private_numbers_count: z.number().int().min(0).max(10000).optional(),
+  call_state: z.enum(['idle', 'ringing', 'offhook']).optional(),
 });
 
 /** The phone reports its health. Stored as the phone said it; nothing here changes what the phone may do. */
 callSync.post('/heartbeat', (req: DeviceRequest, res) => {
   const b = heartbeat.parse(req.body ?? {});
   const d = req.device!;
+  const prevFailed = Number(d.row.queue_failed ?? 0);
   const set: string[] = [];
   const values: (string | number | null)[] = [];
   const put = (column: string, value: string | number | null | undefined) => {
@@ -259,9 +266,28 @@ callSync.post('/heartbeat', (req: DeviceRequest, res) => {
   put('last_failures', b.failures ? JSON.stringify(b.failures.slice(0, 20)) : undefined);
   put('free_storage_mb', b.free_storage_mb);
   put('last_error', b.last_error);
+  put('selected_sim', b.selected_sim);
+  put('sim_slots', b.sim_slots ? JSON.stringify(b.sim_slots) : undefined);
+  put('private_numbers_count', b.private_numbers_count);
+  if (b.call_state !== undefined) {
+    put('call_state', b.call_state);
+    put('call_state_at', nowIso());
+  }
   if (b.notice_ack && !d.row.notice_ack_at) put('notice_ack_at', nowIso());
   put('last_seen_at', nowIso());
   run(`UPDATE call_devices SET ${set.join(', ')} WHERE id = ?`, ...values, d.id);
+
+  // Notify administrators/managers when a phone reports new recording upload failures.
+  if (b.queue?.failed && b.queue.failed > prevFailed) {
+    const label = `${req.user.name} (${d.row.name || d.row.model || 'Phone'}): ${b.queue.failed} failed upload${b.queue.failed === 1 ? '' : 's'}`;
+    const recipients = new Set<number>([
+      ...all<{ id: number }>(`SELECT id FROM users WHERE role = 'admin' AND status = 'active'`).map((u) => u.id),
+      ...managerChain(req.user.id).filter((id) => userById(id)?.permissions.includes('recording.manage')),
+    ]);
+    for (const uid of recipients) {
+      if (uid !== req.user.id) notify(uid, 'Phone recording upload failed', label, '/calls?tab=phones&health=failed');
+    }
+  }
 
   const policy = policyFor(d.id);
   const row = get<any>('SELECT id, status, compat_status, app_version_code FROM call_devices WHERE id = ?', d.id)!;
@@ -333,6 +359,8 @@ const pairedCall = z.object({
   type: z.enum(['outgoing', 'incoming']),
   number: z.string().max(200).nullish(),
   duration_seconds: z.number().int().min(0).max(36000),
+  sim_id: z.string().max(200).optional(),
+  sim_slot: z.string().max(200).optional(),
 });
 const checkBody = z.object({
   v: z.unknown().optional(),
@@ -357,6 +385,8 @@ function unwanted(call: any | null) {
   if (call.dismissed_at) return 'This call was set aside as not a customer call.';
   if (call.deleted_at) return 'This call was deleted in the CRM.';
   if (call.recording_status === 'deleted') return 'A recording of this call was deleted in the CRM.';
+  const policyReason = policyAllowsRecording(call);
+  if (policyReason) return policyReason;
   return '';
 }
 
@@ -635,6 +665,60 @@ function listenable(req: Request, id: number) {
   return row;
 }
 
+const SIGNED_TTL_SECONDS = 900; // 15 minutes
+
+/**
+ * Generates a short-lived, HMAC-SHA256 signed URL for streaming or downloading a recording.
+ * Even with a signed link, the server re-verifies the user's account and permissions on access,
+ * and logs every play or download in the audit log.
+ */
+recordings.post('/call-recordings/:id/signed-url', requirePermission('recording.listen'), (req, res) => {
+  const { download = false } = z.object({ download: z.boolean().optional() }).parse(req.body ?? {});
+  if (download && !req.user.permissions.includes('recording.download')) {
+    throw new HttpError(403, 'You do not have permission to download recordings.');
+  }
+  const row = listenable(req, Number(req.params.id));
+  const expires = Math.floor(Date.now() / 1000) + SIGNED_TTL_SECONDS;
+  const dl = download ? '1' : '0';
+  const sig = signHmac(`rec:${row.id}:${req.user.id}:${expires}:${dl}`);
+  const url = `/api/call-recordings/${row.id}/stream?uid=${req.user.id}&expires=${expires}&dl=${dl}&sig=${sig}`;
+  audit(req, download ? 'recording.signed_download_url' : 'recording.signed_play_url', 'call_recording', row.id, `lead ${row.lead_id}; expires in ${SIGNED_TTL_SECONDS}s`);
+  res.json({ url, token: sig, expires_at: new Date(expires * 1000).toISOString(), expires_in_seconds: SIGNED_TTL_SECONDS });
+});
+
+/**
+ * Streams a recording via a time-limited HMAC-SHA256 signed link.
+ * Mounted before cookie auth so audio players and expiring download links work seamlessly,
+ * while strictly validating signature, expiry, active user status, and lead permissions.
+ */
+publicRecordingStream.get('/call-recordings/:id/stream', (req, res) => {
+  const recId = Number(req.params.id);
+  const uid = Number(req.query.uid);
+  const expires = Number(req.query.expires);
+  const dl = String(req.query.dl ?? '0') === '1' ? '1' : '0';
+  const sig = String(req.query.sig ?? '');
+  if (!Number.isInteger(recId) || recId <= 0 || !Number.isInteger(uid) || uid <= 0 || !Number.isFinite(expires) || !sig) {
+    throw new HttpError(403, 'This recording link is not valid.');
+  }
+  if (expires < Math.floor(Date.now() / 1000)) {
+    throw new HttpError(403, 'This recording link has expired.');
+  }
+  if (!verifyHmac(`rec:${recId}:${uid}:${expires}:${dl}`, sig)) {
+    throw new HttpError(403, 'This recording link is not valid.');
+  }
+  const user = userById(uid);
+  if (!user || !user.permissions.includes('recording.listen')) {
+    throw new HttpError(403, 'You do not have permission to listen to recordings.');
+  }
+  if ((dl === '1' || req.query.download === '1') && !user.permissions.includes('recording.download')) {
+    throw new HttpError(403, 'You do not have permission to download recordings.');
+  }
+  req.user = user;
+  if (dl === '1') req.query.download = '1';
+  const row = listenable(req, recId);
+  stream(req, res, row, readStored(row.storage_name), 'call', { play: 'recording.play', download: 'recording.download', entity: 'call_recording', detail: `lead ${row.lead_id}` });
+});
+
 /**
  * Streams a recording to someone an admin has allowed to listen, and only on leads they can see.
  * Seeking works. Every listen and download is logged.
@@ -726,18 +810,93 @@ const parseJson = <T>(text: string, fallback: T): T => {
 /** File names from a phone's dialer usually hold the customer's number. Long runs of digits are hidden for roles that may not see numbers. */
 export const hideDigits = (text: string) => String(text ?? '').replace(/\d{7,}/g, '\u2022\u2022\u2022\u2022');
 
+export type DeviceHealthStatus =
+  | 'FULLY SUPPORTED'
+  | 'PARTIALLY SUPPORTED'
+  | 'RECORDING UNAVAILABLE'
+  | 'PERMISSION REQUIRED'
+  | 'UPLOAD FAILURE'
+  | 'DEVICE OFFLINE';
+
+function computeHealthAndTroubleshooting(d: any, online: boolean, permissions: Record<string, boolean>): { health_status: DeviceHealthStatus; troubleshooting: string[] } {
+  const steps: string[] = [];
+  const maker = `${d.manufacturer ?? ''} ${d.model ?? ''}`.toLowerCase();
+  const dialer = String(d.dialer_package ?? '').toLowerCase();
+  const hasPerms = Object.keys(permissions).length > 0;
+  const missingCallLog = hasPerms && permissions.call_log === false;
+  const missingAudioAndFolder = hasPerms && permissions.audio === false && permissions.folder === false;
+
+  if (d.status !== 'active' || !online) {
+    steps.push('Open the CRM Call Sync app on the employee phone and check internet connectivity.');
+    if (d.status !== 'active') steps.push(`Device status is "${d.status}". Ask the employee to sign in again.`);
+    if (maker.includes('samsung')) steps.push('Samsung: Settings → Battery → Background usage limits → Never auto sleeping apps → add CRM Call Sync.');
+    else if (maker.includes('xiaomi') || maker.includes('redmi') || maker.includes('poco')) steps.push('Xiaomi/Redmi/POCO: App Info → enable Autostart and set Battery Saver to No restrictions.');
+    else if (maker.includes('vivo') || maker.includes('iqoo')) steps.push('Vivo/iQOO: Settings → Battery → Background power consumption → allow High background power usage for CRM Call Sync.');
+    else if (maker.includes('oppo') || maker.includes('realme') || maker.includes('oneplus')) steps.push('Oppo/Realme/OnePlus: App Info → Battery usage → enable Allow background activity and Auto-launch.');
+    else steps.push('Disable Android battery optimization for CRM Call Sync so background sync is not paused.');
+    return { health_status: 'DEVICE OFFLINE', troubleshooting: steps };
+  }
+
+  if (missingCallLog || missingAudioAndFolder) {
+    if (missingCallLog) steps.push('Allow the Call logs permission inside CRM Call Sync → Permissions and setup.');
+    if (missingAudioAndFolder) steps.push('Allow Music and audio permission, or pick the dialer recordings folder in CRM Call Sync → Permissions and setup.');
+    if (permissions.battery_unrestricted === false) steps.push('Set Battery usage to Unrestricted in Permissions and setup.');
+    return { health_status: 'PERMISSION REQUIRED', troubleshooting: steps };
+  }
+
+  if (Number(d.queue_failed) > 0) {
+    steps.push('Open CRM Call Sync → Diagnostics on the phone and tap Retry failed uploads.');
+    if (d.last_error) steps.push(`Last reported error: ${d.last_error}`);
+    steps.push('Check if Wi-Fi-only upload policy or upload hours are holding back files, or if the file exceeds the size limit.');
+    return { health_status: 'UPLOAD FAILURE', troubleshooting: steps };
+  }
+
+  if (d.compat_status === 'compatible' || (d.compat_status === 'unknown' && hasPerms && permissions.call_log && (permissions.audio || permissions.folder) && (d.recording_source === 'folder' || d.recording_source === 'mediastore'))) {
+    if (permissions.battery_unrestricted === false) steps.push('Tip: Allow Unrestricted battery usage so background sync runs without delay.');
+    if (!steps.length) steps.push('All required permissions and recording storage access are active.');
+    return { health_status: 'FULLY SUPPORTED', troubleshooting: steps };
+  }
+
+  if (d.compat_status === 'partial') {
+    if (dialer.includes('com.google.android.dialer')) {
+      steps.push('This phone uses the Google Phone dialer, which keeps call recordings inside private app storage inaccessible to other apps. Call logs sync normally, but recordings require a phone with a native dialer that saves files to shared storage (e.g., Samsung Indian models).');
+    } else if (maker.includes('samsung')) {
+      steps.push('Samsung Phone app: open Phone → 3 dots → Settings → Record calls → turn on Auto record calls (All calls), and select Internal storage/Recordings/Call.');
+    } else if (maker.includes('xiaomi') || maker.includes('redmi') || maker.includes('poco')) {
+      steps.push('MIUI/HyperOS dialer: open Phone → Settings → Call recording → Record calls automatically, and select MIUI/sound_recorder/call_rec.');
+    } else {
+      steps.push('Calls are syncing, but no test recording reached the CRM. Enable automatic call recording in the native Phone app and run the Setup Wizard test call.');
+    }
+    return { health_status: 'PARTIALLY SUPPORTED', troubleshooting: steps };
+  }
+
+  if (d.compat_status === 'not_compatible') {
+    steps.push('Run the 8-step Setup Wizard inside CRM Call Sync and complete the 10-second test call.');
+    if (dialer.includes('com.google.android.dialer')) {
+      steps.push('Google Phone dialer detected: native recordings are stored privately and cannot be exported automatically.');
+    }
+    return { health_status: 'RECORDING UNAVAILABLE', troubleshooting: steps };
+  }
+
+  steps.push('Setup test has not been completed yet. Open CRM Call Sync on this phone and run the Setup Wizard with a test call.');
+  return { health_status: 'PARTIALLY SUPPORTED', troubleshooting: steps };
+}
+
 export function deviceView(d: any, numbersHidden = false) {
   const since = istDayStart();
   const version = policyVersion();
+  const online = d.status === 'active' && Boolean(d.last_seen_at) && d.last_seen_at >= minutesFromNow(-offlineMinutes());
+  const permissions = parseJson<Record<string, boolean>>(d.permissions, {});
+  const { health_status, troubleshooting } = computeHealthAndTroubleshooting(d, online, permissions);
   return {
     id: d.id, name: d.name, manufacturer: d.manufacturer, model: d.model, android_version: d.android_version, app_version: d.app_version, status: d.status,
     registered_at: d.registered_at, last_seen_at: d.last_seen_at, last_upload_at: d.last_upload_at, user_name: d.user_name,
     uploads: get<{ n: number }>('SELECT COUNT(*) n FROM call_recordings WHERE device_id = ? AND deleted_at IS NULL', d.id)!.n,
     user_id: d.user_id, phone_uid: d.phone_uid,
-    online: d.status === 'active' && Boolean(d.last_seen_at) && d.last_seen_at >= minutesFromNow(-offlineMinutes()),
+    online,
     sdk_int: d.sdk_int, app_version_code: d.app_version_code, dialer_package: d.dialer_package, dialer_label: d.dialer_label,
     battery_percent: d.battery_percent, charging: Boolean(d.charging), network: d.network,
-    permissions: parseJson<Record<string, boolean>>(d.permissions, {}),
+    permissions,
     recording_source: d.recording_source, recording_folder: d.recording_folder,
     queue_calls: d.queue_calls, queue_pending: d.queue_pending, queue_failed: d.queue_failed,
     last_failures: parseJson<{ filename: string; error: string; attempts: number }[]>(d.last_failures, [])
@@ -748,6 +907,13 @@ export function deviceView(d: any, numbersHidden = false) {
     uploads_today: uploadsToday(d.id, since),
     policy_current: d.policy_version_seen >= version,
     assigned_at: d.assigned_at, released_at: d.released_at,
+    selected_sim: d.selected_sim || 'all',
+    sim_slots: parseJson<string[]>(d.sim_slots, []),
+    private_numbers_count: d.private_numbers_count ?? 0,
+    call_state: d.call_state || 'idle',
+    call_state_at: d.call_state_at ?? null,
+    health_status,
+    troubleshooting,
   };
 }
 

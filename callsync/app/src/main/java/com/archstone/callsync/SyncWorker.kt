@@ -74,7 +74,13 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             // The phone's call list for the look-back window. Read once, used for sending and for pairing recordings.
             var policy = store.policy
             val windowStart = now - policy.lookbackDays * DAY
-            val read = finder.calls(windowStart)
+            val rawRead = finder.calls(windowStart)
+            val detectedSims = rawRead.calls.mapNotNull { it.simId.takeIf { s -> s.isNotBlank() } }.toSet()
+            if (detectedSims.isNotEmpty()) store.seenSims = store.seenSims + detectedSims
+            // Filter out calls on an excluded personal SIM or matching an on-device private number so they never leave the phone.
+            val allowedCalls = rawRead.calls.filter { store.allowsSim(it.simId) && !store.isPrivate(it.number) }
+            val privateFiltered = rawRead.calls.size - allowedCalls.size
+            val read = CallRead(allowedCalls, rawRead.skippedTypes)
             // The mark never sits in the future. A call dated ahead of today (the phone's clock was wrong for a while)
             // would otherwise push it there, and every real call after it would be skipped.
             var cursor = store.callCursorMs
@@ -127,12 +133,19 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 
             // 3. Recordings the phone's own dialer saved, that this app is allowed to read.
             val files = finder.recordings(windowStart, store.folderUri)
-            var added = 0; var unpaired = 0; var stillSaving = 0
+            var added = 0; var unpaired = 0; var stillSaving = 0; var policySkipped = 0
+            if (privateFiltered > 0) notes.append("Private SIM or private number calls kept on the phone: $privateFiltered.\n")
             for (rec in files) {
                 if (queue.known(rec.key)) continue
                 if (rec.size <= 0 || rec.modifiedMs > now - 15_000) { stillSaving++; continue }
+                val fileDigits = Finder.digitsOf(rec.name)
+                if (store.isPrivate(fileDigits)) { policySkipped++; continue }
                 val call = if (finder.canReadCalls()) Finder.matchCall(rec, read.calls) else null
                 if (finder.canReadCalls() && call == null) { unpaired++; continue } // not a call recording, or its call is not in the list yet
+                if (call != null && (!policy.allowsRecording(call.type) || !store.allowsSim(call.simId) || store.isPrivate(call.number))) {
+                    policySkipped++
+                    continue
+                }
                 if (!finder.canReadCalls() && rec.source == "mediastore" && !Finder.clearlyCallRecording(rec.folder, rec.name)) continue
                 val full = if (rec.durationMs == null) rec.copy(durationMs = finder.durationOf(rec.uri)) else rec
                 queue.addFound(full, Finder.startOf(full), call)
@@ -322,6 +335,8 @@ object Jobs {
     fun start(context: Context) {
         schedulePeriodic(context)
         CallWatch.ensure(context)
+        // Keeps sync running on phones that freeze background apps (Xiaomi, POCO, Oppo, Vivo, Realme...).
+        SyncService.start(context)
     }
 
     /** The timer: every sync_interval_minutes (15 at least), whenever there is a connection. Android restores it after a restart. */
@@ -389,6 +404,7 @@ object Jobs {
     fun stopAll(context: Context) {
         val wm = WorkManager.getInstance(context)
         listOf(PERIODIC, NOW, FOLLOW, UPLOAD, UPLOAD_LATER, WATCH).forEach { wm.cancelUniqueWork(it) }
+        SyncService.stop(context)
     }
 
     /** The CRM no longer accepts this phone's sign-in: an admin signed it out, switched it off or unlinked it, or the sign-in expired. */

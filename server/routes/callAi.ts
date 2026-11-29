@@ -3,11 +3,14 @@
 // who may work the lead approves it. See docs/CALL-MODULE-PLAN.md section 5.4.
 import { Router, type NextFunction, type Request, type RequestHandler, type Response } from 'express';
 import { z } from 'zod';
-import type { Action } from '../../shared/domain.ts';
+import { CALL_INTEREST, CALL_QUALIFICATIONS, isManager, type Action } from '../../shared/domain.ts';
 import { HttpError, assertCan, requirePermission } from '../auth.ts';
 import { all, get, nowIso, run, tx } from '../db.ts';
 import { audit, broadcast, leadScope, workableLead } from '../services/core.ts';
-import { aiSettings, aiStatus, jobFor, presentJob, recordingFor, requestJob, saveAiSettings, settingsBody, usageToday } from '../services/callAi.ts';
+import {
+  aiSettings, aiStatus, deriveRealEstateIntelligence, jobFor, parseBudgetLakhs, presentJob, recordingFor, requestJob, saveAiSettings, settingsBody, tidyAnalysis, usageToday,
+  type Analysis, type Transcript,
+} from '../services/callAi.ts';
 import { logActivity } from '../services/leads.ts';
 import { sendText } from '../services/whatsapp.ts';
 
@@ -77,6 +80,131 @@ callAi.get('/call-ai/recordings/:id', (req, res) => {
   const canListen = req.user.permissions.includes('recording.listen');
   if (job?.transcript && canListen) noteTranscriptRead(req, rec.id, rec.lead_id);
   res.json({ job: job ? presentJob(job, canListen) : null, status: aiStatus() });
+});
+
+const QUAL_KEYS = CALL_QUALIFICATIONS.map((q) => q[0]) as [(typeof CALL_QUALIFICATIONS)[number][0], ...(typeof CALL_QUALIFICATIONS)[number][0][]];
+const editSummaryBody = z.object({
+  summary: z.string().trim().min(3, 'Enter a summary of at least 3 characters.').max(600),
+  requirement: z.string().trim().max(500).optional(),
+  budget: z.string().trim().max(200).optional(),
+  location_preference: z.string().trim().max(200).optional(),
+  unit_type: z.string().trim().max(200).optional(),
+  purchase_timeline: z.string().trim().max(200).optional(),
+  qualification: z.enum(QUAL_KEYS).optional(),
+  interest_level: z.enum(CALL_INTEREST).optional(),
+});
+
+/**
+ * Allows managers (or staff with recording.manage / calls.monitor) to edit an AI-generated call summary
+ * while preserving the original AI summary and recording who edited it.
+ */
+callAi.patch('/call-ai/recordings/:id', (req, res) => {
+  if (!isManager(req.user.role) && !req.user.permissions.includes('recording.manage') && !req.user.permissions.includes('calls.monitor')) {
+    throw new HttpError(403, 'Only managers can edit AI call summaries.');
+  }
+  const rec = recordingFor(req.user, id(req.params.id));
+  const job = jobFor(rec.id);
+  if (!job || job.status !== 'done' || !job.analysis) throw new HttpError(409, 'This call does not have a finished AI summary to edit.');
+  const b = editSummaryBody.parse(req.body ?? {});
+  const current = parse<Analysis | null>(job.analysis, null);
+  if (!current) throw new HttpError(409, 'This call does not have a valid AI analysis.');
+  const updated = tidyAnalysis({
+    ...current,
+    summary: b.summary,
+    requirement: b.requirement !== undefined ? b.requirement : current.requirement,
+    budget: b.budget !== undefined ? b.budget : current.budget,
+    location_preference: b.location_preference !== undefined ? b.location_preference : current.location_preference,
+    unit_type: b.unit_type !== undefined ? b.unit_type : current.unit_type,
+    purchase_timeline: b.purchase_timeline !== undefined ? b.purchase_timeline : current.purchase_timeline,
+    qualification: b.qualification !== undefined ? b.qualification : current.qualification,
+    interest_level: b.interest_level !== undefined ? b.interest_level : current.interest_level,
+  });
+  const transcript = parse<Transcript | null>(job.transcript, null);
+  const re = deriveRealEstateIntelligence(transcript, updated);
+  const now = nowIso();
+  tx(() => {
+    run(
+      `UPDATE call_ai SET analysis = ?, summary = ?, original_summary = CASE WHEN original_summary = '' THEN ? ELSE original_summary END,
+         qualification = ?, interest_level = ?, edited_by = ?, edited_at = ?, updated_at = ?, real_estate = ?,
+         conversion_probability = ?, agent_score = ?, customer_sentiment = ? WHERE id = ?`,
+      JSON.stringify(updated), updated.summary, job.summary, updated.qualification, updated.interest_level,
+      req.user.id, now, now, JSON.stringify(re), re.conversion_probability, re.agent_performance.score, re.customer_sentiment, job.id,
+    );
+    logActivity(rec.lead_id, 'note', `AI call summary edited by ${req.user.name}`, updated.summary, req.user.id);
+  });
+  audit(req, 'call_ai.edit_summary', 'call_recording', rec.id, `lead ${rec.lead_id}; edited by ${req.user.name}`);
+  broadcast('leads');
+  const fresh = jobFor(rec.id)!;
+  res.json({ ok: true, job: presentJob(fresh, req.user.permissions.includes('recording.listen')) });
+});
+
+/**
+ * Applies reliable real-estate intelligence extracted from the call to the CRM lead record.
+ * By default only fills or updates fields that were clearly extracted in the call.
+ */
+callAi.post('/call-ai/recordings/:id/apply-to-lead', (req, res) => {
+  const { only_empty = false } = z.object({ only_empty: z.boolean().optional() }).parse(req.body ?? {});
+  const rec = recordingFor(req.user, id(req.params.id));
+  const lead = workableLead(req.user, rec.lead_id);
+  const job = jobFor(rec.id);
+  if (!job || job.status !== 'done' || !job.analysis) throw new HttpError(409, 'This call has not been analysed yet.');
+  const analysis = parse<Analysis | null>(job.analysis, null)!;
+  const transcript = parse<Transcript | null>(job.transcript, null);
+  const re = parse<any>(job.real_estate, null) ?? deriveRealEstateIntelligence(transcript, analysis);
+
+  const updates: string[] = [];
+  const params: (string | number | null)[] = [];
+  const changedFields: string[] = [];
+  const put = (col: string, val: string | number | null, currentVal: unknown, label: string) => {
+    if (val === null || val === '') return;
+    if (only_empty && currentVal !== null && currentVal !== '' && currentVal !== 0) return;
+    if (String(currentVal ?? '') === String(val)) return;
+    updates.push(`${col} = ?`);
+    params.push(val);
+    changedFields.push(`${label}: ${val}`);
+  };
+
+  const budgetLakhs = re.budget_lakhs ?? parseBudgetLakhs(analysis.budget);
+  put('budget_lakhs', budgetLakhs, lead.budget_lakhs, 'Budget (Lakhs)');
+  put('configuration', (analysis.unit_type || '').slice(0, 60), lead.configuration, 'Configuration');
+  put('preferred_location', (analysis.location_preference || '').slice(0, 120), lead.preferred_location, 'Location');
+  put('timeline', (analysis.purchase_timeline || re.possession_timeline || '').slice(0, 120), lead.timeline, 'Timeline');
+  if (re.lead_temperature && (!only_empty || !lead.temperature || lead.temperature === 'Cold')) {
+    put('temperature', re.lead_temperature, lead.temperature, 'Temperature');
+  }
+
+  const profile = parse<Record<string, string>>(lead.profile, {});
+  let profileChanged = false;
+  if (re.property_type && (!only_empty || !profile.property_type) && profile.property_type !== re.property_type) {
+    profile.property_type = re.property_type;
+    profileChanged = true;
+    changedFields.push(`Property type: ${re.property_type}`);
+  }
+  if (re.loan_required === 'Yes' && (!only_empty || !profile.funding) && profile.funding !== 'Loan') {
+    profile.funding = 'Loan';
+    profileChanged = true;
+    changedFields.push('Funding: Loan');
+  } else if (re.loan_required === 'No' && (!only_empty || !profile.funding) && profile.funding !== 'Self') {
+    profile.funding = 'Self';
+    profileChanged = true;
+    changedFields.push('Funding: Self');
+  }
+  if (profileChanged) {
+    updates.push('profile = ?');
+    params.push(JSON.stringify(profile));
+  }
+
+  if (updates.length > 0) {
+    updates.push('updated_at = ?');
+    params.push(nowIso());
+    tx(() => {
+      run(`UPDATE leads SET ${updates.join(', ')} WHERE id = ?`, ...params, lead.id);
+      logActivity(lead.id, 'note', 'Lead updated from AI Call Intelligence', changedFields.join(' · '), req.user.id);
+    });
+    audit(req, 'call_ai.apply_to_lead', 'lead', lead.id, `from recording ${rec.id}: ${changedFields.join(', ')}`);
+    broadcast('leads');
+  }
+  res.json({ ok: true, updated_fields: changedFields });
 });
 
 callAi.get('/call-ai/jobs', anyOf('settings.manage', 'recording.manage'), (req, res) => {

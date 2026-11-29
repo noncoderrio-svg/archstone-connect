@@ -5,7 +5,7 @@ import { randomBytes } from 'node:crypto';
 import { DEFAULT_SCOPE, type Role } from '../../shared/domain.ts';
 import { HttpError, type SessionUser } from '../auth.ts';
 import { all, get, getSetting, minutesFromNow, nowIso, run, tx } from '../db.ts';
-import { broadcast, normalizePhone, visibleLead } from './core.ts';
+import { broadcast, normalizePhone, notify, visibleLead } from './core.ts';
 import { teamOf } from './hierarchy.ts';
 import { logActivity, markResponded } from './leads.ts';
 import { applyCallLog, deleteParked, deleteRecording, fileParked, matchPhoneCall, unfileRecording } from './recordings.ts';
@@ -21,16 +21,53 @@ export interface Policy {
   sync_interval_minutes: number;
   lookback_days: number;
   min_app_version_code: number;
+  record_incoming: boolean;
+  record_outgoing: boolean;
+  excluded_user_ids: number[];
+  allowed_teams: string[];
+  allowed_sims: string[];
+  excluded_stages: string[];
+  daily_call_target: number;
+  daily_talk_minutes_target: number;
+  auto_callback_task_on_missed: boolean;
 }
 
 /** Starts as "CRM calls only", exactly what version 1 did, so deploying changes nothing until an admin chooses. */
 export const POLICY_DEFAULTS: Omit<Policy, 'version'> = {
   scope: 'crm_only', upload_network: 'any', max_upload_mb: 60, concurrent_uploads: 1, upload_hours: null,
   sync_interval_minutes: 15, lookback_days: 7, min_app_version_code: 0,
+  record_incoming: true, record_outgoing: true,
+  excluded_user_ids: [], allowed_teams: [], allowed_sims: [], excluded_stages: [],
+  daily_call_target: 50, daily_talk_minutes_target: 120, auto_callback_task_on_missed: false,
 };
 
 export const policyVersion = () => getSetting<number>('call_sync_policy_version', 1);
 export const syncPolicy = (): Policy => ({ ...POLICY_DEFAULTS, ...getSetting<Partial<Policy>>('call_sync_policy', {}), version: policyVersion() });
+
+/**
+ * Checks whether the admin's recording policy allows recording this call.
+ * Returns '' when allowed, or a plain-English reason when the recording must be skipped.
+ */
+export function policyAllowsRecording(call: any, policy: Policy = syncPolicy()): string {
+  if (!call) return '';
+  if (!policy.record_incoming && call.type === 'incoming') return 'Incoming call recordings are switched off by company policy.';
+  if (!policy.record_outgoing && call.type === 'outgoing') return 'Outgoing call recordings are switched off by company policy.';
+  if (Array.isArray(policy.excluded_user_ids) && policy.excluded_user_ids.includes(Number(call.user_id))) {
+    return 'This employee is excluded from call recording by company policy.';
+  }
+  if (Array.isArray(policy.allowed_teams) && policy.allowed_teams.length > 0 && call.user_id) {
+    const u = get<{ team: string }>('SELECT team FROM users WHERE id = ?', call.user_id);
+    if (!u?.team || !policy.allowed_teams.includes(u.team)) return 'This team is not selected for call recording.';
+  }
+  if (Array.isArray(policy.allowed_sims) && policy.allowed_sims.length > 0 && call.sim_id) {
+    if (!policy.allowed_sims.includes(call.sim_id)) return 'This SIM is excluded from call recording.';
+  }
+  if (Array.isArray(policy.excluded_stages) && policy.excluded_stages.length > 0 && call.lead_id) {
+    const l = get<{ stage: string }>('SELECT stage FROM leads WHERE id = ?', call.lead_id);
+    if (l?.stage && policy.excluded_stages.includes(l.stage)) return `Leads in stage "${l.stage}" are excluded from call recording.`;
+  }
+  return '';
+}
 
 /** Shown to the employee on the phone. Fixed text, so nobody can soften it. */
 export const monitoringNotice = (scope: Policy['scope']) => (scope === 'all'
@@ -259,6 +296,41 @@ function claimCrmCall(c: any, callId: number): number | null {
   return callId;
 }
 
+/**
+ * When a missed or rejected call is matched to a lead and the admin's policy has
+ * `auto_callback_task_on_missed` enabled, creates a callback task (if no open callback
+ * task already exists on that lead) and notifies the assigned agent.
+ */
+function maybeCreateMissedCallbackTask(c: any) {
+  if (!c?.lead_id || (c.type !== 'missed' && c.type !== 'rejected') || c.callback_task_id) return;
+  const policy = syncPolicy();
+  if (!policy.auto_callback_task_on_missed) return;
+  // If an answered call already happened after this missed call, no callback task is needed.
+  const returned = get(
+    `SELECT 1 AS x FROM phone_calls WHERE deleted_at IS NULL AND answered = 1 AND lead_id = ? AND started_s > ? LIMIT 1`,
+    c.lead_id, c.started_s,
+  );
+  if (returned) return;
+  const lead = get<{ id: number; name: string; owner_id: number | null }>('SELECT id, name, owner_id FROM leads WHERE id = ? AND deleted_at IS NULL', c.lead_id);
+  if (!lead) return;
+  const ownerId = lead.owner_id ?? c.user_id;
+  const existing = get<{ id: number }>(
+    `SELECT id FROM tasks WHERE lead_id = ? AND completed_at IS NULL AND type IN ('Call', 'Call back') ORDER BY due_at LIMIT 1`,
+    lead.id,
+  );
+  if (existing) {
+    run('UPDATE phone_calls SET callback_task_id = ? WHERE id = ?', existing.id, c.id);
+    return;
+  }
+  const due = minutesFromNow(30);
+  const task = run(
+    `INSERT INTO tasks(lead_id, owner_id, type, due_at, notes) VALUES(?, ?, 'Call back', ?, ?)`,
+    lead.id, ownerId, due, `Auto-created from missed call at ${c.started_at} UTC`,
+  );
+  run('UPDATE phone_calls SET callback_task_id = ? WHERE id = ?', task.id, c.id);
+  notify(ownerId, 'Missed call: callback task created', `${lead.name} (${c.number || 'customer'}) called and was missed`, `/leads/${lead.id}`);
+}
+
 /** Writes a match onto a stored call and does what follows from it. Returns the fresh row. */
 function applyMatch(c: any, m: Match, method?: string, by?: number | null) {
   const callId = m.status === 'matched' && m.call_id ? claimCrmCall(c, m.call_id) : null;
@@ -272,6 +344,7 @@ function applyMatch(c: any, m: Match, method?: string, by?: number | null) {
   if (fresh.match_status === 'matched') {
     fileRecordings(fresh);
     addTimeline(fresh);
+    maybeCreateMissedCallbackTask(fresh);
   }
   return rowById(c.id);
 }
@@ -391,7 +464,7 @@ export interface RecordingMeta {
   started_ms: number;
   duration_seconds?: number | null;
   number?: string | null;
-  call?: { started_ms: number; type: 'outgoing' | 'incoming'; number?: string | null; duration_seconds: number } | null;
+  call?: { started_ms: number; type: 'outgoing' | 'incoming'; number?: string | null; duration_seconds: number; sim_id?: string; sim_slot?: string } | null;
 }
 
 /**
@@ -403,7 +476,7 @@ export function resolveCallForRecording(device: DeviceRef, meta: RecordingMeta):
   if (!Number.isFinite(meta.started_ms)) throw new HttpError(400, 'The call time is not valid.');
   // 1. The phone already paired the file with a row of its call list.
   if (meta.call) {
-    const sent = ingestCalls(device, [{ ...meta.call, origin: 'log' }]);
+    const sent = ingestCalls(device, [{ ...meta.call, sim_id: meta.call.sim_id || meta.call.sim_slot || '', origin: 'log' }]);
     if (sent.rows[0]) return sent.rows[0];
     // "CRM calls only": the phone named the call this file belongs to, and that call was not started
     // from a lead's Call button. The file is not wanted, and it must never land on a Call-button call

@@ -1,5 +1,5 @@
 // The Calls tab: every synced call, with all the filters. Overview cards open this list already filtered.
-import { ArrowDown, ArrowUp, Ban, ChevronsUpDown, Link2, Trash2, Undo2, Unlink } from 'lucide-react';
+import { ArrowDown, ArrowUp, Ban, ChevronsUpDown, Download, Link2, PhoneForwarded, Trash2, Undo2, Unlink } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ActionBar, Badge, Button, Card, Chip, Empty, Menu, Modal, cx, useAction, useCardLink } from '../../components/ui.tsx';
@@ -156,8 +156,9 @@ function CallLi({ c, onDetails, children }: { c: CallRow; onDetails: (id: number
 export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
   const { can } = useAuth();
   const showDismissed = p.get('dismissed') === '1';
+  const toCallBack = p.get('to_call_back') === '1';
   const query = apiQuery(p, {
-    todayDefault: true, keys: ['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match', 'device', 'q'],
+    todayDefault: true, keys: ['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match', 'device', 'to_call_back', 'min_duration', 'q'],
     extra: { dismissed: showDismissed ? '1' : '' }, paged: true,
   });
   const { data, error, loading, reload } = useApi<{ rows: CallRow[]; total: number }>(`/phone-calls?${query}`, ['leads']);
@@ -170,7 +171,7 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
   const canDelete = can('calls.delete');
   const del = useCallDelete(() => { stop(); changed(); });
   const { picked, toggle, setAll, clear } = usePicked(data);
-  const filtered = ['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match', 'device', 'q'].some((k) => p.get(k));
+  const filtered = ['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match', 'device', 'to_call_back', 'min_duration', 'q'].some((k) => p.get(k));
   const when = dateWords(dateChoice(p, true));
 
   const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 } | null>(null);
@@ -185,6 +186,7 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
   const badges = (c: CallRow) => (
     <>
       <MatchBadge call={c} />
+      {c.needs_callback && <Badge tone="red">To call back</Badge>}
       {c.recording_status !== 'none' && <RecordingBadge status={c.recording_status} />}
       {c.recording?.flagged && <Badge tone="red">Flagged</Badge>}
     </>
@@ -207,11 +209,17 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
 
   return (
     <>
-      <CallFilterBar p={p} lookups={lookups} todayDefault show={['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match']}
+      <CallFilterBar p={p} lookups={lookups} todayDefault show={['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match', 'min_duration']}
         shown={data?.total} noun={data?.total === 1 ? 'call' : 'calls'} searchPlaceholder="Number, lead or employee">
+        <Chip pressed={toCallBack} icon={<PhoneForwarded size={13} />} onClick={() => p.set({ to_call_back: toCallBack ? '' : '1' })}>
+          To call back
+        </Chip>
         <Chip pressed={showDismissed} onClick={() => p.set({ dismissed: showDismissed ? '' : '1' })}>
           {showDismissed ? 'Showing set-aside calls too' : 'Show set-aside calls'}
         </Chip>
+        <a href={`/api/call-monitor/export.xlsx?${query}`} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink hover:bg-surface-2">
+          <Download size={14} />Export Excel
+        </a>
       </CallFilterBar>
       <Card>
         {canDelete && data && data.rows.length > 0 && (

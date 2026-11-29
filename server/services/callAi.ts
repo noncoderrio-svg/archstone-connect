@@ -8,7 +8,8 @@ import { CALL_INTEREST, CALL_OBJECTIONS, CALL_QUALIFICATIONS, CALL_TASK_TYPES } 
 import { HttpError, type SessionUser } from '../auth.ts';
 import { config } from '../config.ts';
 import { all, get, getSetting, minutesFromNow, nowIso, run, setSetting, tx } from '../db.ts';
-import { audit, broadcast, workableLead } from './core.ts';
+import { audit, broadcast, notify, workableLead } from './core.ts';
+import { managerChain } from './hierarchy.ts';
 import { brain, generate } from './marketing/llm.ts';
 import { istDayStart } from './phoneCalls.ts';
 import { audioType, readRecording } from './recordings.ts';
@@ -623,20 +624,187 @@ export function presentSuggestion(s: any) {
   };
 }
 
+export interface RealEstateIntelligence {
+  property_type: string;
+  transaction_type: string;
+  budget: string;
+  budget_lakhs: number | null;
+  preferred_location: string;
+  configuration: string;
+  carpet_area: string;
+  possession_timeline: string;
+  buying_timeline: string;
+  loan_required: string;
+  site_visit_interest: string;
+  customer_questions: string[];
+  customer_sentiment: string;
+  lead_temperature: 'Hot' | 'Warm' | 'Cold';
+  conversion_probability: number;
+  agent_performance: {
+    score: number;
+    talk_ratio_agent_percent: number;
+    greeting_and_rapport: string;
+    objection_handling: string;
+    next_step_clarity: string;
+    coaching_note: string;
+  };
+  recommended_next_action: string;
+  follow_up_date: string;
+}
+
+export function parseBudgetLakhs(text: string): number | null {
+  const s = (text || '').toLowerCase().replace(/,/g, '');
+  const cr = /(\d+(?:\.\d+)?)\s*(?:cr|crore|crores)\b/.exec(s);
+  if (cr) {
+    const val = Math.round(Number(cr[1]) * 100 * 10) / 10;
+    return Number.isFinite(val) && val > 0 ? val : null;
+  }
+  const lk = /(\d+(?:\.\d+)?)\s*(?:l|lac|lacs|lakh|lakhs)\b/.exec(s);
+  if (lk) {
+    const val = Math.round(Number(lk[1]) * 10) / 10;
+    return Number.isFinite(val) && val > 0 ? val : null;
+  }
+  return null;
+}
+
+export function deriveRealEstateIntelligence(transcript: Transcript | null, a: Analysis): RealEstateIntelligence {
+  const corpus = [
+    a.summary, a.requirement, a.unit_type, a.budget, a.location_preference, a.purchase_timeline,
+    ...(transcript?.segments.map((s) => s.text) ?? []),
+    transcript?.english ?? '',
+  ].join(' ');
+  const lower = corpus.toLowerCase();
+
+  const property_type = /\b(office|shop|showroom|commercial|retail)\b/.test(lower)
+    ? 'Commercial'
+    : /\b(villa|bungalow|row\s*house)\b/.test(lower)
+      ? 'Villa'
+      : /\b(plot|land|na\s*plot)\b/.test(lower)
+        ? 'Plot'
+        : /\b(redevelopment|sra|society)\b/.test(lower)
+          ? 'Redevelopment'
+          : (a.unit_type || a.requirement ? 'Residential' : '');
+
+  const transaction_type = /\b(rent|rental|lease|pg|tenant)\b/.test(lower)
+    ? 'Rent'
+    : /\b(invest|investment|roi|appreciation|rental\s*yield)\b/.test(lower)
+      ? 'Investment'
+      : (a.requirement || a.unit_type || a.budget ? 'Buy' : '');
+
+  const areaMatch = /(\d{3,5}\s*(?:to|-|–)?\s*\d{0,5}\s*(?:sq\.?\s*ft|sqft|square\s*feet|carpet))/i.exec(corpus);
+  const carpet_area = areaMatch ? areaMatch[1].trim() : '';
+
+  const possMatch = /\b(ready\s*to\s*move|rtmi|immediate\s*possession|under\s*construction|nearing\s*possession|possession\s*(?:in|by)\s*[a-z0-9\s]{2,20})/i.exec(corpus);
+  const possession_timeline = possMatch
+    ? possMatch[1].trim()
+    : a.objections.some((o) => o.type === 'possession_timeline')
+      ? (a.objections.find((o) => o.type === 'possession_timeline')?.detail ?? 'Discussed')
+      : '';
+
+  const hasLoanObj = a.objections.some((o) => o.type === 'loan_issue');
+  const loan_required = hasLoanObj || /\b(home\s*loan|bank\s*loan|loan\s*required|loan\s*approval|emi|sbi|hdfc)\b/.test(lower)
+    ? 'Yes'
+    : /\b(self\s*fund|own\s*funds|no\s*loan|full\s*payment)\b/.test(lower)
+      ? 'No'
+      : '';
+
+  const site_visit_interest = a.follow_up.site_visit_requested
+    ? (a.follow_up.site_visit_when ? `Interested (${a.follow_up.site_visit_when})` : 'Interested')
+    : 'Not requested yet';
+
+  const customerSpokenQuestions = (transcript?.segments ?? [])
+    .filter((s) => s.speaker === 'customer' && (s.text.includes('?') || /\b(kya|kitna|kab|kahan|what|when|how\s*much|price|carpet|rera|possession)\b/i.test(s.text)))
+    .map((s) => s.text.trim())
+    .slice(0, 5);
+  const customer_questions = [...new Set([...(a.follow_up.payment_questions ?? []), ...customerSpokenQuestions])].slice(0, 6);
+
+  const lead_temperature: 'Hot' | 'Warm' | 'Cold' =
+    a.qualification === 'hot' ? 'Hot' : a.qualification === 'warm' || a.qualification === 'follow_up_required' ? 'Warm' : 'Cold';
+
+  const customer_sentiment =
+    a.interest_level === 'high' ? 'Positive'
+    : a.qualification === 'not_interested' || a.interest_level === 'none' ? 'Negative'
+    : a.objections.length >= 2 ? 'Concerned'
+    : 'Neutral';
+
+  let prob = a.qualification === 'hot' ? 78
+    : a.qualification === 'warm' ? 52
+    : a.qualification === 'follow_up_required' ? 40
+    : a.qualification === 'cold' ? 18 : 5;
+  if (a.interest_level === 'high') prob += 10;
+  if (a.follow_up.site_visit_requested) prob += 8;
+  if (a.objections.length > 0) prob -= Math.min(15, a.objections.length * 4);
+  if (a.call_quality.too_short_or_unclear) prob = Math.min(prob, 25);
+  const conversion_probability = Math.max(2, Math.min(96, Math.round(prob)));
+
+  const segs = transcript?.segments ?? [];
+  const agentWords = segs.filter((s) => s.speaker === 'agent').reduce((n, s) => n + s.text.split(/\s+/).length, 0);
+  const custWords = segs.filter((s) => s.speaker === 'customer').reduce((n, s) => n + s.text.split(/\s+/).length, 0);
+  const totalWords = agentWords + custWords;
+  const talkRatio = totalWords > 0 ? Math.round((agentWords / totalWords) * 100) : 50;
+
+  let agentScore = 75;
+  if (a.next_steps.length > 0 || a.follow_up.next_action) agentScore += 10;
+  if (a.follow_up.site_visit_requested || a.follow_up.whatsapp_requested) agentScore += 8;
+  if (a.call_quality.too_short_or_unclear) agentScore -= 20;
+  if (talkRatio > 85) agentScore -= 10;
+  agentScore = Math.max(30, Math.min(98, agentScore));
+
+  const agent_performance = {
+    score: agentScore,
+    talk_ratio_agent_percent: talkRatio,
+    greeting_and_rapport: segs.some((s) => s.speaker === 'agent') ? 'Clear professional introduction' : 'Short or unclear opening',
+    objection_handling: a.objections.length ? `Addressed ${a.objections.length} customer objection${a.objections.length === 1 ? '' : 's'}` : 'No major objections raised',
+    next_step_clarity: a.follow_up.next_action || a.next_steps[0] ? 'Clear next action established' : 'Next step could be firmer',
+    coaching_note: talkRatio > 80
+      ? 'Agent spoke for most of the call; ask more discovery questions about budget and site visit availability.'
+      : !a.follow_up.site_visit_requested && lead_temperature !== 'Cold'
+        ? 'Pitch an in-person site visit with specific weekend/weekday time slots.'
+        : 'Good discovery call; follow up promptly with the requested project details.',
+  };
+
+  return {
+    property_type,
+    transaction_type,
+    budget: a.budget,
+    budget_lakhs: parseBudgetLakhs(a.budget),
+    preferred_location: a.location_preference,
+    configuration: a.unit_type,
+    carpet_area,
+    possession_timeline,
+    buying_timeline: a.purchase_timeline,
+    loan_required,
+    site_visit_interest,
+    customer_questions,
+    customer_sentiment,
+    lead_temperature,
+    conversion_probability,
+    agent_performance,
+    recommended_next_action: a.follow_up.next_action || a.next_steps[0] || '',
+    follow_up_date: a.follow_up.callback_at || a.suggested_tasks[0]?.due_at || '',
+  };
+}
+
 /** One job as the pages get it. The transcript, and the customer's quoted words, only go to people who may listen to recordings. */
 export function presentJob(job: any, canListen: boolean) {
   const transcript = parse<Transcript | null>(job.transcript, null);
   const analysis = parse<Analysis | null>(job.analysis, null);
   const by = job.requested_by ? get<{ name: string }>('SELECT name FROM users WHERE id = ?', job.requested_by) : null;
+  const editor = job.edited_by ? get<{ name: string }>('SELECT name FROM users WHERE id = ?', job.edited_by) : null;
   const suggestions = all<any>(
     `SELECT s.*, u.name AS decided_by_name FROM call_ai_suggestions s LEFT JOIN users u ON u.id = s.decided_by WHERE s.call_ai_id = ? ORDER BY s.id`, job.id,
   );
+  const storedRe = parse<RealEstateIntelligence | null>(job.real_estate, null);
+  const realEstate = analysis ? (storedRe && storedRe.lead_temperature ? storedRe : deriveRealEstateIntelligence(transcript, analysis)) : null;
   return {
     recording_id: job.recording_id as number, lead_id: job.lead_id as number, phone_call_id: (job.phone_call_id ?? null) as number | null,
     status: job.status as string, step: job.step as string, error: job.error as string, attempts: job.attempts as number,
     next_attempt_at: (job.status === 'queued' ? job.next_attempt_at : null) as string | null,
     simulated: Boolean(job.simulated), audio_seconds: job.audio_seconds as number,
     requested_by_name: by?.name ?? null, created_at: job.created_at as string, updated_at: job.updated_at as string, completed_at: job.completed_at as string | null,
+    edited_by_name: editor?.name ?? null,
+    edited_at: (job.edited_at ?? null) as string | null,
+    original_summary: (job.original_summary ?? '') as string,
     providers: {
       transcribe: { provider: job.transcribe_provider as string, model: job.transcribe_model as string },
       analyse: { provider: job.analyse_provider as string, model: job.analyse_model as string },
@@ -644,6 +812,7 @@ export function presentJob(job: any, canListen: boolean) {
     has_transcript: Boolean(transcript),
     transcript: canListen ? transcript : null,
     analysis: analysis && !canListen ? { ...analysis, objections: analysis.objections.map((o) => ({ ...o, quote: '' })) } : analysis,
+    real_estate: realEstate,
     suggestions: suggestions.map(presentSuggestion),
   };
 }
@@ -683,13 +852,16 @@ function storeAnalysis(jobId: number, result: AnalyseResult, s: AiSettings) {
   const a = tidyAnalysis(result.analysis);
   const simulated = result.simulated ? 1 : 0;
   return tx(() => {
-    const job = get<any>('SELECT id, lead_id, simulated, deleted_at FROM call_ai WHERE id = ?', jobId);
+    const job = get<any>('SELECT id, lead_id, transcript, simulated, deleted_at FROM call_ai WHERE id = ?', jobId);
     if (!job || job.deleted_at) return false; // The recording was deleted or moved while the AI was working.
+    const transcript = parse<Transcript | null>(job.transcript, null);
+    const re = deriveRealEstateIntelligence(transcript, a);
     touch(
       job.id,
-      `status = 'done', error = '', next_attempt_at = NULL, analysis = ?, summary = ?, qualification = ?, interest_level = ?, objections = ?, analyse_provider = ?, analyse_model = ?, simulated = ?, completed_at = ?`,
-      JSON.stringify(a), a.summary, a.qualification, a.interest_level, JSON.stringify([...new Set(a.objections.map((o) => o.type))]),
+      `status = 'done', error = '', next_attempt_at = NULL, analysis = ?, summary = ?, original_summary = ?, qualification = ?, interest_level = ?, objections = ?, analyse_provider = ?, analyse_model = ?, simulated = ?, completed_at = ?, edited_by = NULL, edited_at = NULL, real_estate = ?, conversion_probability = ?, agent_score = ?, customer_sentiment = ?`,
+      JSON.stringify(a), a.summary, a.summary, a.qualification, a.interest_level, JSON.stringify([...new Set(a.objections.map((o) => o.type))]),
       result.provider, result.model, simulated || job.simulated ? 1 : 0, nowIso(),
+      JSON.stringify(re), re.conversion_probability, re.agent_performance.score, re.customer_sentiment,
     );
     const suggest = (kind: 'task' | 'whatsapp', payload: object) =>
       run('INSERT INTO call_ai_suggestions(call_ai_id, lead_id, kind, payload) VALUES(?, ?, ?, ?)', job.id, job.lead_id, kind, JSON.stringify(payload));
@@ -697,6 +869,16 @@ function storeAnalysis(jobId: number, result: AnalyseResult, s: AiSettings) {
     if (s.whatsapp_drafts && a.whatsapp_draft.needed) suggest('whatsapp', { language: a.whatsapp_draft.language, body: a.whatsapp_draft.body });
     // Written straight to the timeline, not through logActivity(): an AI summary is not staff activity on the lead.
     run(`INSERT INTO activities(lead_id, type, title, body, actor_id) VALUES(?, 'ai_call', ?, ?, NULL)`, job.lead_id, simulated ? 'AI call summary (sample)' : 'AI call summary', a.summary);
+
+    // Hot Lead Automation: notify the lead owner's managers when a Hot lead is identified from a real call.
+    if (a.qualification === 'hot' && !simulated && !job.simulated) {
+      const lead = get<{ id: number; name: string; owner_id: number | null }>('SELECT id, name, owner_id FROM leads WHERE id = ?', job.lead_id);
+      if (lead?.owner_id) {
+        for (const mgrId of managerChain(lead.owner_id)) {
+          notify(mgrId, 'Hot lead identified on call', `${lead.name}: ${a.summary.slice(0, 120)}`, `/leads/${lead.id}`);
+        }
+      }
+    }
     return true;
   });
 }

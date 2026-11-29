@@ -119,4 +119,29 @@ class RulesTest {
         assertTrue(Policy().insideUploadHours(at(3)))
         assertNotNull(policy.hoursLabel())
     }
+
+    @Test fun privateNumbersMatchAcrossPrefixesAndFormatting() {
+        val priv = setOf(Store.normalizeDigits("+91 98765-43210"))
+        assertEquals("9876543210", priv.first())
+        assertTrue(Store.isPrivateNumber("098765 43210", priv))
+        assertTrue(Store.isPrivateNumber("+919876543210", priv))
+        assertTrue(Store.isPrivateNumber("9876543210", priv))
+        assertFalse(Store.isPrivateNumber("9876543211", priv))
+        assertFalse(Store.isPrivateNumber("", priv))
+    }
+
+    @Test fun policyControlsIncomingAndOutgoingRecordingEligibility() {
+        val both = Policy(recordIncoming = true, recordOutgoing = true)
+        assertTrue(both.allowsRecording("incoming"))
+        assertTrue(both.allowsRecording("outgoing"))
+        assertFalse(both.allowsRecording("missed"))
+
+        val incomingOnly = Policy(recordIncoming = true, recordOutgoing = false)
+        assertTrue(incomingOnly.allowsRecording("incoming"))
+        assertFalse(incomingOnly.allowsRecording("outgoing"))
+
+        val outgoingOnly = Policy(recordIncoming = false, recordOutgoing = true)
+        assertFalse(outgoingOnly.allowsRecording("incoming"))
+        assertTrue(outgoingOnly.allowsRecording("outgoing"))
+    }
 }

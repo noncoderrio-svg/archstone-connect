@@ -26,9 +26,17 @@ data class Policy(
     val syncIntervalMinutes: Int = 15,
     val lookbackDays: Int = 7,
     val minAppVersionCode: Int = 0,
+    val recordIncoming: Boolean = true,
+    val recordOutgoing: Boolean = true,
 ) {
     val wifiOnly get() = uploadNetwork == "wifi_only"
     val allCalls get() = scope == "all"
+
+    fun allowsRecording(callType: String): Boolean = when (callType) {
+        "incoming" -> recordIncoming
+        "outgoing" -> recordOutgoing
+        else -> false
+    }
 
     /** Upload hours are in India time, the same as the CRM shows them. */
     fun insideUploadHours(nowMs: Long = System.currentTimeMillis()): Boolean {
@@ -61,6 +69,8 @@ data class Policy(
                 syncIntervalMinutes = j.optInt("sync_interval_minutes", 15).coerceIn(15, 360),
                 lookbackDays = j.optInt("lookback_days", 7).coerceIn(1, 30),
                 minAppVersionCode = j.optInt("min_app_version_code", 0),
+                recordIncoming = j.optBoolean("record_incoming", true),
+                recordOutgoing = j.optBoolean("record_outgoing", true),
             )
         }
     }
@@ -105,6 +115,35 @@ class Store(context: Context) {
     var folderUri: String?
         get() = prefs.getString("folder_uri", null)
         set(v) { if (v == null) prefs.edit().remove("folder_uri").apply() else put("folder_uri", v) }
+
+    // ---------- Dual-SIM selection & On-device private numbers ----------
+    /** Which SIM slot is synced: "all" (both SIMs) or a specific 8-char SIM tag so the personal SIM stays private. */
+    var selectedSim: String
+        get() = str("selected_sim", "all").ifBlank { "all" }
+        set(v) = put("selected_sim", v.ifBlank { "all" })
+
+    var seenSims: Set<String>
+        get() = prefs.getStringSet("seen_sims", emptySet())?.toSet() ?: emptySet()
+        set(v) = prefs.edit().putStringSet("seen_sims", v.filter { it.isNotBlank() }.toSet()).apply()
+
+    fun allowsSim(simId: String): Boolean {
+        val sel = selectedSim
+        return sel == "all" || sel.isBlank() || simId.isBlank() || simId == sel
+    }
+
+    /** Numbers kept strictly on the phone that never leave the device. Stored normalized (last 10 digits). */
+    var privateNumbers: Set<String>
+        get() = prefs.getStringSet("private_numbers", emptySet())?.toSet() ?: emptySet()
+        set(v) = prefs.edit().putStringSet("private_numbers", v.mapNotNull { normalizeDigits(it).takeIf { d -> d.length >= 7 } }.toSet()).apply()
+
+    fun addPrivateNumber(raw: String): Boolean {
+        val norm = normalizeDigits(raw)
+        if (norm.length < 7) return false
+        privateNumbers = privateNumbers + norm
+        return true
+    }
+
+    fun isPrivate(rawNumber: String?): Boolean = isPrivateNumber(rawNumber, privateNumbers)
 
     // ---------- The admin's rules ----------
     var policyJson: String get() = str("policy", "{}"); set(v) = put("policy", v)
@@ -246,5 +285,19 @@ class Store(context: Context) {
 
     companion object {
         private const val ALIAS = "callsync_token"
+
+        /** Canonical digit form for on-device private number matching (keeps last 10 digits for Indian/mobile numbers). */
+        fun normalizeDigits(raw: String?): String {
+            if (raw.isNullOrBlank()) return ""
+            val digits = raw.filter { it.isDigit() }
+            if (digits.length < 7) return ""
+            return if (digits.length > 10) digits.takeLast(10) else digits
+        }
+
+        fun isPrivateNumber(raw: String?, privateSet: Set<String>): Boolean {
+            if (privateSet.isEmpty() || raw.isNullOrBlank()) return false
+            val norm = normalizeDigits(raw)
+            return norm.isNotBlank() && privateSet.contains(norm)
+        }
     }
 }

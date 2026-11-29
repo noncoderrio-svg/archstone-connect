@@ -129,10 +129,11 @@ object Compat {
     fun likelyFolder(info: DeviceInfo): String {
         val maker = (info.manufacturer + " " + info.brand).lowercase(Locale.ROOT)
         return when {
-            maker.contains("samsung") -> "On Samsung it is usually: Internal storage, Recordings, Call."
-            maker.contains("xiaomi") || maker.contains("redmi") || maker.contains("poco") -> "On Xiaomi phones it is usually: Internal storage, MIUI, sound_recorder, call_rec."
-            maker.contains("oppo") || maker.contains("realme") || maker.contains("oneplus") -> "On Oppo and Realme it is usually: Internal storage, Music, Recordings, Call Recordings."
-            maker.contains("vivo") || maker.contains("iqoo") -> "On Vivo it is usually: Internal storage, Recordings, Record, Call."
+            maker.contains("samsung") -> "On Samsung it is usually: Internal storage, Recordings, Call (or Internal storage, Call)."
+            maker.contains("xiaomi") || maker.contains("redmi") || maker.contains("poco") -> "On Xiaomi, Redmi and POCO phones it is usually: Internal storage, MIUI, sound_recorder, call_rec."
+            maker.contains("oppo") || maker.contains("realme") || maker.contains("oneplus") -> "On Oppo, Realme and OnePlus it is usually: Internal storage, Music, Recordings, Call Recordings (or Recordings, Call Recordings)."
+            maker.contains("vivo") || maker.contains("iqoo") -> "On Vivo and iQOO it is usually: Internal storage, Recordings, Record, Call (or Record, PhoneRecord)."
+            maker.contains("motorola") || maker.contains("moto") -> "On Motorola phones using Google Phone, recordings are private to the dialer; if using a custom folder, pick Recordings, Call."
             else -> "Pick the folder where your Phone app saves call recordings."
         }
     }

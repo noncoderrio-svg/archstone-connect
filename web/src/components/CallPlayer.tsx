@@ -36,7 +36,7 @@ const clock = (seconds: number) => {
   return m >= 60 ? `${Math.floor(m / 60)}:${String(m % 60).padStart(2, '0')}:${String(s % 60).padStart(2, '0')}` : `${m}:${String(s % 60).padStart(2, '0')}`;
 };
 
-const SPEEDS = [1, 1.25, 1.5, 2];
+const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
 // ---------- Player ----------
 
@@ -183,6 +183,33 @@ interface Analysis {
   tags: string[];
   call_quality?: { customer_spoke: boolean; too_short_or_unclear: boolean };
 }
+interface RealEstateIntel {
+  property_type: string;
+  transaction_type: string;
+  budget: string;
+  budget_lakhs: number | null;
+  preferred_location: string;
+  configuration: string;
+  carpet_area: string;
+  possession_timeline: string;
+  buying_timeline: string;
+  loan_required: string;
+  site_visit_interest: string;
+  customer_questions: string[];
+  customer_sentiment: string;
+  lead_temperature: 'Hot' | 'Warm' | 'Cold';
+  conversion_probability: number;
+  agent_performance: {
+    score: number;
+    talk_ratio_agent_percent: number;
+    greeting_and_rapport: string;
+    objection_handling: string;
+    next_step_clarity: string;
+    coaching_note: string;
+  };
+  recommended_next_action: string;
+  follow_up_date: string;
+}
 interface CallAi {
   recording_id: number;
   status: 'queued' | 'transcribing' | 'analysing' | 'done' | 'failed' | 'skipped';
@@ -193,10 +220,14 @@ interface CallAi {
   simulated: boolean;
   requested_by_name: string | null;
   completed_at: string | null;
+  edited_by_name?: string | null;
+  edited_at?: string | null;
+  original_summary?: string;
   providers?: { transcribe?: { provider: string; model: string }; analyse?: { provider: string; model: string } };
   has_transcript: boolean;
   transcript: Transcript | null;
   analysis: Analysis | null;
+  real_estate?: RealEstateIntel | null;
   suggestions: Suggestion[];
 }
 
@@ -357,6 +388,8 @@ export function CallAiPanel({ recordingId, leadId, canListen, onChanged, onSeek 
   const [problem, setProblem] = useState('');
   const [showTranscript, setShowTranscript] = useState(false);
   const [english, setEnglish] = useState(false);
+  const [editing, setEditing] = useState(false);
+  const [editDraft, setEditDraft] = useState({ summary: '', budget: '', location_preference: '', unit_type: '', purchase_timeline: '' });
   const job = data?.job ?? null;
   const status = data?.status;
   const working = Boolean(job && WORKING.includes(job.status));
@@ -396,8 +429,38 @@ export function CallAiPanel({ recordingId, leadId, canListen, onChanged, onSeek 
   };
   const again = () => { if (confirm('Analyse this call again? It uses AI minutes again and replaces the current summary.')) void start('analyse', true); };
   const handled = async (message: string) => { toast(message); await reload(); onChanged?.(); };
+  const canManageSummary = can('recording.manage') || can('calls.monitor');
+  const saveEditedSummary = async () => {
+    setBusy('edit');
+    setProblem('');
+    try {
+      await api.patch(`/call-ai/recordings/${recordingId}`, editDraft);
+      setEditing(false);
+      toast('AI summary updated');
+      await reload();
+      onChanged?.();
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  };
+  const applyToLead = async () => {
+    setBusy('apply');
+    setProblem('');
+    try {
+      const res = await api.post<{ updated_fields: string[] }>(`/call-ai/recordings/${recordingId}/apply-to-lead`, { only_empty: false });
+      toast(res.updated_fields?.length ? `Lead updated: ${res.updated_fields.join(', ')}` : 'Lead already matches these details');
+      onChanged?.();
+    } catch (e) {
+      setProblem((e as Error).message);
+    } finally {
+      setBusy('');
+    }
+  };
 
   const a = job?.status === 'done' ? job.analysis : null;
+  const re = job?.status === 'done' ? job.real_estate : null;
   const transcript = job?.transcript ?? null;
   const open = (job?.suggestions ?? []).filter((s) => s.status === 'suggested');
   const decided = (job?.suggestions ?? []).filter((s) => s.status !== 'suggested');
@@ -464,30 +527,98 @@ export function CallAiPanel({ recordingId, leadId, canListen, onChanged, onSeek 
         <div className="space-y-3">
           {a.call_quality?.too_short_or_unclear && <Notice>The call was short or unclear, so this summary may be incomplete.</Notice>}
           <div>
-            <h4 className="text-[13px] font-semibold text-ink">Summary</h4>
-            <p className="mt-0.5 text-sm break-words whitespace-pre-line">{a.summary || 'The AI did not write a summary for this call.'}</p>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-1.5">
+                <h4 className="text-[13px] font-semibold text-ink">Summary</h4>
+                {job?.edited_by_name ? (
+                  <Badge tone="brand">Edited by {job.edited_by_name}</Badge>
+                ) : (
+                  <Badge>AI-generated</Badge>
+                )}
+              </div>
+              {canManageSummary && canAct && !editing && (
+                <Button size="sm" variant="ghost" onClick={() => {
+                  setEditDraft({
+                    summary: a.summary || '',
+                    budget: a.budget || '',
+                    location_preference: a.location_preference || '',
+                    unit_type: a.unit_type || '',
+                    purchase_timeline: a.purchase_timeline || '',
+                  });
+                  setEditing(true);
+                }}>Edit summary</Button>
+              )}
+            </div>
+            {editing ? (
+              <div className="mt-2 space-y-2 rounded-xl border border-line bg-surface-2 p-3">
+                <Textarea aria-label="Edit AI summary" rows={3} maxLength={600} value={editDraft.summary} onChange={(e) => setEditDraft({ ...editDraft, summary: e.target.value })} />
+                <div className="grid gap-2 sm:grid-cols-2">
+                  <Input aria-label="Budget" placeholder="Budget (e.g. 85 Lakhs)" value={editDraft.budget} onChange={(e) => setEditDraft({ ...editDraft, budget: e.target.value })} />
+                  <Input aria-label="Preferred location" placeholder="Location" value={editDraft.location_preference} onChange={(e) => setEditDraft({ ...editDraft, location_preference: e.target.value })} />
+                  <Input aria-label="Unit type / configuration" placeholder="Configuration (e.g. 2 BHK)" value={editDraft.unit_type} onChange={(e) => setEditDraft({ ...editDraft, unit_type: e.target.value })} />
+                  <Input aria-label="Buying timeline" placeholder="Buying timeline" value={editDraft.purchase_timeline} onChange={(e) => setEditDraft({ ...editDraft, purchase_timeline: e.target.value })} />
+                </div>
+                <div className="flex justify-end gap-2">
+                  <Button size="sm" onClick={() => setEditing(false)}>Cancel</Button>
+                  <Button size="sm" variant="primary" busy={busy === 'edit'} disabled={editDraft.summary.trim().length < 3} onClick={() => void saveEditedSummary()}>Save summary</Button>
+                </div>
+              </div>
+            ) : (
+              <p className="mt-0.5 text-sm break-words whitespace-pre-line">{a.summary || 'The AI did not write a summary for this call.'}</p>
+            )}
           </div>
 
-          {(a.qualification || a.interest_level) && (
+          {(a.qualification || a.interest_level || re) && (
             <div className="rounded-xl bg-surface-2 px-3 py-2.5">
-              <p className="flex flex-wrap items-center gap-1.5 text-sm">
-                <span className="text-muted">AI suggests:</span>
-                {qualificationLabel(a.qualification) && <Badge tone={qualificationTone(a.qualification)}>{qualificationLabel(a.qualification)}</Badge>}
-                {INTEREST[a.interest_level] && <Badge>{INTEREST[a.interest_level]}</Badge>}
-              </p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="flex flex-wrap items-center gap-1.5 text-sm">
+                  <span className="text-muted">AI suggests:</span>
+                  {qualificationLabel(a.qualification) && <Badge tone={qualificationTone(a.qualification)}>{qualificationLabel(a.qualification)}</Badge>}
+                  {INTEREST[a.interest_level] && <Badge>{INTEREST[a.interest_level]}</Badge>}
+                  {re?.customer_sentiment && <Badge tone={re.customer_sentiment === 'Positive' ? 'green' : re.customer_sentiment === 'Negative' ? 'red' : re.customer_sentiment === 'Concerned' ? 'amber' : 'neutral'}>Sentiment: {re.customer_sentiment}</Badge>}
+                  {re?.conversion_probability != null && <Badge tone="brand">Conversion: {re.conversion_probability}%</Badge>}
+                </p>
+                {canAct && (a.budget || a.location_preference || a.unit_type || a.purchase_timeline || re?.lead_temperature) && (
+                  <Button size="sm" variant="ghost" busy={busy === 'apply'} onClick={() => void applyToLead()}><Check size={14} />Update lead fields</Button>
+                )}
+              </div>
               {a.qualification_reason && <p className="mt-1 text-sm break-words">{a.qualification_reason}</p>}
-              <p className="mt-1 text-xs text-muted">This is only a suggestion. The lead's stage and score were not changed. You decide.</p>
+              <p className="mt-1 text-xs text-muted">AI-generated intelligence. Review before updating verified CRM lead fields.</p>
             </div>
           )}
 
           <dl className="divide-y divide-line">
             <Fact label="Requirement" value={a.requirement} />
+            {re?.property_type && <Fact label="Property type" value={[re.property_type, re.transaction_type && `(${re.transaction_type})`].filter(Boolean).join(' ')} />}
             <Fact label="Project" value={a.project_discussed} />
             <Fact label="Budget" value={a.budget} />
             <Fact label="Location" value={a.location_preference} />
-            <Fact label="Unit type" value={a.unit_type} />
+            <Fact label="Configuration" value={a.unit_type} />
+            {re?.carpet_area && <Fact label="Carpet area" value={re.carpet_area} />}
+            {re?.possession_timeline && <Fact label="Possession" value={re.possession_timeline} />}
             <Fact label="Buying timeline" value={a.purchase_timeline} />
+            {re?.loan_required && <Fact label="Loan requirement" value={re.loan_required} />}
+            {re?.site_visit_interest && <Fact label="Site visit" value={re.site_visit_interest} />}
           </dl>
+
+          {!!re?.customer_questions?.length && (
+            <Bullets title="Questions asked by customer" items={re.customer_questions} />
+          )}
+
+          {re?.agent_performance && (
+            <div className="rounded-xl border border-line p-3 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h4 className="text-[13px] font-semibold text-ink">Agent performance insights</h4>
+                <Badge tone={re.agent_performance.score >= 80 ? 'green' : re.agent_performance.score >= 60 ? 'amber' : 'red'}>
+                  Score: {re.agent_performance.score}/100 · Talk ratio: {re.agent_performance.talk_ratio_agent_percent}% agent
+                </Badge>
+              </div>
+              <p className="mt-1 text-[13px] text-body">
+                {[re.agent_performance.greeting_and_rapport, re.agent_performance.objection_handling, re.agent_performance.next_step_clarity].filter(Boolean).join(' · ')}
+              </p>
+              {re.agent_performance.coaching_note && <p className="mt-1 text-xs text-muted">Coaching tip: {re.agent_performance.coaching_note}</p>}
+            </div>
+          )}
 
           {!!a.objections?.length && (
             <div>

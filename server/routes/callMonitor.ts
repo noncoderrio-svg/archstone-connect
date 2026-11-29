@@ -6,6 +6,7 @@ import { createWriteStream, existsSync, mkdirSync, renameSync, rmSync } from 'no
 import { join } from 'node:path';
 import { Transform } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
+import ExcelJS from 'exceljs';
 import { Router, type NextFunction, type Request, type Response } from 'express';
 import { z } from 'zod';
 import { PERMISSIONS, ROLES, ROLE_LABELS, isViewOnly, type Action, type Role } from '../../shared/domain.ts';
@@ -54,11 +55,19 @@ export const filterQuery = z.object({
   recording: z.enum(['with', 'without', 'parked', 'flagged']).optional(),
   match: z.enum(['matched', 'ambiguous', 'unmatched']).optional(),
   device: z.coerce.number().int().positive().optional(),
+  to_call_back: z.literal('1').optional(),
+  min_duration: z.coerce.number().int().min(0).max(36000).optional(),
   q: z.string().trim().max(80).optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   page_size: z.coerce.number().int().min(1).max(200).default(50),
 });
 export type Filters = z.infer<typeof filterQuery>;
+
+export const UNRETURNED_MISSED_SQL = `pc.type IN ('missed', 'rejected') AND pc.dismissed_at IS NULL AND NOT EXISTS (
+  SELECT 1 FROM phone_calls pc2
+  WHERE pc2.deleted_at IS NULL AND pc2.answered = 1 AND pc2.started_s > pc.started_s
+    AND ((pc.number != '' AND pc2.number = pc.number) OR (pc.lead_id IS NOT NULL AND pc2.lead_id = pc.lead_id))
+)`;
 
 /** A day on its own means that day in India. Anything else is read as an exact time. */
 function parseTime(text: string, endOfDay: boolean) {
@@ -100,6 +109,8 @@ export function callWhere(user: SessionUser, f: Filters, range: { from: string |
   if (f.recording === 'flagged') add('EXISTS (SELECT 1 FROM call_recordings fr WHERE fr.phone_call_id = pc.id AND fr.flagged_at IS NOT NULL AND fr.deleted_at IS NULL)');
   if (f.match) add('pc.match_status = ?', f.match);
   if (f.device) add('pc.device_id = ?', f.device);
+  if (f.to_call_back === '1') add(UNRETURNED_MISSED_SQL);
+  if (f.min_duration !== undefined && f.min_duration > 0) add('pc.duration_seconds >= ?', f.min_duration);
   if (f.q) {
     const leads = leadScope(user);
     const digits = f.q.replace(/\D/g, '');
@@ -167,6 +178,12 @@ function callRows(user: SessionUser, rows: any[]) {
       ai: ai ? { status: ai.status, summary: ai.summary, qualification: ai.qualification } : null,
       recording_deleted_by: c.recording_status === 'deleted' && c.recording_deleted_by ? userName(c.recording_deleted_by) : '',
       dismissed: Boolean(c.dismissed_at), dismiss_reason: c.dismiss_reason,
+      needs_callback: !c.dismissed_at && (c.type === 'missed' || c.type === 'rejected') && !Boolean(get(
+        `SELECT 1 AS x FROM phone_calls pc2 WHERE pc2.deleted_at IS NULL AND pc2.answered = 1 AND pc2.started_s > ?
+         AND ((? != '' AND pc2.number = ?) OR (? IS NOT NULL AND pc2.lead_id = ?)) LIMIT 1`,
+        c.started_s, c.number ?? '', c.number ?? '', c.lead_id ?? null, c.lead_id ?? null,
+      )),
+      callback_task_id: c.callback_task_id ?? null,
     };
   });
 }
@@ -218,13 +235,48 @@ callMonitor.get('/call-monitor/overview', requirePermission('calls.monitor'), (r
     ...w.params,
   ).map((h) => [h.hour, h]));
 
+  const toCallBack = get<{ n: number }>(
+    `SELECT COUNT(*) n FROM ${CALL_FROM} WHERE ${where} AND ${UNRETURNED_MISSED_SQL}`,
+    ...w.params,
+  )!.n;
+
+  const aiRows = all<{ qualification: string; n: number }>(
+    `SELECT ai.qualification, COUNT(*) n FROM ${CALL_FROM}
+     JOIN call_recordings r ON r.phone_call_id = pc.id AND r.deleted_at IS NULL
+     JOIN call_ai ai ON ai.recording_id = r.id AND ai.deleted_at IS NULL AND ai.status = 'done'
+     WHERE ${where} GROUP BY ai.qualification`,
+    ...w.params,
+  );
+  const aiTemperatures: Record<string, number> = { hot: 0, warm: 0, cold: 0, follow_up_required: 0, not_interested: 0 };
+  for (const row of aiRows) if (row.qualification) aiTemperatures[row.qualification] = (aiTemperatures[row.qualification] ?? 0) + row.n;
+
+  const conv = get<any>(
+    `SELECT COUNT(DISTINCT pc.lead_id) AS leads_called,
+       COUNT(DISTINCT CASE WHEN l.stage = 'Booked' THEN pc.lead_id END) AS leads_booked,
+       COUNT(DISTINCT CASE WHEN l.stage IN ('Site Visit Scheduled', 'Site Visit Done', 'Booked') THEN pc.lead_id END) AS leads_visited
+     FROM ${CALL_FROM} WHERE ${where} AND pc.lead_id IS NOT NULL`,
+    ...w.params,
+  )!;
+  const policy = syncPolicy();
+
   res.json({
-    range, scope: syncPolicy().scope,
+    range, scope: policy.scope,
     cards: {
       total: c.total, incoming: c.incoming, outgoing: c.outgoing, missed: c.missed, rejected: c.rejected, answered: c.answered, not_answered: c.not_answered,
       talk_seconds: c.talk_seconds, recordings_captured: c.recordings_captured, recordings_uploaded: c.recordings_uploaded,
       uploads_pending: devices.reduce((n, d) => n + d.queue_pending, 0), uploads_failed: devices.reduce((n, d) => n + d.queue_failed, 0),
       unmatched: c.unmatched, ambiguous: c.ambiguous, employees_no_calls: noCalls.length, devices_offline: offline.length, devices_total: devices.length, flagged,
+    },
+    to_call_back: toCallBack,
+    ai_temperatures: aiTemperatures,
+    conversions: {
+      leads_called: conv.leads_called ?? 0,
+      leads_visited: conv.leads_visited ?? 0,
+      leads_booked: conv.leads_booked ?? 0,
+    },
+    daily_targets: {
+      calls: policy.daily_call_target,
+      talk_minutes: policy.daily_talk_minutes_target,
     },
     employees_no_calls: noCalls,
     devices_offline: offline.map((d) => ({ id: d.id, name: d.name || d.model || 'Phone', user_name: d.user_name, last_seen_at: d.last_seen_at })),
@@ -245,7 +297,9 @@ callMonitor.get('/call-monitor/employees', requirePermission('calls.monitor'), (
        COALESCE(SUM(CASE WHEN pc.answered = 1 THEN pc.duration_seconds ELSE 0 END), 0) AS talk_seconds,
        COALESCE(SUM(pc.recording_status IN ('uploaded', 'parked')), 0) AS recordings,
        COALESCE(SUM(pc.answered = 1 AND pc.recording_status IN ('uploaded', 'parked')), 0) AS recorded_answered,
-       COALESCE(SUM(pc.match_status = 'unmatched' AND pc.contact_kind = ''), 0) AS unmatched, MAX(pc.started_at) AS last_call_at
+       COALESCE(SUM(pc.match_status = 'unmatched' AND pc.contact_kind = ''), 0) AS unmatched,
+       COALESCE(SUM(${UNRETURNED_MISSED_SQL}), 0) AS to_call_back,
+       MAX(pc.started_at) AS last_call_at
      FROM ${CALL_FROM} WHERE ${w.sql.join(' AND ')} AND pc.dismissed_at IS NULL GROUP BY pc.user_id`,
     ...w.params,
   ).map((s) => [s.user_id, s]));
@@ -257,9 +311,11 @@ callMonitor.get('/call-monitor/employees', requirePermission('calls.monitor'), (
   if (f.team) { uWhere.push('u.team = ?'); uParams.push(f.team); }
   const people = all<any>(`SELECT u.id, u.name, u.role, u.team, u.status FROM users u WHERE ${uWhere.join(' AND ')} ORDER BY u.name`, ...uParams);
   const cutoff = minutesFromNow(-offlineMinutes());
+  const dialCutoff = minutesFromNow(-15);
+  const policy = syncPolicy();
   const rows = people.map((p) => {
     const s = stats.get(p.id);
-    const d = get<any>(`SELECT id, name, model, last_seen_at, battery_percent, compat_status FROM call_devices WHERE user_id = ? AND status = 'active' ORDER BY last_seen_at DESC LIMIT 1`, p.id);
+    const d = get<any>(`SELECT id, name, model, last_seen_at, battery_percent, compat_status, call_state, call_state_at FROM call_devices WHERE user_id = ? AND status = 'active' ORDER BY last_seen_at DESC LIMIT 1`, p.id);
     // Only people who hold a company phone, or who made calls in this period, belong in the table.
     if (!s && (!d || p.status !== 'active')) return null;
     const connected = s?.connected ?? 0;
@@ -267,14 +323,22 @@ callMonitor.get('/call-monitor/employees', requirePermission('calls.monitor'), (
       `SELECT COUNT(*) n FROM tasks WHERE owner_id = ? AND completed_at IS NOT NULL ${range.from ? 'AND completed_at >= ?' : ''} ${range.to ? 'AND completed_at < ?' : ''}`,
       ...[p.id, ...(range.from ? [range.from] : []), ...(range.to ? [range.to] : [])],
     )!.n;
+    const dialling = Boolean(get(`SELECT 1 AS x FROM calls WHERE user_id = ? AND status = 'dialling' AND created_at >= ? LIMIT 1`, p.id, dialCutoff));
+    const liveCallState = d?.call_state && d.call_state !== 'idle' && d.call_state_at && d.call_state_at >= dialCutoff
+      ? d.call_state
+      : dialling ? 'ringing' : 'idle';
     return {
       user_id: p.id, name: p.name, role: p.role, team: p.team,
-      device: d ? { id: d.id, name: d.name || d.model || 'Phone', model: d.model, online: Boolean(d.last_seen_at) && d.last_seen_at >= cutoff, last_seen_at: d.last_seen_at, battery_percent: d.battery_percent, compat_status: d.compat_status } : null,
+      device: d ? { id: d.id, name: d.name || d.model || 'Phone', model: d.model, online: Boolean(d.last_seen_at) && d.last_seen_at >= cutoff, last_seen_at: d.last_seen_at, battery_percent: d.battery_percent, compat_status: d.compat_status, call_state: liveCallState } : null,
       total: s?.total ?? 0, incoming: s?.incoming ?? 0, outgoing: s?.outgoing ?? 0, missed: s?.missed ?? 0, rejected: s?.rejected ?? 0, connected,
+      to_call_back: s?.to_call_back ?? 0,
       talk_seconds: s?.talk_seconds ?? 0, avg_seconds: connected ? Math.round((s?.talk_seconds ?? 0) / connected) : 0,
       recordings: s?.recordings ?? 0, recording_upload_rate: connected ? Math.round(((s?.recorded_answered ?? 0) / connected) * 100) : null,
       unmatched: s?.unmatched ?? 0, follow_ups_done: done, last_call_at: s?.last_call_at ?? null,
       last_activity_at: get<{ t: string | null }>('SELECT MAX(created_at) t FROM activities WHERE actor_id = ? AND hidden_at IS NULL', p.id)?.t ?? null,
+      daily_call_target: policy.daily_call_target,
+      daily_talk_minutes_target: policy.daily_talk_minutes_target,
+      call_state: liveCallState,
     };
   }).filter((r) => r !== null);
   const teamScope = callScopeSql(req.user, 'u.id');
@@ -282,7 +346,162 @@ callMonitor.get('/call-monitor/employees', requirePermission('calls.monitor'), (
     rows,
     teams: all<{ team: string }>(`SELECT DISTINCT u.team FROM users u WHERE u.team != '' AND u.status = 'active' AND ${teamScope.sql} ORDER BY u.team`, ...teamScope.params).map((t) => t.team),
     range,
+    daily_targets: {
+      calls: policy.daily_call_target,
+      talk_minutes: policy.daily_talk_minutes_target,
+    },
   });
+});
+
+// ---------- Excel Export for Call Analytics & Reports ----------
+callMonitor.get('/call-monitor/export.xlsx', requirePermission('calls.monitor'), async (req, res) => {
+  const f = filterQuery.parse(clean(req.query));
+  const range = rangeOf(f, true);
+  const w = callWhere(req.user, f, range);
+  const where = `${w.sql.join(' AND ')} AND pc.dismissed_at IS NULL`;
+  const policy = syncPolicy();
+
+  const summary = get<any>(
+    `SELECT COUNT(*) AS total,
+       COALESCE(SUM(pc.type = 'incoming'), 0) AS incoming, COALESCE(SUM(pc.type = 'outgoing'), 0) AS outgoing,
+       COALESCE(SUM(pc.type = 'missed'), 0) AS missed, COALESCE(SUM(pc.type = 'rejected'), 0) AS rejected,
+       COALESCE(SUM(pc.answered), 0) AS answered,
+       COALESCE(SUM(CASE WHEN pc.answered = 1 THEN pc.duration_seconds ELSE 0 END), 0) AS talk_seconds,
+       COALESCE(SUM(pc.recording_status IN ('uploaded', 'parked')), 0) AS recordings_uploaded,
+       COALESCE(SUM(${UNRETURNED_MISSED_SQL}), 0) AS to_call_back
+     FROM ${CALL_FROM} WHERE ${where}`,
+    ...w.params,
+  )!;
+
+  const agentRows = all<any>(
+    `SELECT u.id AS user_id, u.name, u.role, u.team, COUNT(*) AS total,
+       COALESCE(SUM(pc.type = 'incoming'), 0) AS incoming, COALESCE(SUM(pc.type = 'outgoing'), 0) AS outgoing,
+       COALESCE(SUM(pc.type = 'missed'), 0) AS missed, COALESCE(SUM(pc.type = 'rejected'), 0) AS rejected,
+       COALESCE(SUM(pc.answered), 0) AS connected,
+       COALESCE(SUM(${UNRETURNED_MISSED_SQL}), 0) AS to_call_back,
+       COALESCE(SUM(CASE WHEN pc.answered = 1 THEN pc.duration_seconds ELSE 0 END), 0) AS talk_seconds,
+       COALESCE(SUM(pc.recording_status IN ('uploaded', 'parked')), 0) AS recordings
+     FROM ${CALL_FROM} WHERE ${where} GROUP BY u.id ORDER BY total DESC, u.name`,
+    ...w.params,
+  );
+
+  const rawCalls = all<any>(`${CALL_SELECT} WHERE ${where} ORDER BY pc.started_at DESC, pc.id DESC LIMIT 2000`, ...w.params);
+  const shownCalls = callRows(req.user, rawCalls);
+
+  const wb = new ExcelJS.Workbook();
+  wb.creator = 'Archstone Connect CRM';
+  wb.created = new Date();
+
+  const s1 = wb.addWorksheet('Summary & KPIs');
+  s1.columns = [
+    { header: 'Metric', key: 'metric', width: 36 },
+    { header: 'Value', key: 'value', width: 24 },
+  ];
+  const connectedPct = summary.total ? `${Math.round((summary.answered / summary.total) * 100)}%` : '0%';
+  const missedPct = summary.total ? `${Math.round(((summary.missed + summary.rejected) / summary.total) * 100)}%` : '0%';
+  const recSuccessPct = summary.answered ? `${Math.round((summary.recordings_uploaded / summary.answered) * 100)}%` : '0%';
+  const avgSec = summary.answered ? Math.round(summary.talk_seconds / summary.answered) : 0;
+  s1.addRows([
+    { metric: 'Period From (UTC)', value: range.from ?? 'All time' },
+    { metric: 'Period To (UTC)', value: range.to ?? 'Now' },
+    { metric: 'Total Calls', value: summary.total },
+    { metric: 'Incoming Calls', value: summary.incoming },
+    { metric: 'Outgoing Calls', value: summary.outgoing },
+    { metric: 'Answered / Connected Calls', value: summary.answered },
+    { metric: 'Connected Call Percentage', value: connectedPct },
+    { metric: 'Missed Calls', value: summary.missed },
+    { metric: 'Rejected Calls', value: summary.rejected },
+    { metric: 'Missed + Rejected Percentage', value: missedPct },
+    { metric: 'To Call Back (Unreturned Missed Calls)', value: summary.to_call_back },
+    { metric: 'Total Talk Time (Seconds)', value: summary.talk_seconds },
+    { metric: 'Total Talk Time (Minutes)', value: Math.round(summary.talk_seconds / 60) },
+    { metric: 'Average Call Duration (Seconds)', value: avgSec },
+    { metric: 'Recordings Uploaded', value: summary.recordings_uploaded },
+    { metric: 'Calls Without Recordings', value: Math.max(0, summary.answered - summary.recordings_uploaded) },
+    { metric: 'Recording Success Percentage', value: recSuccessPct },
+    { metric: 'Daily Call Target per Agent', value: policy.daily_call_target },
+    { metric: 'Daily Talk Time Target (Minutes)', value: policy.daily_talk_minutes_target },
+  ]);
+
+  const s2 = wb.addWorksheet('Agent Performance');
+  s2.columns = [
+    { header: 'Agent', key: 'name', width: 22 },
+    { header: 'Role', key: 'role', width: 18 },
+    { header: 'Team', key: 'team', width: 16 },
+    { header: 'Total Calls', key: 'total', width: 12 },
+    { header: 'Incoming', key: 'incoming', width: 12 },
+    { header: 'Outgoing', key: 'outgoing', width: 12 },
+    { header: 'Connected', key: 'connected', width: 12 },
+    { header: 'Connected %', key: 'connected_pct', width: 14 },
+    { header: 'Missed', key: 'missed', width: 10 },
+    { header: 'To Call Back', key: 'to_call_back', width: 14 },
+    { header: 'Talk Time (Min)', key: 'talk_min', width: 16 },
+    { header: 'Avg Duration (Sec)', key: 'avg_sec', width: 18 },
+    { header: 'Recordings', key: 'recordings', width: 12 },
+    { header: 'Recording %', key: 'rec_pct', width: 14 },
+  ];
+  for (const a of agentRows) {
+    s2.addRow({
+      name: a.name,
+      role: ROLE_LABELS[a.role as Role] ?? a.role,
+      team: a.team || '—',
+      total: a.total,
+      incoming: a.incoming,
+      outgoing: a.outgoing,
+      connected: a.connected,
+      connected_pct: a.total ? `${Math.round((a.connected / a.total) * 100)}%` : '0%',
+      missed: a.missed + a.rejected,
+      to_call_back: a.to_call_back,
+      talk_min: Math.round((a.talk_seconds ?? 0) / 60),
+      avg_sec: a.connected ? Math.round((a.talk_seconds ?? 0) / a.connected) : 0,
+      recordings: a.recordings,
+      rec_pct: a.connected ? `${Math.round((a.recordings / a.connected) * 100)}%` : '0%',
+    });
+  }
+
+  const s3 = wb.addWorksheet('Call Log');
+  s3.columns = [
+    { header: 'Started At (UTC)', key: 'started_at', width: 20 },
+    { header: 'Type', key: 'type', width: 12 },
+    { header: 'Status', key: 'status', width: 14 },
+    { header: 'Duration (Sec)', key: 'duration', width: 14 },
+    { header: 'Agent', key: 'agent', width: 20 },
+    { header: 'Device', key: 'device', width: 20 },
+    { header: 'Number', key: 'number', width: 18 },
+    { header: 'Lead', key: 'lead', width: 24 },
+    { header: 'Project', key: 'project', width: 20 },
+    { header: 'Match Status', key: 'match', width: 14 },
+    { header: 'Recording', key: 'recording', width: 14 },
+    { header: 'Needs Callback', key: 'callback', width: 14 },
+    { header: 'AI Qualification', key: 'ai_qual', width: 16 },
+    { header: 'AI Summary', key: 'ai_summary', width: 45 },
+    { header: 'Note', key: 'note', width: 30 },
+  ];
+  for (const c of shownCalls) {
+    s3.addRow({
+      started_at: c.started_at,
+      type: c.type,
+      status: c.status,
+      duration: c.duration_seconds,
+      agent: c.employee.name,
+      device: c.device?.name ?? '',
+      number: c.number,
+      lead: c.lead?.name ?? '',
+      project: c.lead?.project_name ?? '',
+      match: c.match_status,
+      recording: c.recording_status,
+      callback: c.needs_callback ? 'Yes' : 'No',
+      ai_qual: c.ai?.qualification ?? '',
+      ai_summary: c.ai?.summary ?? '',
+      note: c.note ?? '',
+    });
+  }
+
+  audit(req, 'call.export_xlsx', 'phone_call', '', `${shownCalls.length} calls exported`);
+  const buffer = Buffer.from(await wb.xlsx.writeBuffer());
+  res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet');
+  res.setHeader('Content-Disposition', `attachment; filename="archstone-calls-report-${nowIso().slice(0, 10)}.xlsx"`);
+  res.send(buffer);
 });
 
 // ---------- Call list ----------
@@ -634,6 +853,15 @@ const settingsBody = z.object({
   min_app_version_code: z.number().int().min(0).max(100000),
   retention_days: z.number().int().min(0).max(3650),
   offline_minutes: z.number().int().min(30).max(1440),
+  record_incoming: z.boolean(),
+  record_outgoing: z.boolean(),
+  excluded_user_ids: z.array(z.number().int().positive()).max(500),
+  allowed_teams: z.array(z.string().trim().min(1).max(80)).max(100),
+  allowed_sims: z.array(z.string().trim().min(1).max(40)).max(50),
+  excluded_stages: z.array(z.string().trim().min(1).max(60)).max(50),
+  daily_call_target: z.number().int().min(0).max(1000),
+  daily_talk_minutes_target: z.number().int().min(0).max(1440),
+  auto_callback_task_on_missed: z.boolean(),
 }).partial();
 const POLICY_KEYS = Object.keys(POLICY_DEFAULTS) as (keyof typeof POLICY_DEFAULTS)[];
 

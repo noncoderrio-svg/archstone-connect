@@ -11,7 +11,7 @@ import { dateTime } from '../../lib/format.ts';
 import { useCallDelete } from './Delete.tsx';
 import { ListLoading, LoadError, clock, usePlayer, type PlayItem } from './shared.tsx';
 
-const SPEEDS = [1, 1.25, 1.5, 2];
+const SPEEDS = [0.75, 1, 1.25, 1.5, 2];
 
 // ---------- Small dialogs ----------
 function FlagModal({ item, onClose, onDone }: { item: PlayItem; onClose: () => void; onDone: (reason: string) => void }) {

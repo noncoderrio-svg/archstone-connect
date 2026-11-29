@@ -300,6 +300,20 @@ Sign-in is by email and password. Every other route needs `Authorization: Bearer
 | `GET /call-ai/recordings/:id` | can work the lead | Result. Transcript only with `recording.listen`. |
 | `GET /call-ai/jobs` | `settings.manage` or `recording.manage` | List of AI jobs. No screen uses it. |
 | `POST /call-ai/suggestions/:id/approve`, `/dismiss` | can work the lead (`whatsapp.send` for a message) | Turn a suggestion into a task or a WhatsApp message, or drop it. For a message the answer has `simulated: true` when no live WhatsApp number is connected. |
+| `PATCH /call-ai/recordings/:id` | manager or `calls.monitor` / `recording.manage` | Edit an AI call summary while preserving `original_summary` and logging `edited_by` and `edited_at`. |
+| `POST /call-ai/recordings/:id/apply-to-lead` | can work the lead | Apply extracted AI real estate fields (`budget_lakhs`, `configuration`, `preferred_location`, `timeline`, `temperature`, `profile`) to the lead record with audit logging. |
+| `POST /call-recordings/:id/signed-url` | `recording.listen` (and `recording.download` if `download: true`) | Issue a 15-minute expiring HMAC-SHA256 signed URL for `/api/call-recordings/:id/stream`. |
+| `GET /call-recordings/:id/stream` | valid HMAC signature + active user with `recording.listen` | Stream or download a recording using a short-lived signed link with HTTP Range seeking and audit logging. |
+| `GET /call-monitor/export.xlsx` | `calls.monitor` | Export a 3-sheet Excel workbook (`Summary & KPIs`, `Agent Performance`, `Call Log`) for the selected filter range. |
+
+### 5.3 Version 3.0 Enterprise Enhancements Summary
+
+- **Advanced Recording Policy Engine (`server/services/phoneCalls.ts`)**: Added `record_incoming`, `record_outgoing`, `excluded_user_ids`, `allowed_teams`, `allowed_sims`, `excluded_stages`, `daily_call_target`, `daily_talk_minutes_target`, and `auto_callback_task_on_missed`.
+- **Android Companion App v2.2 (`callsync/`)**: Added Dual-SIM selection (`Both SIMs` or specific SIM slot), On-device Private Numbers list (hashed/normalized on device so excluded personal contacts never leave the phone), policy-aware incoming/outgoing recording filtering, and expanded multi-OEM folder hints (Samsung, Xiaomi/Redmi/POCO, Vivo/iQOO, Oppo/Realme/OnePlus, Motorola).
+- **Standardized Device Health & Troubleshooting (`server/routes/callSync.ts`, `Phones.tsx`)**: Computes `FULLY SUPPORTED`, `PARTIALLY SUPPORTED`, `RECORDING UNAVAILABLE`, `PERMISSION REQUIRED`, `UPLOAD FAILURE`, or `DEVICE OFFLINE` along with OEM-specific troubleshooting instructions.
+- **Missed Call Follow-Up & "To Call Back" Queue (`server/routes/callMonitor.ts`, `Overview.tsx`, `CallList.tsx`)**: Identifies unreturned missed/rejected calls (`to_call_back=1`, `needs_callback`), supports `min_duration` filtering, and optionally auto-creates a `'Call back'` task on missed calls from known leads.
+- **Recording Player & Signed Streaming (`CallPlayer.tsx`, `Player.tsx`, `callSync.ts`)**: Added `0.75x, 1x, 1.25x, 1.5x, 2x` playback speeds and 15-minute expiring HMAC-SHA256 signed URLs.
+- **Real Estate AI Call Intelligence (`server/services/callAi.ts`, `server/routes/callAi.ts`, `CallPlayer.tsx`)**: Extracts `property_type`, `budget_lakhs`, `carpet_area`, `possession_timeline`, `loan_required`, `site_visit_interest`, `customer_questions`, `customer_sentiment`, `lead_temperature`, `conversion_probability`, and `agent_performance` (`score`, `talk_ratio_agent_percent`, `coaching_note`), notifies managers on Hot leads, supports manager-editable summaries (`PATCH /api/call-ai/recordings/:id`), and provides 1-click lead field updates (`POST /api/call-ai/recordings/:id/apply-to-lead`).
 
 ## 6. Deployment steps (existing Coolify setup)
 

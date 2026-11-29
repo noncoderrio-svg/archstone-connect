@@ -928,6 +928,23 @@ CREATE INDEX IF NOT EXISTS idx_parked_deleted ON call_recordings_parked(deleted_
 CREATE INDEX IF NOT EXISTS idx_phone_calls_deleted ON phone_calls(deleted_at);
 `);
 
+// ---------- Call module version 3 (CallBix parity, Real Estate AI Intelligence, Dual-SIM & Policy Engine). Additive only. ----------
+addColumn('call_ai', 'edited_by', 'INTEGER REFERENCES users(id)');
+addColumn('call_ai', 'edited_at', 'TEXT');
+addColumn('call_ai', 'original_summary', `TEXT NOT NULL DEFAULT ''`);
+addColumn('call_ai', 'real_estate', `TEXT NOT NULL DEFAULT '{}'`);
+addColumn('call_ai', 'conversion_probability', 'INTEGER');
+addColumn('call_ai', 'agent_score', 'INTEGER');
+addColumn('call_ai', 'customer_sentiment', `TEXT NOT NULL DEFAULT ''`);
+
+addColumn('call_devices', 'selected_sim', `TEXT NOT NULL DEFAULT 'all'`);
+addColumn('call_devices', 'sim_slots', `TEXT NOT NULL DEFAULT '[]'`);
+addColumn('call_devices', 'private_numbers_count', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('call_devices', 'call_state', `TEXT NOT NULL DEFAULT 'idle'`);
+addColumn('call_devices', 'call_state_at', 'TEXT');
+
+addColumn('phone_calls', 'callback_task_id', 'INTEGER');
+
 type Row = Record<string, any>;
 type Params = SQLInputValue[];
 

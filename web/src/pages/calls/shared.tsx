@@ -22,6 +22,8 @@ export interface CallRow {
   recording: RecordingRef | null;
   ai: { status: string; summary: string; qualification: string } | null;
   dismissed: boolean; dismiss_reason: string;
+  needs_callback?: boolean;
+  callback_task_id?: number | null;
 }
 export interface Candidate { id: number; name: string; phone: string; stage: string; owner_name: string; project_name: string; why: string }
 export interface QueueRow extends CallRow { candidates: Candidate[]; same_number_calls: number }
@@ -162,7 +164,7 @@ export function apiQuery(p: CallParams, options: { todayDefault: boolean; keys: 
 export const PAGE_SIZE = 25;
 
 // ---------- Filter bar ----------
-export type FilterName = 'employee' | 'team' | 'project' | 'source' | 'type' | 'status' | 'recording' | 'match';
+export type FilterName = 'employee' | 'team' | 'project' | 'source' | 'type' | 'status' | 'recording' | 'match' | 'min_duration';
 const TYPE_OPTIONS: Option[] = [
   { value: 'incoming', label: 'Incoming' }, { value: 'outgoing', label: 'Outgoing' }, { value: 'missed', label: 'Missed' }, { value: 'rejected', label: 'Rejected' },
 ];
@@ -172,6 +174,9 @@ const RECORDING_OPTIONS: Option[] = [
 ];
 const MATCH_OPTIONS: Option[] = [
   { value: 'matched', label: 'On a lead' }, { value: 'unmatched', label: 'No lead found' }, { value: 'ambiguous', label: 'More than one lead' },
+];
+const DURATION_OPTIONS: Option[] = [
+  { value: '30', label: '30 seconds+' }, { value: '60', label: '1 minute+' }, { value: '180', label: '3 minutes+' }, { value: '300', label: '5 minutes+' }, { value: '600', label: '10 minutes+' },
 ];
 
 export function CallFilterBar({ p, lookups, show, todayDefault, shown, noun, searchPlaceholder, unplacedOnly, children }: {
@@ -202,6 +207,7 @@ export function CallFilterBar({ p, lookups, show, todayDefault, shown, noun, sea
       {pill('status', 'Call status', STATUS_OPTIONS)}
       {pill('recording', 'Recording', RECORDING_OPTIONS)}
       {pill('match', 'Lead match', unplacedOnly ? MATCH_OPTIONS.filter((o) => o.value !== 'matched') : MATCH_OPTIONS)}
+      {pill('min_duration', 'Duration', DURATION_OPTIONS)}
       {children}
     </FilterBar>
   );

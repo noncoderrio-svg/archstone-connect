@@ -1,6 +1,6 @@
 // The Overview tab: the cards from the owner's brief (each one opens the matching list), calls by hour,
 // what needs attention, the employee table and storage. All numbers come from the server for the chosen dates.
-import { Clock, CloudOff, CloudUpload, Hourglass, Link2Off, Mic, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, UserX, WifiOff } from 'lucide-react';
+import { Clock, CloudOff, CloudUpload, Download, Hourglass, Link2Off, Mic, Phone, PhoneForwarded, PhoneIncoming, PhoneMissed, PhoneOutgoing, UserX, WifiOff } from 'lucide-react';
 import { useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ROLE_LABELS, type Role } from '../../../../shared/domain.ts';
@@ -17,6 +17,10 @@ interface OverviewData {
   scope: 'crm_only' | 'all';
   cards: Record<'total' | 'incoming' | 'outgoing' | 'missed' | 'rejected' | 'answered' | 'not_answered' | 'talk_seconds' | 'recordings_captured' | 'recordings_uploaded'
     | 'uploads_pending' | 'uploads_failed' | 'unmatched' | 'ambiguous' | 'employees_no_calls' | 'devices_offline' | 'devices_total' | 'flagged', number>;
+  to_call_back?: number;
+  ai_temperatures?: Record<string, number>;
+  conversions?: { leads_called: number; leads_visited: number; leads_booked: number };
+  daily_targets?: { calls: number; talk_minutes: number };
   employees_no_calls: { id: number; name: string }[];
   devices_offline: { id: number; name: string; user_name: string; last_seen_at: string | null }[];
   by_hour: { hour: number; incoming: number; outgoing: number; missed: number }[];
@@ -24,9 +28,10 @@ interface OverviewData {
 }
 interface EmployeeRow {
   user_id: number; name: string; role: string; team: string;
-  device: { id: number; name: string; model: string; online: boolean; last_seen_at: string | null; battery_percent: number | null; compat_status: string } | null;
-  total: number; incoming: number; outgoing: number; missed: number; rejected: number; connected: number; talk_seconds: number; avg_seconds: number;
+  device: { id: number; name: string; model: string; online: boolean; last_seen_at: string | null; battery_percent: number | null; compat_status: string; call_state?: string } | null;
+  total: number; incoming: number; outgoing: number; missed: number; rejected: number; connected: number; to_call_back?: number; talk_seconds: number; avg_seconds: number;
   recordings: number; recording_upload_rate: number | null; unmatched: number; follow_ups_done: number; last_call_at: string | null; last_activity_at: string | null;
+  daily_call_target?: number; daily_talk_minutes_target?: number; call_state?: string;
 }
 
 const FILTER_KEYS = ['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match', 'device'] as const;
@@ -71,8 +76,8 @@ function EmployeeTable({ p, query }: { p: CallParams; query: string }) {
             <thead>
               <tr className="sticky top-0 z-10 border-b border-line bg-surface-2 text-left text-[13px] text-muted">
                 <th className="px-4 py-2 font-medium">Employee</th>
-                <th className="px-2 py-2 font-medium">Phone</th>
-                {['Total', 'Incoming', 'Outgoing', 'Missed', 'Connected', 'Talk time', 'Average', 'Recorded', 'Follow-ups done'].map((h) => <th key={h} className={head}>{h}</th>)}
+                <th className="px-2 py-2 font-medium">Phone & Live status</th>
+                {['Total', 'Incoming', 'Outgoing', 'Missed', 'To call back', 'Connected', 'Talk time', 'Average', 'Recorded', 'Follow-ups done'].map((h) => <th key={h} className={head}>{h}</th>)}
                 <th className="px-4 py-2 text-right font-medium">Last activity</th>
               </tr>
             </thead>
@@ -86,23 +91,38 @@ function EmployeeTable({ p, query }: { p: CallParams; query: string }) {
                   <td className="px-2 py-2">
                     {r.device ? (
                       <>
-                        <span className="flex items-center gap-1.5 text-ink">
+                        <span className="flex flex-wrap items-center gap-1.5 text-ink">
                           <StatusDot tone={r.device.online ? 'ok' : 'danger'} />
                           <span className="max-w-40 truncate">{r.device.name}</span>
+                          {r.call_state === 'offhook' && <Badge tone="green">On call</Badge>}
+                          {r.call_state === 'ringing' && <Badge tone="amber">Ringing</Badge>}
                         </span>
                         <span className="block text-xs text-muted">
-                          {r.device.online ? 'Online' : `Offline${r.device.last_seen_at ? `, seen ${ago(r.device.last_seen_at)}` : ''}`}
+                          {r.device.online ? (r.call_state === 'offhook' ? 'On call now' : r.call_state === 'ringing' ? 'Ringing now' : 'Online · Available') : `Offline${r.device.last_seen_at ? `, seen ${ago(r.device.last_seen_at)}` : ''}`}
                           {r.device.battery_percent != null && ` · ${r.device.battery_percent}% battery`}
                         </span>
                       </>
                     ) : <span className="text-muted">No phone signed in</span>}
                   </td>
-                  <td className={cx(cell, 'font-medium text-ink')}>{r.total}</td>
+                  <td className={cx(cell, 'font-medium text-ink')}>
+                    {r.total}
+                    {r.daily_call_target ? <span className="block text-xs font-normal text-muted">of {r.daily_call_target} target</span> : null}
+                  </td>
                   <td className={cell}>{r.incoming}</td>
                   <td className={cell}>{r.outgoing}</td>
                   <td className={cell}>{r.missed + r.rejected ? <span title={`${r.missed} missed, ${r.rejected} rejected`}>{r.missed + r.rejected}</span> : 0}</td>
+                  <td className={cell}>
+                    {(r.to_call_back ?? 0) > 0 ? (
+                      <button type="button" className="font-medium text-red-700 hover:underline dark:text-red-400" onClick={() => p.go('calls', { employee: String(r.user_id), to_call_back: '1' })}>
+                        {r.to_call_back}
+                      </button>
+                    ) : 0}
+                  </td>
                   <td className={cell}>{r.connected}</td>
-                  <td className={cell}>{r.talk_seconds ? callLength(r.talk_seconds) : '—'}</td>
+                  <td className={cell}>
+                    {r.talk_seconds ? callLength(r.talk_seconds) : '—'}
+                    {r.daily_talk_minutes_target ? <span className="block text-xs text-muted">of {r.daily_talk_minutes_target}m</span> : null}
+                  </td>
                   <td className={cell}>{r.avg_seconds ? callLength(r.avg_seconds) : '—'}</td>
                   <td className={cell} title="Answered calls that have a recording in the CRM">{r.recording_upload_rate == null ? '—' : `${r.recording_upload_rate}%`}<span className="block text-xs text-muted">{r.recordings} {r.recordings === 1 ? 'file' : 'files'}</span></td>
                   <td className={cell}>{r.follow_ups_done}</td>
@@ -142,7 +162,11 @@ export function OverviewTab({ p, lookups }: { p: CallParams; lookups: Lookups })
   };
 
   const bar = (
-    <CallFilterBar p={p} lookups={lookups} todayDefault show={['employee', 'team', 'project', 'source', 'type', 'status', 'recording']} />
+    <CallFilterBar p={p} lookups={lookups} todayDefault show={['employee', 'team', 'project', 'source', 'type', 'status', 'recording']}>
+      <a href={`/api/call-monitor/export.xlsx?${query}`} className="inline-flex h-9 items-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-[13px] font-medium text-ink hover:bg-surface-2">
+        <Download size={14} />Export Excel
+      </a>
+    </CallFilterBar>
   );
   if (loading && !data) return <>{bar}<Card><ListLoading /></Card></>;
   if (error || !data) return <>{bar}<Card><LoadError error={error} onRetry={() => void reload()} /></Card></>;
@@ -184,6 +208,7 @@ export function OverviewTab({ p, lookups }: { p: CallParams; lookups: Lookups })
         <Tile tone="ok" icon={<PhoneIncoming size={18} />} label="Incoming" value={c.incoming} onClick={() => toCalls({ type: 'incoming' })} />
         <Tile tone="info" icon={<PhoneOutgoing size={18} />} label="Outgoing" value={c.outgoing} hint={c.not_answered ? `${c.not_answered} not answered` : undefined} onClick={() => toCalls({ type: 'outgoing' })} />
         <Tile tone="danger" icon={<PhoneMissed size={18} />} label="Missed" value={c.missed} alert={c.missed > 0} hint={c.rejected ? `plus ${c.rejected} rejected` : undefined} onClick={() => toCalls({ type: 'missed' })} />
+        <Tile tone="danger" icon={<PhoneForwarded size={18} />} label="To call back" value={data.to_call_back ?? 0} alert={(data.to_call_back ?? 0) > 0} hint="missed, not returned yet" onClick={() => toCalls({ to_call_back: '1' })} />
         <Tile tone="violet" icon={<Clock size={18} />} label="Total talk time" value={c.talk_seconds ? callLength(c.talk_seconds) : '0m'} hint="answered calls" onClick={() => toCalls({ status: 'answered' })} />
         <Tile tone="gold" icon={<Mic size={18} />} label="Recordings captured" value={c.recordings_captured}
           hint={c.recordings_captured > c.recordings_uploaded ? `${c.recordings_captured - c.recordings_uploaded} still on the phone` : 'calls with a recording'}
@@ -200,17 +225,36 @@ export function OverviewTab({ p, lookups }: { p: CallParams; lookups: Lookups })
       </div>
 
       {c.total > 0 && (
-        <Card className="mt-3">
-          <CardHeader title={`Call mix ${when}`} hint="Tap a colour to open those calls" />
-          <div className="px-4 pb-4">
-            <StackBar label={`Calls ${when}: ${c.incoming} incoming, ${c.outgoing} outgoing, ${c.missed} missed, ${c.rejected} rejected`} parts={[
-              { label: 'Incoming', value: c.incoming, tone: 'ok', to: callsUrl({ type: 'incoming' }) },
-              { label: 'Outgoing', value: c.outgoing, tone: 'brand', to: callsUrl({ type: 'outgoing' }) },
-              { label: 'Missed', value: c.missed, tone: 'danger', to: callsUrl({ type: 'missed' }) },
-              { label: 'Rejected', value: c.rejected, tone: 'warn', to: callsUrl({ type: 'rejected' }) },
-            ]} />
-          </div>
-        </Card>
+        <div className="mt-3 grid gap-3 lg:grid-cols-2">
+          <Card>
+            <CardHeader title={`Call mix ${when}`} hint="Tap a colour to open those calls" />
+            <div className="px-4 pb-4">
+              <StackBar label={`Calls ${when}: ${c.incoming} incoming, ${c.outgoing} outgoing, ${c.missed} missed, ${c.rejected} rejected`} parts={[
+                { label: 'Incoming', value: c.incoming, tone: 'ok', to: callsUrl({ type: 'incoming' }) },
+                { label: 'Outgoing', value: c.outgoing, tone: 'brand', to: callsUrl({ type: 'outgoing' }) },
+                { label: 'Missed', value: c.missed, tone: 'danger', to: callsUrl({ type: 'missed' }) },
+                { label: 'Rejected', value: c.rejected, tone: 'warn', to: callsUrl({ type: 'rejected' }) },
+              ]} />
+            </div>
+          </Card>
+          <Card>
+            <CardHeader title="Call conversions & AI lead temperature" hint="Outcomes and AI qualification distribution for calls in this period" />
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 px-4 pb-4 text-sm sm:grid-cols-3">
+              <div><dt className="text-xs text-muted">Connected rate</dt><dd className="font-medium text-ink">{c.total ? `${Math.round((c.answered / c.total) * 100)}%` : '0%'}</dd></div>
+              <div><dt className="text-xs text-muted">Recording success</dt><dd className="font-medium text-ink">{c.answered ? `${Math.round((c.recordings_uploaded / c.answered) * 100)}%` : '0%'}</dd></div>
+              <div><dt className="text-xs text-muted">Leads called</dt><dd className="font-medium text-ink">{data.conversions?.leads_called ?? 0}</dd></div>
+              <div><dt className="text-xs text-muted">Site visits / Booked</dt><dd className="font-medium text-ink">{data.conversions?.leads_visited ?? 0} visits · {data.conversions?.leads_booked ?? 0} booked</dd></div>
+              <div className="sm:col-span-2">
+                <dt className="text-xs text-muted">AI lead temperatures</dt>
+                <dd className="mt-0.5 flex flex-wrap gap-1.5">
+                  <Badge tone="red">Hot: {data.ai_temperatures?.hot ?? 0}</Badge>
+                  <Badge tone="amber">Warm: {(data.ai_temperatures?.warm ?? 0) + (data.ai_temperatures?.follow_up_required ?? 0)}</Badge>
+                  <Badge>Cold: {(data.ai_temperatures?.cold ?? 0) + (data.ai_temperatures?.not_interested ?? 0)}</Badge>
+                </dd>
+              </div>
+            </dl>
+          </Card>
+        </div>
       )}
 
       <div className="mt-3 grid gap-3 lg:grid-cols-2">

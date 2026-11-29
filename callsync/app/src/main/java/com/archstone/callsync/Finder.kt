@@ -198,12 +198,15 @@ class Finder(private val context: Context) {
          * "sound_recorder" alone is not here on purpose: on Xiaomi phones that folder holds the person's own voice notes.
          * Xiaomi call recordings are in its "call_rec" folder, which the word "call" already covers.
          */
-        private val FOLDER_HINTS = listOf("call", "phonerecord", "callrecord", "record/call", "recordings/call", "call_rec")
+        private val FOLDER_HINTS = listOf(
+            "call", "phonerecord", "callrecord", "record/call", "recordings/call",
+            "call_rec", "voicecall", "recordings/voicecall", "call_recordings",
+        )
 
         fun looksLikeCallRecording(path: String, name: String): Boolean {
             val p = path.lowercase(Locale.ROOT)
             val n = name.lowercase(Locale.ROOT)
-            return FOLDER_HINTS.any { p.contains(it) } || n.startsWith("call") || n.contains("call_rec") || n.contains("callrec")
+            return FOLDER_HINTS.any { p.contains(it) } || n.startsWith("call") || n.contains("call_rec") || n.contains("callrec") || n.contains("phonerecord")
         }
 
         fun isAudio(name: String, type: String?) = type?.startsWith("audio/") == true || AUDIO_EXT.containsMatchIn(name)

@@ -843,6 +843,11 @@ function CallSyncSettings({ onSaved }: { onSaved: () => void }) {
       scope: f.scope, upload_network: f.upload_network, max_upload_mb: Number(f.max_upload_mb), concurrent_uploads: Number(f.concurrent_uploads),
       upload_hours: f.limited_hours ? { start: Number(f.hours.start), end: Number(f.hours.end) } : null,
       sync_interval_minutes: Number(f.sync_interval_minutes), lookback_days: Number(f.lookback_days), min_app_version_code: Number(f.min_app_version_code),
+      record_incoming: Boolean(f.record_incoming ?? true),
+      record_outgoing: Boolean(f.record_outgoing ?? true),
+      auto_callback_task_on_missed: Boolean(f.auto_callback_task_on_missed ?? false),
+      daily_call_target: Number(f.daily_call_target ?? 50),
+      daily_talk_minutes_target: Number(f.daily_talk_minutes_target ?? 120),
       retention_days: Number(f.retention_days), offline_minutes: Number(f.offline_minutes),
     };
     const done = await run(() => api.put('/call-settings', body), 'Call settings saved');
@@ -908,6 +913,28 @@ function CallSyncSettings({ onSaved }: { onSaved: () => void }) {
             </div>
           )}
           <p className="text-xs text-muted">The call list itself is small and always syncs. These rules are for recording files.</p>
+        </section>
+
+        <section className="space-y-3">
+          <h2 className="text-[15px] font-semibold">Recording direction & missed-call follow-up</h2>
+          <div className="space-y-2 text-sm">
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className="accent-[var(--brand)]" checked={Boolean(f.record_incoming ?? true)} onChange={(e) => setF({ ...f, record_incoming: e.target.checked })} />
+              Upload recordings for incoming calls
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className="accent-[var(--brand)]" checked={Boolean(f.record_outgoing ?? true)} onChange={(e) => setF({ ...f, record_outgoing: e.target.checked })} />
+              Upload recordings for outgoing calls
+            </label>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" className="accent-[var(--brand)]" checked={Boolean(f.auto_callback_task_on_missed ?? false)} onChange={(e) => setF({ ...f, auto_callback_task_on_missed: e.target.checked })} />
+              Automatically create a follow-up "Call back" task when a known lead's call is missed
+            </label>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <TextField label="Daily calls target per employee" hint="Shown on the Overview employee table (0 hides the target)." min={0} max={500} {...num('daily_call_target')} />
+            <TextField label="Daily talk-time target (minutes)" hint="Shown on the Overview employee table (0 hides the target)." min={0} max={720} {...num('daily_talk_minutes_target')} />
+          </div>
         </section>
 
         <section className="space-y-3">

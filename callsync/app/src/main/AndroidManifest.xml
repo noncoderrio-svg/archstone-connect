@@ -19,10 +19,15 @@
     <!-- Lets the employee allow background sync on phones that stop it to save battery -->
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
-    <!-- The background job library asks for this, but this app never runs a foreground service. Left out on purpose. -->
-    <uses-permission
-        android:name="android.permission.FOREGROUND_SERVICE"
-        tools:node="remove" />
+    <!--
+      Automatic sync on phones that freeze background apps (Xiaomi, Redmi, POCO, Oppo, Vivo, Realme...).
+      A visible foreground service with a permanent "Call sync is on" notification keeps the app awake.
+      It does not record and does not listen to calls.
+    -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <!-- Start sync again after the phone restarts, without opening the app -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!--
       Deliberately NOT requested: READ_PHONE_STATE, RECORD_AUDIO, MANAGE_EXTERNAL_STORAGE, contacts, location, SMS,
@@ -80,5 +85,23 @@
         <activity
             android:name=".DiagnosticsActivity"
             android:exported="false" />
+
+        <service
+            android:name=".SyncService"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Sends the company phone's call list and the dialer's own recording files to the company CRM automatically after each call." />
+        </service>
+
+        <receiver
+            android:name=".BootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
     </application>
 </manifest>

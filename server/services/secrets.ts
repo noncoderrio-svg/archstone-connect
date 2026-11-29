@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes } from 'node:crypto';
+import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { config } from '../config.ts';
@@ -21,6 +21,15 @@ function key() {
   }
   cached = Buffer.from(readFileSync(path, 'utf8').trim(), 'hex');
   return cached;
+}
+
+export const signHmac = (payload: string) => createHmac('sha256', key()).update(payload).digest('hex');
+
+export function verifyHmac(payload: string, sig: string): boolean {
+  if (!/^[a-f0-9]{64}$/.test(sig)) return false;
+  const expected = Buffer.from(signHmac(payload), 'hex');
+  const actual = Buffer.from(sig, 'hex');
+  return expected.length === actual.length && timingSafeEqual(expected, actual);
 }
 
 /** AES-256-GCM. Output is iv + auth tag + ciphertext. */

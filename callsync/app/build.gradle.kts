@@ -13,8 +13,8 @@ android {
         applicationId = "com.archstone.callsync"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "2.1"
+        versionCode = 5
+        versionName = "2.3"
         // The CRM address staff sign in to. They can change it on the sign-in screen.
         buildConfigField("String", "DEFAULT_SERVER", "\"https://crm.pyunoraomkar.com\"")
     }

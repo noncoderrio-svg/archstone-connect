@@ -19,6 +19,7 @@ interface Device {
   last_failures: { filename: string; error: string; attempts: number }[]; last_error: string; free_storage_mb: number | null; last_call_sync_at: string | null;
   compat_status: string; compat_checked_at: string | null; notice_ack_at: string | null; calls_today: number; uploads_today: number; policy_current: boolean;
   assigned_at: string | null; released_at: string | null;
+  health_status?: string; troubleshooting?: string[]; selected_sim?: string; sim_slots?: string[]; private_numbers_count?: number; call_state?: string;
 }
 interface Scenario { result: string; note: string; evidence: string }
 interface Report {
@@ -33,6 +34,19 @@ const COMPAT: Record<string, [string, 'neutral' | 'green' | 'amber' | 'red']> = 
   unknown: ['Not tested yet', 'neutral'], compatible: ['Compatible', 'green'], partial: ['Calls only, no recordings', 'amber'], not_compatible: ['Not compatible', 'red'],
 };
 const CompatBadge = ({ status }: { status: string }) => { const [text, tone] = COMPAT[status] ?? [status, 'neutral']; return <Badge tone={tone}>{text}</Badge>; };
+
+const HEALTH_TONE: Record<string, 'green' | 'amber' | 'red' | 'neutral'> = {
+  'FULLY SUPPORTED': 'green',
+  'PARTIALLY SUPPORTED': 'amber',
+  'RECORDING UNAVAILABLE': 'red',
+  'PERMISSION REQUIRED': 'amber',
+  'UPLOAD FAILURE': 'red',
+  'DEVICE OFFLINE': 'red',
+};
+const HealthStatusBadge = ({ status }: { status?: string }) => {
+  if (!status) return null;
+  return <Badge tone={HEALTH_TONE[status] ?? 'neutral'}>{status}</Badge>;
+};
 
 const STATUS_WORDS: Record<string, string> = { signed_out: 'Signed out', disabled: 'Switched off by an admin', unlinked: 'Unlinked' };
 function StatusBadge({ d }: { d: Device }) {
@@ -243,7 +257,7 @@ function DeviceDetail({ id, manage, onClose }: { id: number; manage: boolean; on
         <div className="space-y-4">
           <div className="flex flex-wrap items-center gap-2">
             <p className="font-medium text-ink">{d.name || d.model || 'Phone'} · {d.user_name}</p>
-            <StatusBadge d={d} /><CompatBadge status={d.compat_status} />
+            <StatusBadge d={d} /><HealthStatusBadge status={d.health_status} /><CompatBadge status={d.compat_status} />
           </div>
           <dl className="grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
             <Fact label="Maker and model">{[d.manufacturer, d.model].filter(Boolean).join(' ') || '—'}</Fact>
@@ -252,6 +266,8 @@ function DeviceDetail({ id, manage, onClose }: { id: number; manage: boolean; on
             <Fact label="Phone app (dialer)">{d.dialer_label || d.dialer_package || 'Not reported yet'}</Fact>
             <Fact label="Recordings come from">{SOURCE_WORDS[d.recording_source] ?? d.recording_source}</Fact>
             <Fact label="Recordings folder">{d.recording_folder || '—'}</Fact>
+            <Fact label="SIM cards synced">{!d.selected_sim || d.selected_sim === 'all' ? 'All SIMs' : `Only SIM ${d.selected_sim}`}{d.sim_slots?.length ? ` (seen: ${d.sim_slots.join(', ')})` : ''}</Fact>
+            <Fact label="Private numbers on phone">{(d.private_numbers_count ?? 0) > 0 ? `${d.private_numbers_count} excluded on device` : 'None excluded'}</Fact>
             <Fact label="Free space on the phone">{d.free_storage_mb == null ? 'Not reported yet' : `${d.free_storage_mb.toLocaleString('en-IN')} MB`}</Fact>
             <Fact label="Last call list sync">{d.last_call_sync_at ? ago(d.last_call_sync_at) : 'Never'}</Fact>
             <Fact label="Last recording upload">{d.last_upload_at ? ago(d.last_upload_at) : 'Never'}</Fact>
@@ -259,6 +275,14 @@ function DeviceDetail({ id, manage, onClose }: { id: number; manage: boolean; on
             <Fact label="Sync rules">{d.policy_current ? 'Up to date' : 'Waiting to pick up the latest rules'}</Fact>
             <Fact label="Compatibility checked">{d.compat_checked_at ? dateTime(d.compat_checked_at) : 'Never'}</Fact>
           </dl>
+          {!!d.troubleshooting?.length && (
+            <div className="rounded-xl border border-line bg-surface-2 p-3 text-sm">
+              <p className="text-[13px] font-medium text-ink">Device setup & troubleshooting guide ({d.health_status || 'Status'})</p>
+              <ul className="mt-1 list-disc space-y-1 pl-5 text-[13px] text-body">
+                {d.troubleshooting.map((step, idx) => <li key={idx}>{step}</li>)}
+              </ul>
+            </div>
+          )}
           {d.last_error && <ErrorNote>Last problem the phone reported: {d.last_error}</ErrorNote>}
           {!!d.last_failures.length && (
             <div>
@@ -408,7 +432,7 @@ export function PhonesTab({ p }: { p: CallParams }) {
                           <p className="truncate text-[13px] text-muted">{phoneName(d)}</p>
                         </div>
                       </div>
-                      <div className="flex flex-wrap items-center gap-1.5"><StatusBadge d={d} /><CompatBadge status={d.compat_status} /></div>
+                      <div className="flex flex-wrap items-center gap-1.5"><StatusBadge d={d} /><HealthStatusBadge status={d.health_status} /><CompatBadge status={d.compat_status} /></div>
                     </div>
                     <dl className="mt-3 grid grid-cols-2 gap-x-4 gap-y-2 sm:grid-cols-3">
                       <Fact label="Last seen">{d.last_seen_at ? ago(d.last_seen_at) : 'Never'}</Fact>
@@ -427,6 +451,7 @@ export function PhonesTab({ p }: { p: CallParams }) {
                       <Fact label="Today">{d.calls_today} {d.calls_today === 1 ? 'call' : 'calls'} · {d.uploads_today} {d.uploads_today === 1 ? 'recording' : 'recordings'}</Fact>
                       <Fact label="Waiting on the phone">{d.queue_calls} {d.queue_calls === 1 ? 'call' : 'calls'} · {d.queue_pending} {d.queue_pending === 1 ? 'recording' : 'recordings'}</Fact>
                       <Fact label="Failed uploads"><span className={cx(d.queue_failed > 0 && 'font-medium text-red-700 dark:text-red-400')}>{d.queue_failed}</span></Fact>
+                      {!oldApp && <Fact label="SIM & privacy">{!d.selected_sim || d.selected_sim === 'all' ? 'All SIMs' : `Only SIM ${d.selected_sim}`}{(d.private_numbers_count ?? 0) > 0 ? ` · ${d.private_numbers_count} private` : ''}</Fact>}
                     </dl>
                     <div className="mt-3 flex flex-wrap gap-1.5">
                       {reported
