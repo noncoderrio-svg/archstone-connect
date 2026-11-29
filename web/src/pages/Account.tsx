@@ -1,7 +1,7 @@
 import { Bell, BellRing, CalendarDays, Check, History, KeyRound, ShieldCheck, UserRound } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { ALERT_KINDS } from '../../../shared/domain.ts';
-import { setSound, soundOn } from '../lib/alerts.ts';
+import { MySounds } from '../components/SoundSettings.tsx';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ROLE_LABELS } from '../../../shared/domain.ts';
 import { Page } from '../components/Layout.tsx';
@@ -68,7 +68,6 @@ export function TwoFactorSetup({ onDone }: { onDone: () => void }) {
 
 function AlertChoices({ prefs, hasPhone }: { prefs: { push: Record<string, boolean>; whatsapp: Record<string, boolean> }; hasPhone: boolean }) {
   const [f, setF] = useState(prefs);
-  const [sound, setSoundState] = useState(soundOn());
   const { busy, run } = useAction();
   const toast = useToast();
   const flip = (channel: 'push' | 'whatsapp', key: string, on: boolean) => setF((s) => ({ ...s, [channel]: { ...s[channel], [key]: on } }));
@@ -97,7 +96,6 @@ function AlertChoices({ prefs, hasPhone }: { prefs: { push: Record<string, boole
         </tbody>
       </table>
       {!hasPhone && <p className="mt-1 text-[13px] text-muted">Ask your administrator to add your mobile number to get WhatsApp alerts.</p>}
-      <label className="mt-2 flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[var(--brand)]" checked={sound} onChange={(e) => { setSound(e.target.checked); setSoundState(e.target.checked); }} />Play a sound with pop-up alerts on this device</label>
       <div className="mt-3 flex gap-2">
         <Button variant="primary" busy={busy} onClick={() => run(() => api.put('/account/alerts', f), 'Alert choices saved')}>Save</Button>
         <Button busy={busy} onClick={sendTest}>Send test alert</Button>
@@ -251,6 +249,7 @@ export default function Account() {
         </Section>
 
         <AlertChoices prefs={data.alert_prefs} hasPhone={data.has_phone} />
+        <MySounds />
         {inAndroidApp()
           ? <AppPushSection ready={data.app_push_ready} devices={data.app_devices} reload={reload} />
           : <PushSection enabled={data.push_enabled} publicKey={data.push_key} onChange={reload} />}

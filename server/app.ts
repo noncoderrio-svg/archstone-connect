@@ -25,6 +25,7 @@ import { insights } from './routes/insights.ts';
 import { messaging } from './routes/messaging.ts';
 import { postsales, publicBuyer } from './routes/postsales.ts';
 import { routing } from './routes/routing.ts';
+import { sounds } from './routes/sounds.ts';
 import { sales } from './routes/sales.ts';
 import { webhooks } from './routes/webhooks.ts';
 import { workplace } from './routes/workplace.ts';
@@ -96,7 +97,7 @@ export function createApp() {
   app.get('/api/call-app/download', callAppSignInPage);
   app.use('/public', rateLimit(600), publicMedia, publicBuyer);
   // featureGate: a part switched off in Settings → Features answers 404 here, before any of its routes.
-  app.use('/api', requireAuth, featureGate, erase, admin, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, sales, messaging, workplace, mobileApp, marketing, recordings, callMonitor, callDelete, callAi);
+  app.use('/api', requireAuth, featureGate, erase, admin, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, sales, messaging, workplace, mobileApp, sounds, marketing, recordings, callMonitor, callDelete, callAi);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found.')));
 
   const dist = resolve('dist');

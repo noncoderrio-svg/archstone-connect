@@ -5,7 +5,9 @@ import {
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { BOOKING_ROLES, CLOSING_ROLES, LEAD_ROLES, ROLE_LABELS, type Action, type FeatureKey } from '../../../shared/domain.ts';
-import { POPUP_KINDS, playChime } from '../lib/alerts.ts';
+import { POPUP_KINDS } from '../lib/alerts.ts';
+import { alertSounds, startSounds } from '../lib/sounds.ts';
+import { SoundHint } from './SoundHint.tsx';
 import { api, connectLiveUpdates, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { initials, isToday, timeAgo } from '../lib/format.ts';
@@ -556,11 +558,12 @@ function Notifications() {
     if (!data) return;
     const newest = data.notifications[0]?.id ?? 0;
     if (seen.current === null) { seen.current = newest; return; } // Old alerts must not pop up after a refresh.
-    const fresh = data.notifications.filter((n: any) => n.id > seen.current! && POPUP_KINDS.includes(n.kind));
+    const arrived = data.notifications.filter((n: any) => n.id > seen.current!);
+    const fresh = arrived.filter((n: any) => POPUP_KINDS.includes(n.kind));
     seen.current = newest;
+    alertSounds(arrived.map((n: any) => n.sound)); // New alerts only, never the old ones loading on page open. The player picks the most important and limits the pace.
     if (!fresh.length) return;
     setLive((l) => [...fresh, ...l].slice(0, 3));
-    playChime(fresh[0].kind);
     for (const n of fresh) setTimeout(() => dismiss(n.id), 25000);
   }, [data]);
 
@@ -651,6 +654,7 @@ export function Layout() {
   const tabDot: Record<string, number> = { '/followups': counts?.overdue ?? 0, '/inbox': counts?.unread ?? 0 };
 
   useEffect(() => connectLiveUpdates(), []);
+  useEffect(() => startSounds(), []);
   useEffect(() => keepDeviceRegistered(), []);
   useEffect(() => {
     window.archstoneOpen = (link) => { if (safeLink(link)) nav(link); };
@@ -684,6 +688,7 @@ export function Layout() {
           <p className="bg-warn-soft px-4 py-1 text-center text-[13px] text-warn-ink">Demo mode: sample data, and WhatsApp messages are simulated, not sent.</p>
         )}
         <NotificationsReminder />
+        <SoundHint />
         {(!online || pending > 0) && (
           <p className="flex items-center justify-center gap-1.5 bg-slate-800 px-4 py-1 text-[13px] text-white">
             <WifiOff size={14} />

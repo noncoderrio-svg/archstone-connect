@@ -450,6 +450,7 @@ addColumn('tasks', 'last_overdue_at', 'TEXT');
 addColumn('tasks', 'escalated', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('notifications', 'kind', `TEXT NOT NULL DEFAULT ''`);
 addColumn('users', 'alert_prefs', `TEXT NOT NULL DEFAULT '{}'`);
+addColumn('users', 'sound_prefs', `TEXT NOT NULL DEFAULT '{}'`);
 addColumn('users', 'data_scope', `TEXT NOT NULL DEFAULT ''`);
 addColumn('users', 'team', `TEXT NOT NULL DEFAULT ''`);
 addColumn('leads', 'wa_number_id', 'INTEGER');
@@ -495,6 +496,16 @@ CREATE TABLE IF NOT EXISTS media_assets (
   size INTEGER NOT NULL,
   storage_name TEXT NOT NULL UNIQUE,
   token TEXT NOT NULL UNIQUE,
+  uploaded_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS notification_sounds (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  duration_ms INTEGER,
+  storage_name TEXT NOT NULL UNIQUE,
   uploaded_by INTEGER REFERENCES users(id),
   created_at TEXT NOT NULL DEFAULT (datetime('now'))
 );

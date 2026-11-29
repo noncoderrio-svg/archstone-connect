@@ -5,18 +5,19 @@ import { useSearchParams } from 'react-router-dom';
 import { FEATURES, FEATURE_GROUPS, ROLES, ROLE_LABELS, SOURCES, STAGES, type FeatureDef } from '../../../shared/domain.ts';
 import { DatePill, FilterBar, FilterPill, SearchBox, dateBounds, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
+import { AdminSounds } from '../components/SoundSettings.tsx';
 import { LABEL_COLORS, LabelChip } from '../components/Labels.tsx';
 import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Segmented, Select, SelectField, Spinner, Switch, Tabs, TextField, cx, useAction, useConfirm } from '../components/ui.tsx';
 import { api, uploadWithProgress, useApi } from '../lib/api.ts';
 import { dateTime } from '../lib/format.ts';
 import { useAuth } from '../lib/auth.tsx';
 
-const TABS = ['Features', 'Mobile app', 'Rules', 'Calls and AI', 'Alerts', 'Workflows', 'Labels', 'Reports', 'Integrations', 'Automations', 'Deleted leads', 'Audit log'] as const;
+const TABS = ['Features', 'Mobile app', 'Rules', 'Calls and AI', 'Alerts', 'Sounds', 'Workflows', 'Labels', 'Reports', 'Integrations', 'Automations', 'Deleted leads', 'Audit log'] as const;
 
 /** The tabs sit in three groups so the row stays short. Which tabs show is still decided by the same admin check. */
 const TAB_GROUPS: { label: string; tabs: (typeof TABS)[number][] }[] = [
   { label: 'General', tabs: ['Features', 'Mobile app', 'Rules', 'Labels'] },
-  { label: 'Alerts and automation', tabs: ['Calls and AI', 'Alerts', 'Workflows', 'Automations', 'Reports'] },
+  { label: 'Alerts and automation', tabs: ['Calls and AI', 'Alerts', 'Sounds', 'Workflows', 'Automations', 'Reports'] },
   { label: 'Data and security', tabs: ['Integrations', 'Deleted leads', 'Audit log'] },
 ];
 
@@ -1115,6 +1116,7 @@ export default function Settings() {
       {current === 'Rules' && <Rules initial={data.settings} />}
       {current === 'Calls and AI' && <CallsAndAi onSaved={reload} openConnections={() => setTab('Integrations')} />}
       {current === 'Alerts' && <AlertRules initial={data.settings.alert_rules} onSaved={reload} />}
+      {current === 'Sounds' && <AdminSounds />}
       {current === 'Workflows' && <Workflows />}
       {current === 'Labels' && <LabelSettings />}
       {current === 'Reports' && <ReportSchedule settings={data.settings} runs={data.report_runs} onSaved={reload} />}

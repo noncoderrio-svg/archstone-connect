@@ -3,6 +3,7 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
+import { soundTypeFor } from '../../shared/sounds.ts';
 import { ALERT_DEFAULTS, ROLES, SOURCES, isManager } from '../../shared/domain.ts';
 import {
   assertNotLocked, clearFailures, createSession, destroySession, destroyUserSessions, generatePassword, hashPassword,
@@ -138,7 +139,7 @@ admin.get('/events', (req, res) => {
 // ---------- Notifications ----------
 admin.get('/notifications', (req, res) => {
   res.json({
-    notifications: all('SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 30', req.user.id),
+    notifications: all<any>('SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 30', req.user.id).map((n) => ({ ...n, sound: soundTypeFor(n.kind ?? '', n.title ?? '') })),
     unread: get<{ n: number }>('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND read_at IS NULL', req.user.id)!.n,
   });
 });
