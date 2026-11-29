@@ -8,7 +8,10 @@ import { Page } from '../components/Layout.tsx';
 import { Avatar, Badge, Button, Card, Empty, ErrorNote, IconButton, Input, Logo, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, TextField, cx, useAction, useToast } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
-import { dateTime, fullRupees, isOverdue, lakhs } from '../lib/format.ts';
+import { dateTime, fullRupees, lakhs } from '../lib/format.ts';
+
+/** Today's date in India. A payment is overdue once its due date has passed on the Indian calendar. */
+const istToday = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
 
 interface Item { label: string; due_date: string; amount_lakhs: string }
 
@@ -105,7 +108,7 @@ function BookingModal({ id, onClose }: { id: number; onClose: () => void }) {
           <li key={p.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
             <div className="min-w-40 flex-1">
               <p className="font-medium text-ink">{p.label}</p>
-              <p className={!p.paid_at && isOverdue(`${p.due_date} 23:59:59`) ? 'text-xs text-red-700 dark:text-red-400' : 'text-xs text-muted'}>
+              <p className={!p.paid_at && p.due_date < istToday() ? 'text-xs text-red-700 dark:text-red-400' : 'text-xs text-muted'}>
                 Due {p.due_date}{p.paid_at ? ` · Paid ${dateTime(p.paid_at)}` : ''}
               </p>
             </div>
@@ -197,14 +200,17 @@ export default function Bookings() {
   const { data, error, loading, reload } = useApi('/bookings', ['bookings']);
   const [urlParams] = useSearchParams();
   const [open, setOpen] = useState<number | null>(Number(urlParams.get('open')) || null);
-  const { f, set, clear, activeCount } = useFilters(['q', 'status', 'project', 'handover', 'payment', 'date', 'from', 'to', 'sort'] as const);
+  const { f, set, clear, activeCount } = useFilters(['q', 'status', 'project', 'handover', 'payment', 'date', 'from', 'to', 'sort', 'ids'] as const);
   if (loading) return <Spinner />;
   if (error || !data) return <Page><ErrorNote>{error}</ErrorNote></Page>;
+  // A link from another page (e.g. Channel Partners, "Bookings this month") can name the exact bookings it counted.
+  const chosen = f.ids ? new Set(f.ids.split(',').map(Number)) : null;
   const rows = filterRows<any>(data.bookings, f, {
     search: (b) => [b.lead_name, b.project_name, b.unit_number, b.tower],
     match: { status: (b) => b.status, project: (b) => b.project_name, handover: (b) => b.handover_status },
     date: (b) => b.created_at,
-    test: (b) => !f.payment || (f.payment === 'overdue' ? b.overdue > 0 : f.payment === 'none' ? !b.milestones : b.milestones > 0 && !b.overdue),
+    test: (b) => (!chosen || chosen.has(b.id))
+      && (!f.payment || (f.payment === 'overdue' ? b.overdue > 0 : f.payment === 'none' ? !b.milestones : b.milestones > 0 && !b.overdue)),
     sort: {
       value: (a, b) => b.amount_lakhs - a.amount_lakhs,
       balance: (a, b) => (b.amount_lakhs - b.collected_lakhs) - (a.amount_lakhs - a.collected_lakhs),
@@ -229,6 +235,7 @@ export default function Bookings() {
         <FilterPill label="Project" value={f.project} options={optionsFrom<any>(data.bookings, (b) => b.project_name)} onChange={(project) => set({ project })} />
         <FilterPill label="Handover" value={f.handover} options={toOptions(HANDOVER_STAGES)} onChange={(handover) => set({ handover })} />
         {pay && <FilterPill label="Payments" value={f.payment} options={[{ value: 'overdue', label: 'Overdue' }, { value: 'clear', label: 'On track' }, { value: 'none', label: 'No schedule' }]} onChange={(payment) => set({ payment })} />}
+        {f.ids && <FilterPill label="Showing" value={f.ids} options={[{ value: f.ids, label: 'Chosen bookings' }]} onChange={(ids) => set({ ids })} />}
         <FilterPill label="Sort" value={f.sort} options={[{ value: '', label: 'Newest first' }, { value: 'value', label: 'Highest value' }, { value: 'balance', label: 'Largest balance' }]} onChange={(sort) => set({ sort })} clearable={false} />
       </FilterBar>
       <Card>

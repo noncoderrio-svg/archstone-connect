@@ -3,7 +3,11 @@ import { GOALS, ROLE_GOALS, targetMet, type GoalKey, type Role } from '../../sha
 import { all, get } from '../db.ts';
 
 export const currentMonth = () => new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 7);
-const monthStart = (month: string) => `${month}-01 00:00:00`;
+/** Midnight on the 1st of a month in India, written as the matching stored UTC time (the evening before, 18:30). */
+export const monthStart = (month: string) => {
+  const [y, m] = month.split('-').map(Number);
+  return new Date(Date.UTC(y, m - 1, 1) - 330 * 60000).toISOString().slice(0, 19).replace('T', ' ');
+};
 const n = (sql: string, ...p: (string | number)[]) => Number(get<{ n: number }>(sql, ...p)?.n ?? 0);
 const inList = (ids: number[]) => (ids.length ? ids.join(',') : 'NULL');
 

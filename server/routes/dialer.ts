@@ -8,6 +8,7 @@ import { LEAD_ROLES } from '../../shared/domain.ts';
 import { audit, broadcast, leadScope, normalizePhone, notify, presentLead, workableLead } from '../services/core.ts';
 import { teamOf } from '../services/hierarchy.ts';
 import { ingestLead, logActivity, markResponded } from '../services/leads.ts';
+import { istDayStart } from '../services/phoneCalls.ts';
 
 export const dialer = Router();
 
@@ -57,7 +58,7 @@ dialer.get('/dialer/next', (req, res) => {
 });
 
 const callsToday = (userId: number) =>
-  get<{ n: number }>(`SELECT COUNT(*) n FROM activities WHERE actor_id = ? AND type = 'call' AND created_at >= ?`, userId, `${nowIso().slice(0, 10)} 00:00:00`)!.n;
+  get<{ n: number }>(`SELECT COUNT(*) n FROM activities WHERE actor_id = ? AND type = 'call' AND created_at >= ?`, userId, istDayStart())!.n;
 
 /** One-click SMS or email: the phone sends it, and this records that it happened. */
 dialer.post('/leads/:id/touch', (req, res) => {

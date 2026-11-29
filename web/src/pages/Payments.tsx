@@ -143,7 +143,7 @@ export default function Payments() {
                   <Tap to={`/bookings?open=${b.id}`} label={`Open booking for ${b.lead_name}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line py-3 pr-7 pl-4">
                     <div className="min-w-0 flex-1">
                       <Link to={`/leads/${b.lead_id}`} className="font-medium text-ink hover:underline">{b.lead_name}</Link>
-                      <p className="text-[13px] text-muted">Flat {b.tower}-{b.unit_number} · {b.phone} · booked {prettyDate(b.created_at.slice(0, 10))}</p>
+                      <p className="text-[13px] text-muted">Flat {b.tower}-{b.unit_number} · {b.phone} · booked {prettyDate(b.created_at)}</p>
                     </div>
                     <div className="min-w-44 text-sm tabular-nums">
                       <p className="text-right"><span className="font-semibold text-ink">{lakhs(b.collected_lakhs)}</span> <span className="text-muted">of {lakhs(b.amount_lakhs)} collected</span></p>

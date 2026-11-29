@@ -235,9 +235,9 @@ export default function Partners() {
 
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Stat label="Contact today" value={due.length} icon={<UserRoundCheck size={18} />} tone={due.length ? 'alert' : 'warn'} active={f.due === '1'} onClick={() => set({ due: f.due === '1' ? '' : '1' })} hint="Follow-up date reached, or never contacted" />
-        <Stat label="Partner leads, last 7 days" value={data.recent_leads.length} icon={<UserPlus size={18} />} tone="brand" to="/leads?source=Channel%20Partner&date=last_7" />
-        <Stat label="Partner site visits, last 7 days" value={data.recent_visits.length} icon={<CalendarDays size={18} />} tone="info" to="/visits?view=list&source=Channel%20Partner&date=last_7" />
-        <Stat label="Bookings this month" value={data.month_bookings.length} icon={<Handshake size={18} />} tone="ok" to="/bookings?date=this_month" hint={data.month_bookings.length ? lakhs(monthValue) : undefined} />
+        <Stat label="Partner leads, last 7 days" value={data.counts.leads_7d} icon={<UserPlus size={18} />} tone="brand" to="/leads?source=Channel%20Partner&date=last_7" />
+        <Stat label="Partner site visits, last 7 days" value={data.counts.visits_7d} icon={<CalendarDays size={18} />} tone="info" to="/visits?view=list&source=Channel%20Partner&date=last_7" />
+        <Stat label="Bookings this month" value={data.month_bookings.length} icon={<Handshake size={18} />} tone="ok" to={`/bookings?date=this_month&status=active&ids=${data.month_bookings.map((b: any) => b.id).join(',') || '0'}`} hint={data.month_bookings.length ? lakhs(monthValue) : undefined} />
         <Stat label="Commission due" value={lakhs(commissionDue)} icon={<BadgeIndianRupee size={18} />} tone="gold" active={f.commission === 'pending'} onClick={() => set({ commission: f.commission === 'pending' ? '' : 'pending' })} hint="Waiting for approval" />
       </div>
 

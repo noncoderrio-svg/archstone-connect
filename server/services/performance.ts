@@ -3,6 +3,7 @@ import type { SessionUser } from '../auth.ts';
 import { projectIdsOf, roleTargets } from './targets.ts';
 import { all, nowIso } from '../db.ts';
 import { teamOf } from './hierarchy.ts';
+import { istDayStart } from './phoneCalls.ts';
 
 /** A follow-up finished within this many minutes of its time still counts as on time. */
 const GRACE_MINUTES = 30;
@@ -47,8 +48,10 @@ function visibleAgents(user: SessionUser, q: Record<string, string>) {
 }
 
 export function agentPerformance(user: SessionUser, q: Record<string, string>) {
-  const from = q.created_from || new Date(Date.now() - 30 * 86400000).toISOString();
-  const to = q.created_to || new Date().toISOString();
+  // With no dates given, the last 30 India days ending tonight: the same as the Performance page's "Last 30 days".
+  const istMoment = (offsetDays: number) => Date.parse(`${istDayStart(offsetDays).replace(' ', 'T')}Z`);
+  const from = q.created_from || new Date(istMoment(-29)).toISOString();
+  const to = q.created_to || new Date(istMoment(1) - 1).toISOString();
   const project = Number(q.project) || 0;
   const leadFilter = 'l.deleted_at IS NULL AND (? = 0 OR l.project_id = ?)';
   const inRange = (column: string) => `datetime(${column}) >= datetime(?) AND datetime(${column}) <= datetime(?)`;
@@ -80,10 +83,17 @@ export function agentPerformance(user: SessionUser, q: Record<string, string>) {
     from, to, project, project,
   ));
   const leads = byId(all<any>(
-    `SELECT l.owner_id AS id, SUM(${inRange('l.created_at')}) AS new_leads, SUM(l.stage = 'Booked' AND ${inRange('l.updated_at')}) AS booked,
+    `SELECT l.owner_id AS id, SUM(${inRange('l.created_at')}) AS new_leads,
        AVG(CASE WHEN l.first_response_at IS NOT NULL AND ${inRange('l.created_at')} THEN (julianday(l.first_response_at) - julianday(l.created_at)) * 1440 END) AS response
      FROM leads l WHERE ${leadFilter} GROUP BY l.owner_id`,
-    from, to, from, to, from, to, project, project,
+    from, to, from, to, project, project,
+  ));
+  // Bookings made in the period on the person's leads. (A lead's updated_at moves with every call or note,
+  // so "stage Booked and updated in the period" counted old bookings again.)
+  const booked = byId(all<any>(
+    `SELECT l.owner_id AS id, COUNT(*) AS booked FROM bookings b JOIN leads l ON l.id = b.lead_id
+     WHERE b.status = 'active' AND ${inRange('b.created_at')} AND ${leadFilter} GROUP BY l.owner_id`,
+    from, to, project, project,
   ));
   const messages = byId(all<any>(
     `SELECT m.actor_id AS id, COUNT(*) AS messages FROM wa_messages m JOIN leads l ON l.id = m.lead_id
@@ -105,7 +115,7 @@ export function agentPerformance(user: SessionUser, q: Record<string, string>) {
       on_time_rate: onTimeRate, avg_delay_minutes: t.avg_delay == null ? null : Math.round(t.avg_delay),
       calls: c.calls ?? 0, connected: c.connected ?? 0, connect_rate: connectRate,
       visits: visits.get(u.id)?.visits ?? 0, messages: messages.get(u.id)?.messages ?? 0,
-      new_leads: l.new_leads ?? 0, booked: l.booked ?? 0, response_minutes: response,
+      new_leads: l.new_leads ?? 0, booked: booked.get(u.id)?.booked ?? 0, response_minutes: response,
       score: activityScore(onTimeRate, connectRate, responsePoints(response)),
       // This month's target met, by the person's own role goals.
       target_score: roleTargets({ id: u.id, role: u.role, project_ids: projectIdsOf(u.id) }).score,

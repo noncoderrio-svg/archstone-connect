@@ -11,7 +11,7 @@ import { useAuth } from '../lib/auth.tsx';
 import { inr, lakhs } from '../lib/format.ts';
 
 function SpendModal({ onClose }: { onClose: () => void }) {
-  const [f, setF] = useState({ source: 'Meta Ads', campaign: '', spend_date: new Date().toISOString().slice(0, 10), amount_inr: '' });
+  const [f, setF] = useState({ source: 'Meta Ads', campaign: '', spend_date: new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10) /* today in India */, amount_inr: '' });
   const { busy, run } = useAction();
   const submit = async (e: FormEvent) => {
     e.preventDefault();

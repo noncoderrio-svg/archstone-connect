@@ -111,7 +111,7 @@ postsales.get('/bookings', (req, res) => {
       `SELECT b.*, l.name AS lead_name, u.tower, u.number AS unit_number, p.name AS project_name,
         COALESCE((SELECT SUM(x.amount_lakhs) FROM payments x WHERE x.booking_id = b.id AND x.paid_at IS NOT NULL), 0) AS collected_lakhs,
         (SELECT COUNT(*) FROM payments x WHERE x.booking_id = b.id) AS milestones,
-        (SELECT COUNT(*) FROM payments x WHERE x.booking_id = b.id AND x.paid_at IS NULL AND x.due_date < date('now')) AS overdue
+        (SELECT COUNT(*) FROM payments x WHERE x.booking_id = b.id AND x.paid_at IS NULL AND x.due_date < date('now', '+330 minutes')) AS overdue
        FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id
        WHERE ${scope.sql} ORDER BY b.id DESC LIMIT 200`,
       ...scope.params,
@@ -171,7 +171,7 @@ postsales.post('/payments/:id/paid', requirePermission('payment.record'), (req, 
   if (p.paid_at) throw new HttpError(409, 'This payment is already recorded.');
   const { reference } = z.object({ reference: z.string().trim().min(3, 'Enter the cheque or transaction reference.').max(80) }).parse(req.body);
   const receipt = tx(() => {
-    const year = nowIso().slice(0, 4);
+    const year = new Date(Date.now() + 330 * 60000).toISOString().slice(0, 4); // the India year
     const count = get<{ n: number }>(`SELECT COUNT(*) n FROM payments WHERE receipt_number LIKE ?`, `${RECEIPT_PREFIX}-${year}-%`)!.n;
     const number = `${RECEIPT_PREFIX}-${year}-${String(count + 1).padStart(5, '0')}`;
     run('UPDATE payments SET paid_at = ?, reference = ?, receipt_number = ?, recorded_by = ? WHERE id = ?', nowIso(), reference, number, req.user.id, p.id);

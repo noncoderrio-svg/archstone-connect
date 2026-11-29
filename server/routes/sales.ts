@@ -292,18 +292,27 @@ sales.post('/units/:id/customer', (req, res) => {
   res.json({ ok: true });
 });
 
-sales.get('/approvals', (req, res) => {
-  const scope = leadScope(req.user);
-  const mine = req.user.permissions.includes('approval.review') ? '' : 'AND a.requested_by = ?';
+/**
+ * Which approvals the Approvals list shows this person, as SQL to add after the lead scope. Reviewers see every
+ * request; anyone else sees their own. Counts elsewhere use this too, so a count matches the list it opens.
+ */
+export function approvalsShownSql(user: SessionUser) {
+  const mine = user.permissions.includes('approval.review') ? '' : 'AND a.requested_by = ?';
   // Discount approvals switched off: discount requests are hidden here, not deleted.
   const types = featureOn('discounts') ? '' : `AND a.type != 'discount'`;
+  return { sql: `${mine} ${types}`, params: mine ? [user.id] : [] };
+}
+
+sales.get('/approvals', (req, res) => {
+  const scope = leadScope(req.user);
+  const shown = approvalsShownSql(req.user);
   res.json({
     approvals: all(
       `SELECT a.*, l.name AS lead_name, u.number AS unit_number, u.tower, p.name AS project_name, r.name AS requested_by_name
        FROM approvals a JOIN leads l ON l.id = a.lead_id LEFT JOIN units u ON u.id = a.unit_id
        LEFT JOIN projects p ON p.id = u.project_id JOIN users r ON r.id = a.requested_by
-       WHERE ${scope.sql} ${mine} ${types} ORDER BY a.status = 'pending' DESC, a.id DESC LIMIT 100`,
-      ...scope.params, ...(mine ? [req.user.id] : []),
+       WHERE ${scope.sql} ${shown.sql} ORDER BY a.status = 'pending' DESC, a.id DESC LIMIT 100`,
+      ...scope.params, ...shown.params,
     ),
   });
 });

@@ -1,5 +1,5 @@
 import { LEAD_ROLES, isViewOnly } from '../../shared/domain.ts';
-import { currentMonth, projectIdsOf, roleTargets, targetFor } from './targets.ts';
+import { currentMonth, monthStart, projectIdsOf, roleTargets, targetFor } from './targets.ts';
 import { existsSync } from 'node:fs';
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
@@ -11,6 +11,12 @@ import { clauseSql, leadFilters } from './filters.ts';
 const FUNNEL = ['Not Contacted', 'Contacted', 'Qualified', 'Site Visit Scheduled', 'Site Visit Done', 'Working Deal', 'Booked'];
 
 const sinceDays = (days: number) => new Date(Date.now() - days * 86400000).toISOString().slice(0, 19).replace('T', ' ');
+/** The India calendar date of a stored UTC time ('YYYY-MM-DD HH:MM:SS'), to compare with plain India dates such as spend_date. */
+/** The India date of a stored UTC time. A value that is not a time (a hand-typed address) keeps its own date part instead of failing. */
+const istDateOf = (stored: string) => {
+  const ms = Date.parse(`${stored.replace(' ', 'T').replace(/Z$/, '')}Z`);
+  return Number.isNaN(ms) ? stored.slice(0, 10) : new Date(ms + 330 * 60000).toISOString().slice(0, 10);
+};
 
 /** One report for every use: the screen, exports, schedules and AI answers. Always limited to what this user may see. */
 export function buildReport(user: SessionUser, days: number, q: Record<string, unknown> = {}) {
@@ -18,7 +24,13 @@ export function buildReport(user: SessionUser, days: number, q: Record<string, u
   const filter = leadFilters({ project: q.project, owner: q.owner, source: q.source, created_to: q.created_to });
   const scope = { sql: base.sql + clauseSql(filter), params: [...base.params, ...filter.params] };
   const since = typeof q.created_from === 'string' && q.created_from ? q.created_from.slice(0, 19).replace('T', ' ') : sinceDays(days);
-  const until = typeof q.created_to === 'string' && q.created_to ? q.created_to.slice(0, 10) : '9999-12-31';
+  // The end of the chosen range as a stored time, or null for "up to now".
+  const untilAt = typeof q.created_to === 'string' && q.created_to ? q.created_to.slice(0, 19).replace('T', ' ') : null;
+  // Ad spend is entered per India day, so the range is cut by India dates, not by the UTC date of its bounds.
+  const sinceDay = istDateOf(since);
+  const untilDay = untilAt ? istDateOf(untilAt) : '9999-12-31';
+  /** "and before the end of the range", for a stored time column. */
+  const before = (column: string) => `(? IS NULL OR datetime(${column}) <= datetime(?))`;
   const projectId = Number(q.project) || 0;
   const ownerId = Number(q.owner) || 0;
   const count = (extra: string, ...p: (string | number)[]) =>
@@ -27,7 +39,7 @@ export function buildReport(user: SessionUser, days: number, q: Record<string, u
   const canSeeSpend = user.role === 'admin';
   const spend = all<any>(
     'SELECT source, SUM(amount_inr) AS amount FROM ad_spend WHERE spend_date >= ? AND spend_date <= ? AND (? = 0 OR project_id = ?) GROUP BY source',
-    since.slice(0, 10), until, projectId, projectId,
+    sinceDay, untilDay, projectId, projectId,
   );
   const sources = all<any>(
     `SELECT l.source,
@@ -47,22 +59,22 @@ export function buildReport(user: SessionUser, days: number, q: Record<string, u
        SUM(l.stage = 'Booked') AS booked,
        SUM(l.temperature = 'Hot') AS hot,
        COALESCE((SELECT SUM(b.amount_lakhs) FROM bookings b JOIN units u ON u.id = b.unit_id
-                 WHERE u.project_id = p.id AND b.status = 'active' AND b.created_at >= ?), 0) AS revenue_lakhs
+                 WHERE u.project_id = p.id AND b.status = 'active' AND b.created_at >= ? AND ${before('b.created_at')}), 0) AS revenue_lakhs
      FROM leads l JOIN projects p ON p.id = l.project_id WHERE ${scope.sql} AND l.created_at >= ? GROUP BY p.id ORDER BY leads DESC`,
-    since, ...scope.params, since,
+    since, untilAt, untilAt, ...scope.params, since,
   );
 
   const team = isViewOnly(user.role) ? [] : all<any>(
     `SELECT u.id, u.name, u.role,
        (SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.deleted_at IS NULL) AS leads,
-       (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.created_at >= ?) AS calls,
-       (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.title LIKE '%Connected%' AND a.created_at >= ?) AS connected,
-       (SELECT COUNT(*) FROM site_visits v WHERE v.host_id = u.id AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ?) AS visits,
+       (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.created_at >= ? AND ${before('a.created_at')}) AS calls,
+       (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.title LIKE '%Connected%' AND a.created_at >= ? AND ${before('a.created_at')}) AS connected,
+       (SELECT COUNT(*) FROM site_visits v WHERE v.host_id = u.id AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ? AND ${before('v.scheduled_at')}) AS visits,
        (SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.stage = 'Booked') AS booked,
        (SELECT ROUND(AVG((julianday(l.first_response_at) - julianday(l.created_at)) * 1440), 1) FROM leads l
-          WHERE (l.owner_id = u.id OR l.presales_id = u.id) AND l.first_response_at IS NOT NULL AND l.created_at >= ?) AS avg_response_minutes
+          WHERE (l.owner_id = u.id OR l.presales_id = u.id) AND l.first_response_at IS NOT NULL AND l.created_at >= ? AND ${before('l.created_at')}) AS avg_response_minutes
      FROM users u WHERE u.role IN (${LEAD_ROLES.map((r) => `'${r}'`).join(',')}) AND u.status = 'active' AND (? = 0 OR u.id = ?) ORDER BY booked DESC, visits DESC`,
-    since, since, since, since, ownerId, ownerId,
+    since, untilAt, untilAt, since, untilAt, untilAt, since, untilAt, untilAt, since, untilAt, untilAt, ownerId, ownerId,
   );
 
   return {
@@ -79,7 +91,7 @@ export function buildReport(user: SessionUser, days: number, q: Record<string, u
     collections: get<any>(
       `SELECT COALESCE(SUM(x.amount_lakhs), 0) AS scheduled,
         COALESCE(SUM(CASE WHEN x.paid_at IS NOT NULL THEN x.amount_lakhs END), 0) AS collected,
-        COALESCE(SUM(CASE WHEN x.paid_at IS NULL AND x.due_date < date('now') THEN x.amount_lakhs END), 0) AS overdue
+        COALESCE(SUM(CASE WHEN x.paid_at IS NULL AND x.due_date < date('now', '+330 minutes') THEN x.amount_lakhs END), 0) AS overdue
        FROM payments x JOIN bookings b ON b.id = x.booking_id JOIN leads l ON l.id = b.lead_id
        WHERE ${scope.sql} AND b.status = 'active'`,
       ...scope.params,
@@ -214,7 +226,7 @@ export { currentMonth } from './targets.ts';
 /** Personal progress for the dashboard: the role's goals and score, plus streak and call quality. */
 export function targetProgress(userId: number) {
   const month = currentMonth();
-  const start = `${month}-01 00:00:00`;
+  const start = monthStart(month);
   const saved = targetFor(userId, month);
   const target = { calls: saved.calls ?? 0, visits: saved.visits ?? 0, bookings: saved.bookings ?? 0 };
   const person = get<{ role: string }>('SELECT role FROM users WHERE id = ?', userId);
