@@ -398,15 +398,28 @@ admin.post('/users/:id/status', requirePermission('user.manage'), (req, res) => 
   res.json({ ok: true });
 });
 
+// An admin (or a manager with user.manage) gives someone a new password: generated, or typed by the admin.
 admin.post('/users/:id/reset-password', requirePermission('user.manage'), async (req, res) => {
   const id = Number(req.params.id);
-  const temporaryPassword = generatePassword();
-  run('UPDATE users SET password_hash = ?, must_change_password = 1 WHERE id = ?', await hashPassword(temporaryPassword), id);
+  const b = z.object({
+    password: passwordRule.optional(),
+    must_change: z.boolean().default(true),
+  }).parse(req.body ?? {});
+  const target = get<{ id: number; role: string; status: string }>('SELECT id, role, status FROM users WHERE id = ?', id);
+  if (!target) throw new HttpError(404, 'That person was not found.');
+  if (id === req.user.id) throw new HttpError(400, 'To change your own password, use Account, Password.');
+  // Only an administrator may reset another administrator's password.
+  if (target.role === 'admin' && req.user.role !== 'admin') throw new HttpError(403, "Only an administrator can reset an administrator's password.");
+  const temporaryPassword = b.password ?? generatePassword();
+  // A generated password is always temporary; a typed one is temporary unless the admin chose otherwise.
+  const mustChange = b.password ? b.must_change : true;
+  run('UPDATE users SET password_hash = ?, must_change_password = ? WHERE id = ?', await hashPassword(temporaryPassword), mustChange ? 1 : 0, id);
   destroyUserSessions(id);
   // The company phone is signed out too: its sign-in was made with the old password.
   const phones = signOutPhones(id);
-  audit(req, 'user.reset_password', 'user', id, phones ? `${phones} company ${phones === 1 ? 'phone' : 'phones'} signed out` : '');
-  res.json({ temporaryPassword });
+  const detail = [b.password ? 'typed by admin' : 'generated', mustChange ? 'must change at next sign-in' : 'kept', phones ? `${phones} company ${phones === 1 ? 'phone' : 'phones'} signed out` : ''].filter(Boolean).join(', ');
+  audit(req, 'user.reset_password', 'user', id, detail);
+  res.json({ temporaryPassword, must_change: mustChange, generated: !b.password });
 });
 
 // ---------- Settings ----------

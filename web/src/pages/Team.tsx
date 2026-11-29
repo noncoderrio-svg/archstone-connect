@@ -10,16 +10,82 @@ import { useAuth } from '../lib/auth.tsx';
 import { dateTime } from '../lib/format.ts';
 import { RolePermissions, UserPermissions } from './Permissions.tsx';
 
-function PasswordModal({ value, onClose }: { value: string; onClose: () => void }) {
+type NewPassword = { value: string; user?: { name: string; email?: string; phone?: string } | null; mustChange: boolean };
+
+/** Shows a new password once, with ways to pass it on: copy it, copy a ready sign-in message, or open WhatsApp with that message. */
+function PasswordModal({ value, user, mustChange, onClose }: NewPassword & { onClose: () => void }) {
   const toast = useToast();
+  const copy = async (text: string, done: string) => {
+    try { await navigator.clipboard.writeText(text); toast(done); } catch { toast('Copying was blocked by the browser. Select the text and copy it.', true); }
+  };
+  const message = [
+    user?.name ? `Hi ${user.name.split(' ')[0]},` : 'Hi,',
+    'your Archstone Connect sign-in:',
+    `Address: ${location.origin}`,
+    user?.email ? `Email: ${user.email}` : '',
+    `Password: ${value}`,
+    mustChange ? 'You will be asked to set your own password when you sign in.' : '',
+  ].filter(Boolean).join('\n');
+  const digits = (user?.phone ?? '').replace(/\D/g, '');
+  const wa = digits.length >= 10 ? `https://wa.me/${digits.length === 10 ? `91${digits}` : digits}?text=${encodeURIComponent(message)}` : '';
   return (
-    <Modal title="Temporary password" onClose={onClose}>
-      <Notice>This is shown only once. Share it privately. The person must change it at first login.</Notice>
-      <div className="mt-3 flex items-center gap-2 rounded-lg bg-surface-2 px-3 py-2">
-        <code className="flex-1 break-all text-ink">{value}</code>
-        <Button size="sm" onClick={async () => { await navigator.clipboard.writeText(value); toast('Copied'); }}><Copy size={14} />Copy</Button>
+    <Modal title={user?.name ? `New password for ${user.name}` : 'Temporary password'} onClose={onClose}>
+      <Notice>This is shown only once. Share it privately, never in a group. {mustChange ? 'They must set their own password when they sign in.' : 'They can keep using this password.'}</Notice>
+      <div className="mt-3 flex items-center gap-2 rounded-xl bg-surface-2 px-3 py-2.5">
+        <code className="flex-1 font-mono text-[15px] break-all text-ink">{value}</code>
+        <Button size="sm" onClick={() => void copy(value, 'Password copied')}><Copy size={14} />Copy</Button>
       </div>
-      <div className="mt-3 flex justify-end"><Button variant="primary" onClick={onClose}>Done</Button></div>
+      <div className="mt-3 flex flex-wrap justify-end gap-2">
+        <Button onClick={() => void copy(message, 'Sign-in message copied')}><Copy size={15} />Copy sign-in message</Button>
+        {wa && <a href={wa} target="_blank" rel="noreferrer" className="btn inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#128c4b] px-3.5 text-sm font-medium text-white hover:bg-[#0e7a40]">Send on WhatsApp</a>}
+        <Button variant="primary" onClick={onClose}>Done</Button>
+      </div>
+      {wa && <p className="mt-2 text-right text-xs text-muted">WhatsApp opens with the message ready. Nothing is sent until you press send there.</p>}
+    </Modal>
+  );
+}
+
+/** The admin chooses: generate a strong password, or type one; and whether it must be changed at the next sign-in. */
+function ResetPasswordModal({ user, onClose, onDone }: { user: any; onClose: () => void; onDone: (p: NewPassword) => void }) {
+  const [mode, setMode] = useState<'generate' | 'type'>('generate');
+  const [typed, setTyped] = useState('');
+  const [mustChange, setMustChange] = useState(true);
+  const { busy, run } = useAction();
+  const tooShort = mode === 'type' && typed.length < 10;
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    if (tooShort) return;
+    const body = mode === 'type' ? { password: typed, must_change: mustChange } : {};
+    const r = await run(() => api.post(`/users/${user.id}/reset-password`, body));
+    if (r) onDone({ value: r.temporaryPassword, user: { name: user.name, email: user.email, phone: user.phone }, mustChange: r.must_change });
+  };
+  const option = (value: 'generate' | 'type', title: string, hint: string) => (
+    <label className={cx('flex cursor-pointer items-start gap-3 rounded-xl border p-3', mode === value ? 'border-brand bg-brand-soft/40' : 'border-line hover:bg-surface-2')}>
+      <input type="radio" name="reset-mode" className="mt-1 size-4 accent-[var(--brand)]" checked={mode === value} onChange={() => setMode(value)} />
+      <span><span className="block font-medium text-ink">{title}</span><span className="block text-[13px] text-muted">{hint}</span></span>
+    </label>
+  );
+  return (
+    <Modal title={`Reset password for ${user.name}`} onClose={onClose}>
+      <form onSubmit={submit} className="space-y-3">
+        {option('generate', 'Generate a strong password', 'The CRM makes a random password. They set their own at the next sign-in.')}
+        {option('type', 'Type a password yourself', 'At least 10 characters. Useful when you are giving it in person.')}
+        {mode === 'type' && (
+          <>
+            <TextField label="New password" type="password" autoComplete="new-password" value={typed} onChange={(e) => setTyped(e.target.value)} maxLength={128}
+              hint={tooShort ? `${10 - typed.length} more characters needed` : 'Good length.'} />
+            <label className="flex items-center gap-2 text-sm text-body">
+              <input type="checkbox" className="size-4 accent-[var(--brand)]" checked={mustChange} onChange={(e) => setMustChange(e.target.checked)} />
+              Ask them to set their own password at the next sign-in
+            </label>
+          </>
+        )}
+        <p className="text-[13px] text-muted">They are signed out everywhere, their company phone included. The change is written to the activity log.</p>
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>Cancel</Button>
+          <Button type="submit" variant="primary" busy={busy} disabled={tooShort}><KeyRound size={15} />Reset password</Button>
+        </div>
+      </form>
     </Modal>
   );
 }
@@ -194,7 +260,8 @@ export default function Team() {
   const { user: me } = useAuth();
   const { data, error, loading, reload } = useApi('/users');
   const [editing, setEditing] = useState<any | 'new' | null>(null);
-  const [password, setPassword] = useState('');
+  const [password, setPassword] = useState<NewPassword | null>(null);
+  const [resetting, setResetting] = useState<any>(null);
   const [tab, setTab] = useState<'People' | 'Structure' | 'Permissions' | 'Targets'>('People');
   const [permsFor, setPermsFor] = useState<any>(null);
   const { run } = useAction();
@@ -218,11 +285,7 @@ export default function Team() {
       await run(() => api.post(`/users/${u.id}/reset-2fa`), 'Two-factor login reset');
     }
   };
-  const reset = async (u: any) => {
-    if (!confirm(`Reset the password for ${u.name}?`)) return;
-    const r = await run(() => api.post(`/users/${u.id}/reset-password`));
-    if (r) setPassword(r.temporaryPassword);
-  };
+  const reset = (u: any) => setResetting(u);
 
   return (
     <Page>
@@ -275,8 +338,9 @@ export default function Team() {
         </ul>
       </Card>}
       {permsFor && <UserPermissions user={permsFor} onClose={() => setPermsFor(null)} />}
-      {editing && <UserModal user={editing === 'new' ? null : editing} people={data.users} onClose={() => { setEditing(null); void reload(); }} onPassword={setPassword} />}
-      {password && <PasswordModal value={password} onClose={() => setPassword('')} />}
+      {editing && <UserModal user={editing === 'new' ? null : editing} people={data.users} onClose={() => { setEditing(null); void reload(); }} onPassword={(value) => setPassword({ value, mustChange: true })} />}
+      {resetting && <ResetPasswordModal user={resetting} onClose={() => setResetting(null)} onDone={(p) => { setResetting(null); setPassword(p); }} />}
+      {password && <PasswordModal {...password} onClose={() => setPassword(null)} />}
     </Page>
   );
 }

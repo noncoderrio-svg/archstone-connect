@@ -151,6 +151,9 @@ export function useCardLink({ to, onOpen, label, disabled }: CardLinkOptions): H
     else navigate(to);
   };
   const fromInner = (e: { target: EventTarget; currentTarget: HTMLElement }) => {
+    // Menus, dialogs and sheets open in a portal outside the card, but React still passes their clicks up
+    // to the card. A click that did not happen inside the card itself never opens it.
+    if (!e.currentTarget.contains(e.target as Node)) return true;
     const hit = (e.target as Element).closest?.(INNER_CONTROL);
     return !!hit && hit !== e.currentTarget && e.currentTarget.contains(hit);
   };
