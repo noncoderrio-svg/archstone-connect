@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { SOURCES, isLeadRole } from '../../../shared/domain.ts';
 import { CountTabs, FilterBar, FilterPill, SearchBox, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Modal, Notice, PageHeader, Progress, SelectField, Spinner, TextField, cx, useAction, useTabParam, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Modal, Notice, PageHeader, Progress, SelectField, Spinner, TextField, cx, useAction, useCardLink, useTabParam, useToast } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { dateTime, timeAgo } from '../lib/format.ts';
 
@@ -59,6 +59,12 @@ function RuleForm({ rule, onClose }: { rule: any; onClose: () => void }) {
   );
 }
 
+/** Tapping a campaign shows its leads. The Map campaign button and the Waiting link keep their own jobs. */
+function CampaignRow({ c, children }: { c: any; children: React.ReactNode }) {
+  const link = useCardLink({ to: `/leads?campaign=${encodeURIComponent(c.campaign)}`, label: `Open the leads of campaign ${c.campaign}` });
+  return <li {...link} className={cx(link.className, 'flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 pr-8')}>{children}</li>;
+}
+
 function Campaigns({ data, onMap }: { data: any; onMap: (name: string) => void }) {
   const { f, set, clear, activeCount } = useFilters(['q', 'mapped', 'source'] as const);
   const rows = filterRows<any>(data.campaigns, f, {
@@ -78,7 +84,7 @@ function Campaigns({ data, onMap }: { data: any; onMap: (name: string) => void }
         {!rows.length && <Empty art="chart" title="No campaigns in the last 30 days">They appear here as soon as leads arrive.</Empty>}
         <ul className="divide-y divide-line">
           {rows.map((c: any) => (
-            <li key={c.campaign + c.source} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+            <CampaignRow key={c.campaign + c.source} c={c}>
               <div className="min-w-48 flex-1">
                 <p className="font-medium break-words text-ink">{c.campaign}</p>
                 <p className="text-[13px] text-muted">{c.source} · last lead {timeAgo(c.last_at)}</p>
@@ -100,7 +106,7 @@ function Campaigns({ data, onMap }: { data: any; onMap: (name: string) => void }
                 </div>
               )}
               {c.rule ? <Badge tone="green">{c.rule}</Badge> : <Button size="sm" variant="primary" onClick={() => onMap(c.campaign)}>Map campaign</Button>}
-            </li>
+            </CampaignRow>
           ))}
         </ul>
       </Card>

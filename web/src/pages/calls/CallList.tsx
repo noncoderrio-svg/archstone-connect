@@ -2,7 +2,7 @@
 import { ArrowDown, ArrowUp, Ban, ChevronsUpDown, Link2, Trash2, Undo2, Unlink } from 'lucide-react';
 import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { ActionBar, Badge, Button, Card, Chip, Empty, Menu, Modal, cx, useAction } from '../../components/ui.tsx';
+import { ActionBar, Badge, Button, Card, Chip, Empty, Menu, Modal, cx, useAction, useCardLink } from '../../components/ui.tsx';
 import { api, useApi } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { dateTime } from '../../lib/format.ts';
@@ -119,6 +119,14 @@ function CallDetail({ id, onClose }: { id: number; onClose: () => void }) {
   );
 }
 
+/** Tapping a call opens its lead, or the call details when it is not on a lead (or the lead is hidden). */
+function useCallOpen(c: CallRow, onDetails: (id: number) => void) {
+  const who = c.lead?.name ?? numberText(c.number);
+  return useCardLink(c.lead
+    ? { to: `/leads/${c.lead.id}`, label: `Open lead ${c.lead.name}, call at ${dateTime(c.started_at)}` }
+    : { onOpen: () => onDetails(c.phone_call_id), label: `Open details of the call with ${who}` });
+}
+
 type SortKey = 'who' | 'when' | 'length' | 'employee';
 
 /** A column title that reorders the calls on this page. */
@@ -132,6 +140,17 @@ function SortHead({ label, k, sort, onSort }: { label: string; k: SortKey; sort:
       </button>
     </th>
   );
+}
+
+/** A table row. A row cannot be a link (it would break the table), so it keeps the tap and the pointer, and the name and Details button stay the keyboard way in. */
+function CallTr({ c, onDetails, children }: { c: CallRow; onDetails: (id: number) => void; children: ReactNode }) {
+  const { role: _r, tabIndex: _t, 'aria-label': _a, className: _c, onKeyDown: _k, ...tap } = useCallOpen(c, onDetails);
+  return <tr {...tap} className={cx('cursor-pointer align-middle hover:bg-surface-2/60', c.dismissed && 'opacity-70')}>{children}</tr>;
+}
+
+function CallLi({ c, onDetails, children }: { c: CallRow; onDetails: (id: number) => void; children: ReactNode }) {
+  const link = useCallOpen(c, onDetails);
+  return <li {...link} className={cx(link.className, 'flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 pr-8 text-sm', c.dismissed && 'opacity-70')}>{children}</li>;
 }
 
 export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
@@ -232,7 +251,7 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
                 </thead>
                 <tbody>
                   {rows.map((c) => (
-                    <tr key={c.key} className={cx('align-middle', c.dismissed && 'opacity-70')}>
+                    <CallTr key={c.key} c={c} onDetails={setOpen}>
                       {canDelete && <td className="px-4 py-2"><RowCheck label={`Select the call at ${dateTime(c.started_at)}`} checked={picked.has(String(c.phone_call_id))} onChange={(on) => toggle(String(c.phone_call_id), on)} /></td>}
                       <td className="px-2 py-2">
                         <div className="max-w-[20rem] min-w-40">
@@ -254,7 +273,7 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
                       <td className="px-2 py-2 whitespace-nowrap text-body">{c.employee.name}</td>
                       <td className="px-2 py-2"><div className="flex flex-wrap items-center gap-1.5">{badges(c)}</div></td>
                       <td className="px-4 py-2"><div className="flex items-center justify-end gap-1.5">{actions(c)}</div></td>
-                    </tr>
+                    </CallTr>
                   ))}
                 </tbody>
               </table>
@@ -262,7 +281,7 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
             {/* Phones: the card list. */}
             <ul className="divide-y divide-line md:hidden">
               {rows.map((c) => (
-                <li key={c.key} className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-sm', c.dismissed && 'opacity-70')}>
+                <CallLi key={c.key} c={c} onDetails={setOpen}>
                   {canDelete && <RowCheck label={`Select the call at ${dateTime(c.started_at)}`} checked={picked.has(String(c.phone_call_id))} onChange={(on) => toggle(String(c.phone_call_id), on)} />}
                   <div className="min-w-0 flex-1 basis-64">
                     <p className="flex items-center gap-1.5 font-medium text-ink">
@@ -280,7 +299,7 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
                   </div>
                   <div className="flex flex-wrap items-center gap-1.5">{badges(c)}</div>
                   <div className="flex items-center gap-1.5">{actions(c)}</div>
-                </li>
+                </CallLi>
               ))}
             </ul>
           </>

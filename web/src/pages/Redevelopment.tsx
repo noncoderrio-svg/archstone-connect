@@ -3,7 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { REDEVELOPMENT_SCHEMES, REDEVELOPMENT_STAGES } from '../../../shared/domain.ts';
 import { FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, toOptions, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, SelectField, Spinner, Stat, TextField, Textarea, TextareaField, useAction } from '../components/ui.tsx';
+import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, SelectField, Spinner, Stat, TextField, Textarea, TextareaField, cx, useAction, useCardLink } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { dateTime } from '../lib/format.ts';
 
@@ -86,6 +86,18 @@ function DealModal({ id, onClose }: { id: number; onClose: () => void }) {
   );
 }
 
+function DealCard({ d, onOpen }: { d: any; onOpen: () => void }) {
+  const link = useCardLink({ onOpen, label: `Open opportunity ${d.name}` });
+  return (
+    <div {...link} className={cx(link.className, 'min-h-11 w-full rounded-lg border border-line bg-surface px-3 py-2 pr-6 text-left shadow-[0_1px_1px_rgb(27_31_39/4%)]')}>
+          <span className="block truncate font-medium text-ink">{d.name}</span>
+          {d.location && <span className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted"><MapPin size={12} className="shrink-0" />{d.location}</span>}
+          {(d.tenements || d.area_sqft) && <span className="mt-0.5 block truncate text-xs text-muted">{[d.tenements ? `${d.tenements} tenements` : '', d.area_sqft ? `${Number(d.area_sqft).toLocaleString('en-IN')} sq ft` : ''].filter(Boolean).join(' · ')}</span>}
+          <span className="mt-1 flex items-center justify-between gap-2"><Badge tone="brand">{d.scheme}</Badge><span className="truncate text-xs text-muted">{d.owner_name}</span></span>
+    </div>
+  );
+}
+
 export default function Redevelopment() {
   const { data, error, loading, reload } = useApi('/redevelopment');
   const [adding, setAdding] = useState(false);
@@ -124,12 +136,7 @@ export default function Redevelopment() {
                 <div className="flex items-center justify-between px-1.5 py-1 text-[13px] font-semibold text-ink"><span>{stage}</span><Badge tone={deals.length ? 'brand' : 'neutral'} dot={false}>{deals.length}</Badge></div>
                 <div className="mt-1 min-h-14 space-y-2">
                   {deals.map((d: any) => (
-                    <button key={d.id} onClick={() => setOpen(d.id)} className="press block min-h-11 w-full rounded-lg border border-line bg-surface px-3 py-2 text-left shadow-[0_1px_1px_rgb(27_31_39/4%)] transition-transform hover:-translate-y-0.5 hover:border-brand hover:shadow-[var(--shadow-raise)]">
-                      <span className="block truncate font-medium text-ink">{d.name}</span>
-                      {d.location && <span className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted"><MapPin size={12} className="shrink-0" />{d.location}</span>}
-                      {(d.tenements || d.area_sqft) && <span className="mt-0.5 block truncate text-xs text-muted">{[d.tenements ? `${d.tenements} tenements` : '', d.area_sqft ? `${Number(d.area_sqft).toLocaleString('en-IN')} sq ft` : ''].filter(Boolean).join(' · ')}</span>}
-                      <span className="mt-1 flex items-center justify-between gap-2"><Badge tone="brand">{d.scheme}</Badge><span className="truncate text-xs text-muted">{d.owner_name}</span></span>
-                    </button>
+                    <DealCard key={d.id} d={d} onOpen={() => setOpen(d.id)} />
                   ))}
                 </div>
               </div>

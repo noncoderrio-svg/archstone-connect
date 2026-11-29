@@ -1,11 +1,11 @@
 import { AlarmClock, Columns3, CopyCheck, Download, Flame, Hourglass, MessageCircle, Plus, Rows3, Shuffle, Sparkles, Upload, UserCheck, UserX, Users } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CountTabs, DatePill, FilterBar, FilterPill, MultiPill, RangePill, SearchBox, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
 import { BOARD_STAGES, DISPOSITIONS, SOURCES, STAGES, isLeadRole } from '../../../shared/domain.ts';
 import { Page } from '../components/Layout.tsx';
 import {
-  ActionBar, Avatar, Badge, Button, Card, Chip, Empty, ErrorNote, Menu, Modal, PageHeader, Segmented, Select, SelectField, Skeleton, Spinner, TempBadge, TextField, TextareaField, cx, useAction, usePromptText,
+  ActionBar, Avatar, Badge, Button, Card, Chip, Empty, ErrorNote, Menu, Modal, PageHeader, Segmented, Select, SelectField, Skeleton, Spinner, TempBadge, TextField, TextareaField, cx, useAction, useCardLink, usePromptText,
 } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { LabelChip, useLabels } from '../components/Labels.tsx';
@@ -115,6 +115,18 @@ function ImportModal({ onClose, onDone }: { onClose: () => void; onDone: () => v
   );
 }
 
+/** A table row that opens its lead when tapped anywhere. It keeps table semantics, so only the click and middle-click parts of the card link are used (the name link stays the keyboard and screen reader way in). */
+function LeadRow({ lead, children }: { lead: any; children: ReactNode }) {
+  const link = useCardLink({ to: `/leads/${lead.id}`, label: `Open lead ${lead.name}` });
+  return <tr onClick={link.onClick} onMouseDown={link.onMouseDown} onAuxClick={link.onAuxClick} className="cursor-pointer hover:bg-surface-2">{children}</tr>;
+}
+
+/** One possible duplicate. Tap the row to open the lead; the button keeps its own job. */
+function DuplicateRow({ lead, children }: { lead: any; children: ReactNode }) {
+  const link = useCardLink({ to: `/leads/${lead.id}`, label: `Open lead ${lead.name}` });
+  return <li {...link} className={cx(link.className, 'flex flex-wrap items-center gap-2 px-3 py-2 pr-8 text-sm')}>{children}</li>;
+}
+
 function Board({ leads, onMoved }: { leads: any[]; onMoved: () => void }) {
   const { run } = useAction();
   const [over, setOver] = useState('');
@@ -205,10 +217,10 @@ function DuplicatesModal({ onClose, onDone }: { onClose: () => void; onDone: () 
             <p className="border-b border-line px-3 py-1.5 text-[13px] font-medium text-ink">{g.reason}</p>
             <ul className="divide-y divide-line">
               {g.leads.map((l: any, i: number) => (
-                <li key={l.id} className="flex flex-wrap items-center gap-2 px-3 py-2 text-sm">
+                <DuplicateRow key={l.id} lead={l}>
                   <Link to={`/leads/${l.id}`} className="min-w-44 flex-1"><span className="block font-medium text-ink">{l.name}</span><span className="block text-xs text-muted">{prettyPhone(l.phone)} · {l.stage} · {l.owner_name ?? 'Unassigned'}</span></Link>
                   <Button size="sm" busy={busy} onClick={() => merge(l, g.leads[i === 0 ? 1 : 0])}>Keep this one</Button>
-                </li>
+                </DuplicateRow>
               ))}
             </ul>
           </div>
@@ -444,9 +456,9 @@ export default function Leads() {
                   </thead>
                   <tbody className="divide-y divide-line">
                     {data.leads.map((l: any) => (
-                      <tr key={l.id} className="hover:bg-surface-2">
+                      <LeadRow key={l.id} lead={l}>
                         {can('lead.reassign') && (
-                          <td className="pl-4">
+                          <td className="pl-4" data-no-open>
                             <input type="checkbox" aria-label={`Select ${l.name}`} className="accent-[var(--brand)]" checked={selected.includes(l.id)}
                               onChange={(e) => setSelected((s) => (e.target.checked ? [...s, l.id] : s.filter((x) => x !== l.id)))} />
                           </td>
@@ -478,7 +490,7 @@ export default function Leads() {
                             {!!l.unread_count && <Link to={`/inbox/${l.id}`} aria-label={`${l.unread_count} unread WhatsApp`}><Badge tone="green"><MessageCircle size={12} />{l.unread_count}</Badge></Link>}
                           </span>
                         </td>
-                      </tr>
+                      </LeadRow>
                     ))}
                   </tbody>
                 </table>

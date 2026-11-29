@@ -1,10 +1,10 @@
 import { CalendarClock, CalendarDays, Columns3, List, MapPin, Star } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { CountTabs, DatePill, FUTURE_PRESETS, FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { ConfirmErase, EraseButton } from '../components/Erase.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, Select, SelectField, Spinner, Stat, TextField, TextareaField, cx, useAction } from '../components/ui.tsx';
+import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, Select, SelectField, Spinner, Stat, TextField, TextareaField, cx, useAction, useCardLink } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, googleCalendarLink, localToUtc } from '../lib/format.ts';
@@ -25,6 +25,12 @@ const TONE: Record<string, 'brand' | 'amber' | 'green' | 'red' | 'neutral'> = {
 };
 const NEXT_STEPS: Record<string, string> = { '': 'Not decided', follow_up: 'Follow-up', revisit: 'Revisit', negotiation: 'Negotiation' };
 const FOLLOW_UP_TYPES = ['Call back', 'WhatsApp', 'Meeting', 'Send cost sheet', 'Send documents'];
+
+/** A row or card that opens its item when tapped anywhere. Inner buttons and links keep their own action. */
+function Tap({ to, onOpen, label, as: Tag = 'div', className, children }: { to?: string; onOpen?: () => void; label: string; as?: 'div' | 'li'; className?: string; children: ReactNode }) {
+  const link = useCardLink({ to, onOpen, label });
+  return <Tag {...(link as any)} className={cx(link.className, className)}>{children}</Tag>;
+}
 
 const toTime = (s: string) => new Date(`${s.replace(' ', 'T')}Z`).getTime();
 /** A visit whose time has passed without the customer arriving. */
@@ -231,14 +237,14 @@ export default function Visits() {
   );
 
   const card = (v: any) => (
-    <li key={v.id} className={cx('rounded-xl border border-l-[3px] border-line bg-surface p-3 shadow-sm', isLate(v) ? 'border-l-danger' : v.status === 'Completed' ? 'border-l-ok' : v.status === 'Checked In' ? 'border-l-warn' : 'border-l-brand')}>
+    <Tap as="li" key={v.id} to={`/leads/${v.lead_id}`} label={`Open site visit for ${v.lead_name}`} className={cx('rounded-xl border border-l-[3px] border-line bg-surface p-3 shadow-sm', isLate(v) ? 'border-l-danger' : v.status === 'Completed' ? 'border-l-ok' : v.status === 'Checked In' ? 'border-l-warn' : 'border-l-brand')}>
       <Link to={`/leads/${v.lead_id}`} className="block truncate text-sm font-medium text-ink hover:underline">{v.lead_name}</Link>
       <p className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted"><CalendarClock size={12} aria-hidden />{dateTime(v.scheduled_at)}</p>
       <p className="flex items-center gap-1 truncate text-[12.5px] text-muted"><MapPin size={12} aria-hidden />{v.project_name}{v.host_name ? ` · ${v.host_name}` : ''}</p>
       <div className="mt-1.5">{flags(v)}</div>
       {v.feedback && <p className="mt-1 line-clamp-2 text-[12.5px]">{v.feedback}</p>}
       {actions(v, true)}
-    </li>
+    </Tap>
   );
 
   const board = (
@@ -264,7 +270,7 @@ export default function Visits() {
   const list = (items: any[]) => (
     <ul className="divide-y divide-line">
       {items.map((v) => (
-        <li key={v.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5">
+        <Tap as="li" key={v.id} to={`/leads/${v.lead_id}`} label={`Open site visit for ${v.lead_name}`} className="flex flex-wrap items-center gap-3 py-2.5 pr-7 pl-4">
           <div className="min-w-0 flex-1">
             <Link to={`/leads/${v.lead_id}`} className="font-medium text-ink hover:underline">{v.lead_name}</Link>
             <p className="truncate text-[13px] text-muted">{dateTime(v.scheduled_at)} · {v.project_name}{v.host_name ? ` · ${v.host_name}` : ''}{v.booked_by ? ` · booked by ${v.booked_by}` : ''}{v.latitude ? ' · Location saved' : ''}</p>
@@ -273,7 +279,7 @@ export default function Visits() {
           </div>
           <Badge tone={TONE[v.status]}>{v.status}</Badge>
           {actions(v)}
-        </li>
+        </Tap>
       ))}
     </ul>
   );

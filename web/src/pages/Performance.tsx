@@ -1,4 +1,5 @@
 import { ArrowRight, CalendarCheck, CircleCheck, Clock, Download, Gauge, TriangleAlert } from 'lucide-react';
+import type { MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ROLE_LABELS, LEAD_ROLES, isLeadRole } from '../../../shared/domain.ts';
 import { DatePill, FilterBar, FilterPill, dateBounds, filterRows, toOptions, useFilters } from '../components/Filters.tsx';
@@ -53,6 +54,9 @@ function PersonCard({ a }: { a: any }) {
   );
 }
 
+/** Tapping a table row opens that person's card; links and buttons inside keep their own action. A text selection does not open it. */
+const INNER = 'a, button, input, select, textarea, label, [data-no-open]';
+
 export default function Performance() {
   const { f, set, clear, activeCount } = useFilters(['date', 'from', 'to', 'owner', 'project', 'role', 'team', 'sort'] as const, { defaults: { date: 'last_30', sort: 'score' } });
   const query = new URLSearchParams();
@@ -73,6 +77,10 @@ export default function Performance() {
   });
   const team = data.team_view;
   const single = !team || Boolean(f.owner);
+  const openRow = (e: MouseEvent<HTMLElement>, id: number) => {
+    if ((e.target as Element).closest(INNER) || window.getSelection()?.toString().trim()) return;
+    set({ owner: String(id) });
+  };
   const people = directory?.users.filter((u: any) => isLeadRole(u.role)).map((u: any) => ({ value: String(u.id), label: u.name })) ?? [];
 
   return (
@@ -122,7 +130,7 @@ export default function Performance() {
                 </tr></thead>
                 <tbody className="divide-y divide-line">
                   {agents.map((a: any) => (
-                    <tr key={a.id} className="hover:bg-surface-2">
+                    <tr key={a.id} className="cursor-pointer hover:bg-surface-2" onClick={(e) => openRow(e, a.id)}>
                       <td className="px-4 py-2"><span className="flex items-center gap-2.5"><Avatar name={a.name} size="sm" /><span><button type="button" className="min-h-6 text-left font-medium text-ink hover:underline" onClick={() => set({ owner: String(a.id) })}>{a.name}</button><span className="block text-xs text-muted">{ROLE_LABELS[a.role as keyof typeof ROLE_LABELS]}</span></span></span></td>
                       <td className="px-2 text-right tabular-nums">{a.set}</td>
                       <td className="px-2 text-right tabular-nums">{a.due}</td>

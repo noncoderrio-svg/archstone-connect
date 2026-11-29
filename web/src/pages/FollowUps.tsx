@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom';
 import { DatePill, FUTURE_PRESETS, FilterBar, FilterPill, SearchBox, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import {
-  ActionBar, Badge, Button, Card, Empty, ErrorNote, IconChip, Menu, Modal, PageHeader, Spinner, Stat, TempBadge, TextField, cx, useAction, useDeferredDone,
+  ActionBar, Badge, Button, Card, Empty, ErrorNote, IconChip, Menu, Modal, PageHeader, Spinner, Stat, TempBadge, TextField, cx, useAction, useCardLink, useDeferredDone,
 } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -36,6 +36,12 @@ const PARTS = [
 
 const DUE_BADGE = { danger: 'red', warn: 'amber', muted: 'neutral' } as const;
 const DUE_TONE = { danger: 'danger', warn: 'warn', muted: 'info' } as const;
+
+/** One follow-up. Tap anywhere on it to open the lead; Call, WhatsApp, Snooze, Done and the tick box keep their own jobs. */
+function FollowUpRow({ task, leaving, children }: { task: any; leaving: boolean; children: ReactNode }) {
+  const link = useCardLink({ to: `/leads/${task.lead_id}`, label: `Open follow-up for ${task.lead_name}` });
+  return <li {...link} className={cx(link.className, 'flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 pr-8 hover:bg-brand-soft/40', leaving && 'row-out')}>{children}</li>;
+}
 
 export default function FollowUps() {
   const { user } = useAuth();
@@ -79,7 +85,7 @@ export default function FollowUps() {
   const row = (t: any): ReactNode => {
     const due = dueLabel(t.due_at);
     return (
-      <li key={t.id} className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 transition-colors hover:bg-brand-soft/40', done.leaving.has(t.id) && 'row-out')}>
+      <FollowUpRow key={t.id} task={t} leaving={done.leaving.has(t.id)}>
         {open && (
           <label className="-m-2.5 flex size-10 shrink-0 cursor-pointer items-center justify-center">
             <input type="checkbox" aria-label={`Select ${t.lead_name}`} className="size-5 accent-[var(--brand)] max-sm:size-6" checked={chosen.includes(t.id)} onChange={() => toggle(t.id)} />
@@ -109,7 +115,7 @@ export default function FollowUps() {
             <Button size="sm" onClick={() => markDone([t.id])}><Check size={14} />Done</Button>
           </span>
         )}
-      </li>
+      </FollowUpRow>
     );
   };
 

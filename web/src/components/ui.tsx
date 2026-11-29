@@ -21,11 +21,11 @@
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, ChevronLeft, Ellipsis, Eye, EyeOff, LoaderCircle, RotateCw, TriangleAlert, X } from 'lucide-react';
 import {
   Children, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useCallback,
-  type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEventHandler,
+  type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEventHandler,
   type ReactNode, type RefObject, type SelectHTMLAttributes, type TextareaHTMLAttributes,
 } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useSearchParams } from 'react-router-dom';
+import { Link, useHref, useNavigate, useSearchParams } from 'react-router-dom';
 import { initials } from '../lib/format.ts';
 import { prefersReducedMotion } from '../lib/theme.ts';
 
@@ -118,6 +118,66 @@ export function Card({ className, children, id, to, tone }: { className?: string
   const toned = tone && cx('card-accent', toneClass(tone));
   if (to !== undefined) return <Link id={id} to={to} className={cx(CARD, 'tile block', toned, className)}>{children}</Link>;
   return <section id={id} className={cx(CARD, toned, className)}>{children}</section>;
+}
+
+// ---------- Whole-card links ----------
+// Tap anywhere on a card to open it. Clicks that land on an inner control (button, link, box, menu) or end a text selection are ignored.
+const INNER_CONTROL = 'a, button, input, select, textarea, label, summary, [role="button"], [role="menuitem"], [role="checkbox"], [role="switch"], [role="tab"], [data-no-open]';
+
+export interface CardLinkOptions {
+  /** Where to go. With a URL, Ctrl, Cmd, Shift and middle click open a new tab. */
+  to?: string;
+  /** Used when there is no URL (opens a viewer, a panel, and so on). */
+  onOpen?: () => void;
+  /** Read out by screen readers, for example "Open lead Rahul Mehta". */
+  label: string;
+  /** Plain card: no link behaviour at all (for people who may not open it). */
+  disabled?: boolean;
+}
+
+/**
+ * Props that make a whole card or row open something. Spread them on the container and merge the class:
+ *   const link = useCardLink({ to: `/leads/${id}`, label: `Open lead ${name}` });
+ *   <div {...link} className={cx(link.className, 'p-4')}>...</div>
+ * Mark any extra inner control with data-no-open. Returns {} when disabled or when there is nothing to open.
+ */
+export function useCardLink({ to, onOpen, label, disabled }: CardLinkOptions): HTMLAttributes<HTMLElement> {
+  const navigate = useNavigate();
+  const href = useHref(to ?? '.');
+  if (disabled || (to === undefined && !onOpen)) return {};
+  const go = (newTab: boolean) => {
+    if (to === undefined) onOpen?.();
+    else if (newTab) window.open(href, '_blank', 'noopener');
+    else navigate(to);
+  };
+  const fromInner = (e: { target: EventTarget; currentTarget: HTMLElement }) => {
+    const hit = (e.target as Element).closest?.(INNER_CONTROL);
+    return !!hit && hit !== e.currentTarget && e.currentTarget.contains(hit);
+  };
+  return {
+    role: 'link',
+    tabIndex: 0,
+    'aria-label': label,
+    className: 'card-link',
+    onClick: (e) => {
+      if (e.defaultPrevented || e.button !== 0 || fromInner(e)) return;
+      const sel = window.getSelection();
+      if (sel && !sel.isCollapsed && sel.toString().trim() && sel.anchorNode && e.currentTarget.contains(sel.anchorNode)) return; // The tap ended a text selection.
+      go(to !== undefined && (e.ctrlKey || e.metaKey || e.shiftKey));
+    },
+    onMouseDown: (e) => { if (e.button === 1 && to !== undefined && !fromInner(e)) e.preventDefault(); }, // No auto-scroll circle on middle click.
+    onAuxClick: (e) => { if (e.button === 1 && to !== undefined && !e.defaultPrevented && !fromInner(e)) { e.preventDefault(); go(true); } },
+    onKeyDown: (e) => {
+      if (e.target !== e.currentTarget || e.defaultPrevented) return; // Keys typed in an inner control stay with it.
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(to !== undefined && (e.ctrlKey || e.metaKey)); }
+    },
+  };
+}
+
+/** The same thing as a wrapper: <CardLink to={`/leads/${id}`} label={`Open lead ${name}`} className="p-4">...</CardLink>. `as` picks the tag. */
+export function CardLink({ as: Tag = 'div', className, children, id, ...opts }: CardLinkOptions & { as?: 'div' | 'li' | 'article' | 'section'; className?: string; children: ReactNode; id?: string }) {
+  const link = useCardLink(opts);
+  return <Tag id={id} {...link} className={cx(CARD, link.className, className)}>{children}</Tag>;
 }
 
 const CHIP_SIZE = { xs: 'size-7 rounded-lg', sm: 'size-8 rounded-[0.7rem]', md: 'size-10 rounded-xl', lg: 'size-12 rounded-2xl' } as const;
@@ -983,7 +1043,7 @@ export function ActionBar({ count, onClear, children }: { count?: number; onClea
 const dialogStack: symbol[] = [];
 const FOCUSABLE = 'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 
-function useDialog(onClose: () => void) {
+export function useDialog(onClose: () => void) {
   const ref = useRef<HTMLDivElement>(null);
   const close = useRef(onClose);
   close.current = onClose;

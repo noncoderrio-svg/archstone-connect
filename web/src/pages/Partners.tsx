@@ -1,14 +1,20 @@
 import { BadgeIndianRupee, CalendarClock, CalendarDays, Handshake, History, MessageCircle, Phone, Plus, Trophy, UserPlus, UserRoundCheck } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { isLeadRole } from '../../../shared/domain.ts';
 import { FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { ConfirmErase } from '../components/Erase.tsx';
-import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorNote, Menu, Modal, PageHeader, SelectField, Spinner, Stat, TextField, TextareaField, useAction } from '../components/ui.tsx';
+import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorNote, Menu, Modal, PageHeader, SelectField, Spinner, Stat, TextField, TextareaField, cx, useAction, useCardLink } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, lakhs, timeAgo } from '../lib/format.ts';
+
+/** A row or card that opens its item when tapped anywhere. Inner buttons and links keep their own action. */
+function Tap({ to, onOpen, label, as: Tag = 'div', className, children }: { to?: string; onOpen?: () => void; label: string; as?: 'div' | 'li'; className?: string; children: ReactNode }) {
+  const link = useCardLink({ to, onOpen, label });
+  return <Tag {...(link as any)} className={cx(link.className, className)}>{children}</Tag>;
+}
 
 const prettyDate = (d?: string | null) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' }) : '');
 
@@ -157,7 +163,7 @@ function MoveModal({ partner, managers, onClose }: { partner: any; managers: any
 
 function PartnerRow({ p, onContact, onLead, onEdit, onMove, onDelete }: { p: any; onContact: () => void; onLead: () => void; onEdit: () => void; onMove?: () => void; onDelete?: () => void }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 transition-colors hover:bg-surface-2/60">
+    <Tap as="li" onOpen={onEdit} label={`Open partner ${p.name}`} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 pr-7 pl-4">
       <Avatar name={p.name} />
       <div className="min-w-48 flex-1">
         <p className="flex flex-wrap items-center gap-2 font-medium text-ink">{p.name}
@@ -187,7 +193,7 @@ function PartnerRow({ p, onContact, onLead, onEdit, onMove, onDelete }: { p: any
           ...(onDelete ? [{ label: 'Delete', danger: true, onClick: onDelete }] : []),
         ]} />
       </span>
-    </li>
+    </Tap>
   );
 }
 
@@ -279,10 +285,10 @@ export default function Partners() {
           {!data.recent_leads.length ? <Empty art="inbox" title="No new partner leads" /> : (
             <ul className="divide-y divide-line">
               {data.recent_leads.map((l: any) => (
-                <li key={l.id} className="px-4 py-2.5 text-sm">
+                <Tap as="li" key={l.id} to={`/leads/${l.id}`} label={`Open lead ${l.name}`} className="py-2.5 pr-7 pl-4 text-sm">
                   <Link to={`/leads/${l.id}`} className="font-medium text-ink hover:underline">{l.name}</Link>
                   <span className="block truncate text-xs text-muted">{l.partner_name} · {l.project_name ?? 'No project'} · {l.stage} · {timeAgo(l.created_at)} ago</span>
-                </li>
+                </Tap>
               ))}
             </ul>
           )}
@@ -292,10 +298,10 @@ export default function Partners() {
           {!data.recent_visits.length ? <Empty art="calendar" title="No partner site visits" /> : (
             <ul className="divide-y divide-line">
               {data.recent_visits.map((v: any) => (
-                <li key={v.id} className="px-4 py-2.5 text-sm">
+                <Tap as="li" key={v.id} to={`/leads/${v.lead_id}`} label={`Open site visit for ${v.lead_name}`} className="py-2.5 pr-7 pl-4 text-sm">
                   <Link to={`/leads/${v.lead_id}`} className="font-medium text-ink hover:underline">{v.lead_name}</Link>
                   <span className="block truncate text-xs text-muted"><CalendarClock size={12} className="mr-1 inline" />{dateTime(v.scheduled_at)} · {v.project_name} · {v.partner_name} · {v.status}</span>
-                </li>
+                </Tap>
               ))}
             </ul>
           )}
@@ -305,11 +311,11 @@ export default function Partners() {
           {!data.month_bookings.length ? <Empty art="building" title="No partner bookings this month" /> : (
             <ul className="divide-y divide-line">
               {data.month_bookings.map((b: any) => (
-                <li key={b.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
+                <Tap as="li" key={b.id} to={`/leads/${b.lead_id}`} label={`Open lead ${b.lead_name}`} className="flex items-center gap-3 py-2.5 pr-7 pl-4 text-sm">
                   <span className="min-w-0 flex-1"><Link to={`/leads/${b.lead_id}`} className="block truncate font-medium text-ink hover:underline">{b.lead_name}</Link>
                     <span className="block truncate text-xs text-muted">{b.partner_name} · {b.project_name} {b.tower}-{b.unit_number}</span></span>
                   <span className="font-medium text-ink tabular-nums">{lakhs(b.amount_lakhs)}</span>
-                </li>
+                </Tap>
               ))}
             </ul>
           )}

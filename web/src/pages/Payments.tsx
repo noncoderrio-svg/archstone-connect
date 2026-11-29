@@ -1,15 +1,21 @@
 import { CalendarClock, CircleCheck, FileWarning, MessageSquareText, Printer, ReceiptIndianRupee, TriangleAlert, Wallet } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { FilterBar, FilterPill, SearchBox, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { ConfirmErase, EraseBooking, EraseButton } from '../components/Erase.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, Progress, SelectField, Spinner, Stat, TextField, TextareaField, cx, useAction } from '../components/ui.tsx';
+import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, Progress, SelectField, Spinner, Stat, TextField, TextareaField, cx, useAction, useCardLink } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, lakhs } from '../lib/format.ts';
 
 const STATE_TONE: Record<string, 'green' | 'red' | 'amber' | 'neutral'> = { Received: 'green', Overdue: 'red', 'Due in 7 days': 'amber', Upcoming: 'neutral' };
+/** A row or card that opens its item when tapped anywhere. Inner buttons and links keep their own action. */
+function Tap({ to, onOpen, label, as: Tag = 'div', className, children }: { to?: string; onOpen?: () => void; label: string; as?: 'div' | 'li'; className?: string; children: ReactNode }) {
+  const link = useCardLink({ to, onOpen, label });
+  return <Tag {...(link as any)} className={cx(link.className, className)}>{children}</Tag>;
+}
+
 const prettyDate = (d?: string | null) => (d ? new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short', year: 'numeric' }) : '');
 
 function FollowUpModal({ payment, outcomes, today, onClose }: { payment: any; outcomes: string[]; today: string; onClose: () => void }) {
@@ -134,7 +140,7 @@ export default function Payments() {
             <div className="space-y-3">
               {bookings.map((b: any) => (
                 <Card key={b.id} tone={b.stages.some((p: any) => p.state === 'Overdue') ? 'danger' : 'ok'}>
-                  <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-3">
+                  <Tap to={`/bookings?open=${b.id}`} label={`Open booking for ${b.lead_name}`} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line py-3 pr-7 pl-4">
                     <div className="min-w-0 flex-1">
                       <Link to={`/leads/${b.lead_id}`} className="font-medium text-ink hover:underline">{b.lead_name}</Link>
                       <p className="text-[13px] text-muted">Flat {b.tower}-{b.unit_number} · {b.phone} · booked {prettyDate(b.created_at.slice(0, 10))}</p>
@@ -144,13 +150,13 @@ export default function Payments() {
                       {b.amount_lakhs > 0 && <div className="mt-1"><Progress value={b.collected_lakhs} max={b.amount_lakhs} tone={b.stages.some((p: any) => p.state === 'Overdue') ? 'danger' : 'ok'} size="sm" label={`${b.lead_name} collected`} /></div>}
                     </div>
                     {user!.role === 'admin' && <EraseButton onClick={() => setErasing(b.id)} />}
-                  </div>
+                  </Tap>
                   {!b.stages.length ? (
                     <p className="px-4 py-3 text-sm text-muted">No payment schedule yet. <Link to="/bookings" className="text-brand-ink hover:underline">Create one on Bookings</Link>.</p>
                   ) : (
                     <ol className="divide-y divide-line">
                       {b.stages.map((p: any, i: number) => (
-                        <li key={p.id} className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-sm', f.stage && p.label === f.stage && 'bg-brand-soft/50')}>
+                        <Tap as="li" key={p.id} to={`/bookings?open=${b.id}`} label={`Open booking for ${b.lead_name}, ${p.label}`} className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 pr-7 pl-4 text-sm', f.stage && p.label === f.stage && 'bg-brand-soft/50')}>
                           <span className="grid size-6 shrink-0 place-items-center rounded-full bg-surface-2 text-xs text-muted">{i + 1}</span>
                           <div className="min-w-40 flex-1">
                             <p className="font-medium text-ink">{p.label}</p>
@@ -167,7 +173,7 @@ export default function Payments() {
                               {can('payment.record') && <Button size="sm" variant="primary" onClick={() => setReceiving({ ...p, buyer: b.lead_name })}><ReceiptIndianRupee size={14} />Mark received</Button>}
                             </span>
                           )}
-                        </li>
+                        </Tap>
                       ))}
                     </ol>
                   )}

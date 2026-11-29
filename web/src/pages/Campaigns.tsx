@@ -6,7 +6,7 @@ import { DatePill, FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, us
 import { StackBar } from '../components/Charts.tsx';
 import { Page } from '../components/Layout.tsx';
 import {
-  Badge, Button, Card, Empty, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Select, SelectField, Spinner, Stat, Tabs, TextField, TextareaField, cx, useAction, useToast,
+  Badge, Button, Card, Empty, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Select, SelectField, Spinner, Stat, Tabs, TextField, TextareaField, cx, toneClass, useAction, useCardLink, useToast,
 } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -263,7 +263,7 @@ function Templates() {
           const ts = TEMPLATE_STATUS[t.status] ?? { label: t.status, tone: 'neutral' as const };
           const buttons = parseButtons(t.buttons);
           return (
-          <Card key={t.id} className="p-4" tone={ts.tone === 'green' ? 'ok' : ts.tone === 'red' ? 'danger' : ts.tone === 'amber' ? 'warn' : 'muted'}>
+          <TemplateCard key={t.id} onOpen={manage ? () => setEditing(t) : undefined} name={t.name} tone={ts.tone === 'green' ? 'ok' : ts.tone === 'red' ? 'danger' : ts.tone === 'amber' ? 'warn' : 'muted'}>
             <div className="flex items-center justify-between gap-2">
               <p className="truncate font-medium text-ink">{t.name}</p>
               <Badge tone={ts.tone}>{ts.label}</Badge>
@@ -279,13 +279,19 @@ function Templates() {
                 {['draft', 'rejected'].includes(t.status) && <Button size="sm" variant="primary" onClick={() => submit(t.id)}>Submit for approval</Button>}
               </div>
             )}
-          </Card>
+          </TemplateCard>
           );
         })}
       </div>
       {editing && <TemplateModal template={editing === 'new' ? null : editing} variables={data.variables} onClose={() => { setEditing(null); void reload(); }} />}
     </>
   );
+}
+
+/** A template card. People who can manage templates open it to edit it by tapping anywhere on it. */
+function TemplateCard({ onOpen, name, tone, children }: { onOpen?: () => void; name: string; tone: 'ok' | 'danger' | 'warn' | 'muted'; children: React.ReactNode }) {
+  const link = useCardLink({ onOpen, label: `Edit template ${name}`, disabled: !onOpen });
+  return <div {...link} className={cx(link.className, 'card card-accent rounded-2xl border border-line/80 bg-surface p-4', toneClass(tone), onOpen && 'pr-8')}>{children}</div>;
 }
 
 function pct(part: number, total: number) {

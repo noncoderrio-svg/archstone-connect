@@ -10,6 +10,7 @@ import { useAuth } from '../lib/auth.tsx';
 import { initials, prettyPhone, timeAgo, timeOnly } from '../lib/format.ts';
 import { LabelButton, LabelChip, useLabels } from '../components/Labels.tsx';
 import { MediaPicker } from './Media.tsx';
+import { downloadFile, useFileViewer } from '../components/FileViewer.tsx';
 
 const moodTone = { positive: 'green', negative: 'red', neutral: 'neutral' } as const;
 
@@ -44,13 +45,19 @@ function TemplatePicker({ leadId, onClose, onSent }: { leadId: number; onClose: 
 }
 
 export function Attachment({ m }: { m: any }) {
+  const { openFile, viewer } = useFileViewer();
   if (!m.media_url) return null;
-  if (m.media_type === 'image') return <a href={m.media_url} target="_blank" rel="noreferrer"><img src={m.media_url} alt="Attachment" className="mb-1 max-h-52 rounded-lg" /></a>;
-  return (
-    <a href={m.media_url} target="_blank" rel="noreferrer" className="mb-1 flex items-center gap-2 rounded-lg bg-black/5 px-2 py-1.5 text-[13px] dark:bg-white/10">
-      {m.media_type === 'video' ? <Film size={16} /> : <FileText size={16} />}Open attachment
-    </a>
-  );
+  const viewable = m.media_type === 'image' || m.media_type === 'document';
+  const open = () => {
+    const file = { url: m.media_url, name: m.media_type === 'document' ? 'Attachment.pdf' : 'Attachment', type: m.media_type === 'document' ? 'application/pdf' : 'image/jpeg' };
+    if (!openFile(file)) downloadFile(file);
+  };
+  if (m.media_type === 'image') return <><button type="button" onClick={open} aria-label="Open photo" className="press mb-1 block"><img src={m.media_url} alt="Attachment" className="max-h-52 rounded-lg" /></button>{viewer}</>;
+  const inner = <>{m.media_type === 'video' ? <Film size={16} /> : <FileText size={16} />}Open attachment</>;
+  const cls = 'mb-1 flex min-h-10 items-center gap-2 rounded-lg bg-black/5 px-2 py-1.5 text-[13px] dark:bg-white/10';
+  return viewable
+    ? <><button type="button" onClick={open} className={cx(cls, 'press')}>{inner}</button>{viewer}</>
+    : <a href={m.media_url} target="_blank" rel="noreferrer" className={cls}>{inner}</a>;
 }
 
 function Thread({ leadId }: { leadId: number }) {

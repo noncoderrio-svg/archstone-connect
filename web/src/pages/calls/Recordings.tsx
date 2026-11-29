@@ -1,10 +1,10 @@
 // The Recordings tab: every recording this person may see, with search, filters and pages.
 // Tapping Play opens it in the sticky player at the bottom of the section.
 import { Flag, Link2, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { CountTabs, FilterPill } from '../../components/Filters.tsx';
-import { ActionBar, Badge, Button, Card, Chip, Empty, Menu, Notice } from '../../components/ui.tsx';
+import { ActionBar, Badge, Button, Card, Chip, Empty, Menu, Notice, cx, useCardLink } from '../../components/ui.tsx';
 import { useApi } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { dateTime } from '../../lib/format.ts';
@@ -25,6 +25,13 @@ const FORMATS: Record<string, string> = {
   'audio/amr': 'AMR', 'audio/amr-wb': 'AMR', 'audio/3gpp': '3GP', 'audio/ogg': 'OGG', 'audio/opus': 'OPUS', 'audio/webm': 'WEBM',
 };
 const formatOf = (mime: string) => FORMATS[mime.toLowerCase()] ?? mime.replace(/^audio\/(x-)?/i, '').toUpperCase();
+/** Tapping a recording starts it in the player, for people who may listen. Others get a plain row. */
+function RecordingLi({ r, canListen, children }: { r: RecordingRow; canListen: boolean; children: ReactNode }) {
+  const { play } = usePlayer();
+  const link = useCardLink({ onOpen: () => play(playFromRecording(r)), label: `Play the recording from ${dateTime(r.recorded_at ?? r.created_at)}`, disabled: !canListen });
+  return <li {...link} className={cx(link.className, 'flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 pr-8 text-sm', !canListen && 'hover:bg-surface-2/60')}>{children}</li>;
+}
+
 export function RecordingsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
   const { changed, stop } = usePlayer();
   const { can: allowed } = useAuth();
@@ -81,7 +88,7 @@ export function RecordingsTab({ p, lookups }: { p: CallParams; lookups: Lookups 
         ) : (
           <ul className="divide-y divide-line">
             {data.rows.map((r) => (
-              <li key={r.ref} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-sm hover:bg-surface-2/60">
+              <RecordingLi key={r.ref} r={r} canListen={data.can.listen && (!r.parked || data.can.manage)}>
                 {canDelete && <RowCheck label={`Select the recording from ${dateTime(r.recorded_at ?? r.created_at)}`} checked={picked.has(r.ref)} onChange={(on) => toggle(r.ref, on)} />}
                 <div className="min-w-0 flex-1 basis-64">
                   <p className="flex items-center gap-2 font-medium text-ink">
@@ -118,7 +125,7 @@ export function RecordingsTab({ p, lookups }: { p: CallParams; lookups: Lookups 
                     ]} />
                   )}
                 </div>
-              </li>
+              </RecordingLi>
             ))}
           </ul>
         )}

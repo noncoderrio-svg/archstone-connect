@@ -2,7 +2,7 @@ import { Bot, Check, CircleAlert, Eye, IndianRupee, Play, Plus, RefreshCw, Send,
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconChip, Input, Modal, Notice, PageHeader, SelectField, Spinner, Stat, Tabs, TextField, TextareaField, useAction } from '../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconChip, Input, Modal, Notice, PageHeader, SelectField, Spinner, Stat, Tabs, TextField, TextareaField, cx, useAction, useCardLink } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { ago, dateTime, inr } from '../lib/format.ts';
 
@@ -210,19 +210,24 @@ function Briefs() {
       <CardHeader title="Campaign briefs" hint="Give the team a project, a goal and a budget" action={<Button variant="primary" size="sm" onClick={() => setAdding(true)}><Plus size={15} />New brief</Button>} />
       {!data.briefs.length ? <Empty art="files" title="No briefs yet" action={{ label: 'New brief', onClick: () => setAdding(true) }}>Write one, and the team returns a strategy, audience, campaign structure and ads for your review.</Empty> : (
         <ul className="divide-y divide-line">{data.briefs.map((b: any) => (
-          <li key={b.id} className="flex items-center gap-3 px-4 py-3">
+          <BriefRow key={b.id} b={b} onOpen={() => show(b.id)}>
             <button className="press min-h-11 min-w-0 flex-1 text-left" onClick={() => show(b.id)}>
               <p className="truncate font-medium text-ink">{b.title}</p>
               <p className="truncate text-[13px] text-muted">{b.project} · {inr(b.budget_inr)} over {b.days} days · {ago(b.created_at)}</p>
             </button>
             <Badge tone={STATUS_TONE[b.status]}>{b.status === 'planning' ? b.stage || 'Working' : label(b.status)}</Badge>
             <button aria-label={`Delete ${b.title}`} className="grid size-10 shrink-0 place-items-center rounded-xl text-muted hover:bg-surface-2 hover:text-danger" onClick={async () => { if (confirm(`Delete the brief “${b.title}”?`)) { await run(() => api.del(`/marketing/briefs/${b.id}`), 'Brief deleted'); void reload(); } }}><Trash2 size={16} /></button>
-          </li>
+          </BriefRow>
         ))}</ul>
       )}
       {adding && <NewBrief projects={data.projects} onClose={(id) => { setAdding(false); if (id) show(id); }} />}
     </Card>
   );
+}
+
+function BriefRow({ b, onOpen, children }: { b: any; onOpen: () => void; children: ReactNode }) {
+  const link = useCardLink({ onOpen, label: `Open brief ${b.title}` });
+  return <li {...link} className={cx(link.className, 'flex items-center gap-3 px-4 py-3 pr-8')}>{children}</li>;
 }
 
 // ---------- Approvals ----------

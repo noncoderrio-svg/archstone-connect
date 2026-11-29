@@ -10,7 +10,7 @@ import { openAssistant } from '../components/Assistant.tsx';
 import { EraseBooking, EraseButton } from '../components/Erase.tsx';
 import {
   Avatar, Badge, Button, Card, CardHeader, CountUp, Empty, ErrorNote, IconChip, Input, LinkButton, Menu, Modal, Progress, Ring, Skeleton, Spinner, Stat,
-  StatusDot, SuccessTick, Tabs, TempBadge, cx, toneClass, useDeferredDone, useRowAction, type Accent,
+  StatusDot, SuccessTick, Tabs, TempBadge, cx, toneClass, useCardLink, useDeferredDone, useRowAction, type Accent,
 } from '../components/ui.tsx';
 import { AddLeadModal } from './Leads.tsx';
 import { api, useApi } from '../lib/api.ts';
@@ -97,6 +97,12 @@ const ROW_BASE = 'flex min-w-0 items-center gap-3 rounded-xl px-2 py-2';
 const ROW_LINK = 'tile-row hover:bg-surface-2';
 const ROW = `${ROW_BASE} ${ROW_LINK}`;
 const CELL = 'num tile-row inline-flex min-h-9 min-w-9 items-center justify-end rounded-lg px-1.5 hover:bg-surface-2 hover:text-brand-ink max-sm:min-h-10';
+
+/** A list row that opens `to` when tapped anywhere. Buttons and links inside it keep their own action. Plain when `to` is empty. */
+function RowLink({ to, label, className, children }: { to?: string; label: string; className?: string; children: ReactNode }) {
+  const link = useCardLink({ to, label, disabled: !to });
+  return <li {...link} className={cx(link.className, className)}>{children}</li>;
+}
 
 /** A link when there is somewhere to go, plain text when this person cannot open that page. */
 function Go({ to, className, linkClass, children, label }: { to?: string; className?: string; linkClass?: string; children: ReactNode; label?: string }) {
@@ -211,7 +217,7 @@ function MyFollowUps({ tasks, reload, className }: { tasks: any[]; reload: () =>
         {shown.map((t) => {
           const due = dueLabel(t.due_at);
           return (
-            <li key={t.id} className={cx('flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2 py-1.5', done.leaving.has(t.id) && 'row-out')}>
+            <RowLink key={t.id} to={`/leads/${t.lead_id}`} label={`Open follow-up with ${t.lead_name}`} className={cx('flex flex-wrap items-center gap-x-1.5 gap-y-1 px-2 py-1.5', done.leaving.has(t.id) && 'row-out')}>
               <Link to={`/leads/${t.lead_id}`} className={cx(ROW, 'flex-1')}>
                 <Clock size={16} className={cx('shrink-0', due.tone === 'danger' ? 'text-danger' : due.tone === 'warn' ? 'text-warn' : 'text-muted')} />
                 <span className="min-w-0 flex-1">
@@ -230,7 +236,7 @@ function MyFollowUps({ tasks, reload, className }: { tasks: any[]; reload: () =>
                 ]} />
                 <Button size="sm" busy={busyId === t.id} onClick={() => done.start([t.id])}>Done</Button>
               </span>
-            </li>
+            </RowLink>
           );
         })}
       </ul>
@@ -256,7 +262,7 @@ function LatestBookings({ rows, onChange, canBook, className }: { rows: any[]; o
       {!rows.length ? <Empty title="No bookings yet" art="money" /> : (
         <ul className="divide-y divide-line">
           {rows.map((b) => (
-            <li key={b.id} className="flex flex-wrap items-center gap-2 px-2 py-1 text-sm">
+            <RowLink key={b.id} to={`/leads/${b.lead_id}`} label={`Open booking of ${b.lead_name}`} className="flex flex-wrap items-center gap-2 px-2 py-1 pr-6 text-sm">
               <Link to={`/leads/${b.lead_id}`} className={cx(ROW, 'flex-1')}>
                 <span className="min-w-0 flex-1"><span className="block truncate font-medium text-ink">{b.lead_name}</span>
                   <span className="block truncate text-xs text-muted">{b.project_name} · {b.tower}-{b.unit_number} · {ago(b.created_at)}</span></span>
@@ -266,7 +272,7 @@ function LatestBookings({ rows, onChange, canBook, className }: { rows: any[]; o
                 {b.status !== 'active' && <Badge tone="red">Cancelled</Badge>}
                 <EraseButton onClick={() => setErasing(b.id)} />
               </span>
-            </li>
+            </RowLink>
           ))}
         </ul>
       )}
@@ -283,7 +289,7 @@ function TopTelecallers({ rows, canPerf, className }: { rows: any[]; canPerf: bo
       {!rows.length ? <Empty title="No telecaller results yet this month" art="people" /> : (
         <ol className="divide-y divide-line">
           {rows.map((t, i) => (
-            <li key={t.id} className="flex items-center gap-2 px-2 py-1 text-sm">
+            <RowLink key={t.id} to={canPerf ? `/performance?owner=${t.id}` : undefined} label={`Open performance of ${t.name}`} className="flex items-center gap-2 px-2 py-1 pr-6 text-sm">
               <Go to={canPerf ? `/performance?owner=${t.id}` : undefined} className={cx(ROW_BASE, 'flex-1')} linkClass={ROW_LINK}>
                 <span className={cx('grid size-7 shrink-0 place-items-center rounded-full bg-[var(--t-soft)] text-xs font-bold text-[var(--t-ink)] ring-1 ring-[color-mix(in_srgb,var(--t)_35%,transparent)]', toneClass(i < 3 ? RANK_TONES[i] : 'brand'))}>{i + 1}</span>
                 <span className="min-w-0 flex-1 truncate font-medium text-ink">{t.name}</span>
@@ -292,7 +298,7 @@ function TopTelecallers({ rows, canPerf, className }: { rows: any[]; canPerf: bo
                 <span><b className="text-ink">{t.bookings}</b> booked</span><span><b className="text-ink">{t.visits}</b> visits</span>
                 <span className="max-sm:hidden"><b className="text-ink">{t.qualified}</b> qualified</span><span className="max-sm:hidden"><b className="text-ink">{t.calls}</b> calls</span>
               </span>
-            </li>
+            </RowLink>
           ))}
         </ol>
       )}
@@ -534,7 +540,7 @@ export default function Dashboard() {
               const late = visitLate(v.status, v.scheduled_at);
               const until = timeUntil(v.scheduled_at);
               return (
-                <li key={v.id} className="flex items-center gap-2 px-2 py-1">
+                <RowLink key={v.id} to={`/leads/${v.lead_id}`} label={`Open visit of ${v.lead_name}`} className="flex items-center gap-2 px-2 py-1">
                   <Link to={`/leads/${v.lead_id}`} className={cx(ROW, 'flex-1')}>
                     <span className="min-w-0 flex-1">
                       <span className="block truncate font-medium text-ink">{v.lead_name}</span>
@@ -545,7 +551,7 @@ export default function Dashboard() {
                   <Link to={`/visits?view=list&date=today&q=${encodeURIComponent(v.lead_name)}`} aria-label={`${v.status}. Open this visit in Site Visits.`} className="tile-row mr-2 inline-flex min-h-9 shrink-0 items-center rounded-full max-sm:min-h-10">
                     <Badge tone={late ? 'red' : ['Scheduled', 'Confirmed'].includes(v.status) ? 'brand' : 'green'}>{v.status}</Badge>
                   </Link>
-                </li>
+                </RowLink>
               );
             })}
           </ul>
@@ -655,7 +661,7 @@ export default function Dashboard() {
                 ['Booked', u.booked_month, `/leads?owner=${u.id}&stage=Booked`],
               ];
               return (
-                <li key={u.id} className="grid grid-cols-4 items-center gap-x-2 gap-y-1 px-2 py-1.5 text-sm sm:grid-cols-[minmax(0,1fr)_repeat(4,4.75rem)] sm:pr-2.5">
+                <RowLink key={u.id} to={canPerf ? `/performance?owner=${u.id}` : undefined} label={`Open performance of ${u.name}`} className="grid grid-cols-4 items-center gap-x-2 gap-y-1 px-2 py-1.5 text-sm sm:grid-cols-[minmax(0,1fr)_repeat(4,4.75rem)] sm:pr-6">
                   <Go to={canPerf ? `/performance?owner=${u.id}` : undefined} className={cx(ROW_BASE, 'col-span-4 sm:col-span-1')} linkClass={ROW_LINK}>
                     <Avatar name={u.name} size="sm" />
                     <span className="min-w-0"><span className="block truncate font-medium text-ink">{u.name}</span><span className="block truncate text-xs text-muted">{ROLE_LABELS[u.role as keyof typeof ROLE_LABELS]}</span></span>
@@ -666,7 +672,7 @@ export default function Dashboard() {
                       <span className="text-[11px] text-muted sm:hidden">{label}</span>
                     </span>
                   ))}
-                </li>
+                </RowLink>
               );
             })}
           </ul>

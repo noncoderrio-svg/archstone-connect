@@ -1,8 +1,9 @@
 import { AlertTriangle, Copy, ExternalLink, FileText, Film, FolderOpen, Trash2, Upload } from 'lucide-react';
 import { useState } from 'react';
+import { downloadFile, useFileViewer, type ViewerFile } from '../components/FileViewer.tsx';
 import { FilterBar, FilterPill, SearchBox, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, IconButton, Modal, PageHeader, Progress, SelectField, Spinner, TextField, cx, useAction, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, Empty, ErrorNote, IconButton, Modal, PageHeader, Progress, SelectField, Spinner, TextField, cx, toneClass, useAction, useCardLink, useToast } from '../components/ui.tsx';
 import { api, uploadWithProgress, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 
@@ -33,6 +34,20 @@ const copyText = async (text: string) => {
     return ok;
   }
 };
+
+/** A property file as the viewer wants it. */
+export const mediaFile = (m: any): ViewerFile => ({ url: m.preview, name: m.title, type: m.kind === 'document' ? 'application/pdf' : m.kind === 'image' ? 'image/jpeg' : undefined });
+
+/** Opens a property file: PDFs and photos in the viewer (with next and previous), videos as `onVideo` says, anything else downloads. */
+export function useMediaOpener(onVideo?: (m: any) => void) {
+  const { openFile, viewer } = useFileViewer();
+  const openMedia = (m: any, list: any[] = []) => {
+    if (m.kind === 'video') { if (onVideo) onVideo(m); else window.open(m.preview, '_blank', 'noopener'); return; }
+    const file = mediaFile(m);
+    if (!openFile(file, list.filter((x) => x.kind !== 'video').map(mediaFile))) downloadFile(file);
+  };
+  return { openMedia, viewer };
+}
 
 function Thumb({ item }: { item: any }) {
   if (item.kind === 'image') return <img src={item.preview} alt={item.title} loading="lazy" className="h-36 w-full object-cover" />;
@@ -157,6 +172,28 @@ function UploadModal({ projects, maxFile, onClose }: { projects: any[]; maxFile:
   );
 }
 
+function MediaCard({ m, onOpen, onCopy, onDelete }: { m: any; onOpen: () => void; onCopy: () => void; onDelete?: () => void }) {
+  const link = useCardLink({ onOpen, label: `${m.kind === 'video' ? 'Play' : 'Open'} ${m.title}` });
+  const tone = m.kind === 'video' ? 'violet' : m.kind === 'document' ? 'gold' : 'brand';
+  return (
+    <div {...link} className={cx(link.className, 'card card-accent overflow-hidden rounded-2xl border border-line/80 bg-surface', toneClass(tone))}>
+      <Thumb item={m} />
+      <div className="p-3">
+        <p className="truncate font-medium text-ink">{m.title}</p>
+        <p className="truncate text-xs text-muted">{m.project_name ?? 'General'} · {sizeText(m.size)}</p>
+        {sizeWarning(m) && <p className="mt-1 flex items-start gap-1 text-xs text-warn-ink"><AlertTriangle size={13} className="mt-px shrink-0" />{sizeWarning(m)}</p>}
+        <div className="mt-2 flex items-center justify-between">
+          <Badge tone={m.kind === 'video' ? 'violet' : m.kind === 'document' ? 'amber' : 'brand'}>{m.kind === 'document' ? 'PDF' : m.kind}</Badge>
+          <span className="flex">
+            <IconButton label="Copy share link" onClick={onCopy}><Copy size={15} /></IconButton>
+            {onDelete && <IconButton label="Delete file" onClick={onDelete}><Trash2 size={15} /></IconButton>}
+          </span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
 export default function Media() {
   const { can } = useAuth();
   const toast = useToast();
@@ -171,6 +208,7 @@ export default function Media() {
   });
   const { run } = useAction();
   const [viewing, setViewing] = useState<any>(null);
+  const { openMedia, viewer } = useMediaOpener(setViewing);
   const copyLink = async (url: string) => toast(await copyText(url) ? 'Link copied' : 'Could not copy. Open the file and copy its address.', false);
   const remove = async (id: number) => {
     if (confirm('Delete this file? Links already sent will stop working.')) {
@@ -193,29 +231,13 @@ export default function Media() {
       {data && !rows.length && <Card><Empty art={activeCount ? 'search' : 'files'} title={activeCount ? 'No files match' : 'No files yet'} action={!activeCount && can('media.manage') ? { label: 'Upload a file', onClick: () => setUploading(true) } : undefined}>{activeCount ? 'Try clearing a filter.' : 'Upload your first brochure or photo.'}</Empty></Card>}
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
         {rows.map((m: any) => (
-          <Card key={m.id} className="overflow-hidden" tone={m.kind === 'video' ? 'violet' : m.kind === 'document' ? 'gold' : 'brand'}>
-            <button type="button" aria-label={`Preview ${m.title}`} onClick={() => setViewing(m)} className="block w-full overflow-hidden"><Thumb item={m} /></button>
-            <div className="p-3">
-              <p className="truncate font-medium text-ink">{m.title}</p>
-              <p className="truncate text-xs text-muted">{m.project_name ?? 'General'} · {sizeText(m.size)}</p>
-              {sizeWarning(m) && <p className="mt-1 flex items-start gap-1 text-xs text-warn-ink"><AlertTriangle size={13} className="mt-px shrink-0" />{sizeWarning(m)}</p>}
-              <div className="mt-2 flex items-center justify-between">
-                <Badge tone={m.kind === 'video' ? 'violet' : m.kind === 'document' ? 'amber' : 'brand'}>{m.kind === 'document' ? 'PDF' : m.kind}</Badge>
-                <span className="flex">
-                  <IconButton label="Copy share link" onClick={() => copyLink(m.url)}><Copy size={15} /></IconButton>
-                  {can('media.manage') && <IconButton label="Delete file" onClick={() => remove(m.id)}><Trash2 size={15} /></IconButton>}
-                </span>
-              </div>
-            </div>
-          </Card>
+          <MediaCard key={m.id} m={m} onOpen={() => openMedia(m, rows)} onCopy={() => copyLink(m.url)} onDelete={can('media.manage') ? () => remove(m.id) : undefined} />
         ))}
       </div>
       {viewing && (
         <Modal title={viewing.title} onClose={() => setViewing(null)} wide>
           <div className="space-y-3">
-            {viewing.kind === 'image' && <img src={viewing.preview} alt={viewing.title} className="mx-auto max-h-[60vh] rounded-lg" />}
             {viewing.kind === 'video' && <video src={viewing.preview} controls preload="metadata" className="mx-auto max-h-[60vh] w-full rounded-lg bg-black" />}
-            {viewing.kind === 'document' && <div className="grid place-items-center rounded-lg bg-gold-soft py-10 text-gold-ink"><FileText size={44} /><p className="mt-2 text-sm">PDFs open in a new tab.</p></div>}
             <p className="text-[13px] text-muted">{viewing.project_name ?? 'General'} · {sizeText(viewing.size)}</p>
             {sizeWarning(viewing) && <p className="flex items-start gap-1.5 text-[13px] text-warn-ink"><AlertTriangle size={15} className="mt-px shrink-0" />{sizeWarning(viewing)}</p>}
             <div className="flex flex-wrap justify-end gap-2">
@@ -225,6 +247,7 @@ export default function Media() {
           </div>
         </Modal>
       )}
+      {viewer}
       {uploading && <UploadModal projects={p?.projects ?? []} maxFile={data?.storage.max_file ?? 100 * 1048576} onClose={() => { setUploading(false); void reload(); }} />}
     </Page>
   );

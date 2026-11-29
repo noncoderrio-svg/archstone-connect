@@ -4,7 +4,7 @@ import { Link, useSearchParams } from 'react-router-dom';
 import { ROLE_LABELS, isViewOnly } from '../../../shared/domain.ts';
 import { CountTabs, DatePill, FilterBar, FilterPill, SearchBox, dateBounds, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, Tabs, TextField, cx, useAction } from '../components/ui.tsx';
+import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, Tabs, TextField, cx, useAction, useCardLink } from '../components/ui.tsx';
 import { useApi, api } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, prettyPhone, timeAgo } from '../lib/format.ts';
@@ -224,6 +224,12 @@ function Conversations() {
   );
 }
 
+/** Tapping a number shows its chats, the same as View chats. The other buttons keep their own jobs. */
+function NumberRow({ n, onView, children }: { n: any; onView: (id: number) => void; children: React.ReactNode }) {
+  const link = useCardLink({ onOpen: () => onView(n.id), label: `View the chats of ${n.label}` });
+  return <li {...link} className={cx(link.className, 'flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 pr-8')}>{children}</li>;
+}
+
 function Numbers({ onView }: { onView: (id: number) => void }) {
   const { can } = useAuth();
   const { data, error, reload } = useApi('/wa-numbers', ['inbox']);
@@ -244,7 +250,7 @@ function Numbers({ onView }: { onView: (id: number) => void }) {
         {!data.numbers.length && <Empty art="phone" title="No numbers yet">Add one for each staff member who needs their own inbox.</Empty>}
         <ul className="divide-y divide-line">
           {data.numbers.map((n: any) => (
-            <li key={n.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+            <NumberRow key={n.id} n={n} onView={onView}>
               <div className="min-w-44 flex-1">
                 <p className="font-medium text-ink">{n.label}{n.status === 'paused' && <span className="ml-2"><Badge tone="red">Paused</Badge></span>}{n.quality && <span className="ml-2"><Badge tone="amber">{n.quality}</Badge></span>}{!!n.phone_app && <span className="ml-2"><Badge>Also on phone</Badge></span>}</p>
                 <p className="text-[13px] text-muted tabular-nums">{n.display_number} · {n.user_name ?? 'Shared inbox'}{n.history_status ? ` · Past chats: ${n.history_status}` : ''}</p>
@@ -263,7 +269,7 @@ function Numbers({ onView }: { onView: (id: number) => void }) {
                 {!!n.phone_app && !n.history_status && can('settings.manage') && <Button size="sm" busy={history.busy} onClick={() => importChats(n)}><History size={14} />Import past chats</Button>}
                 {can('settings.manage') && <IconButton label={`Edit ${n.label}`} className="size-8" onClick={() => setEditing(n)}><Pencil size={15} /></IconButton>}
               </span>
-            </li>
+            </NumberRow>
           ))}
         </ul>
       </Card>

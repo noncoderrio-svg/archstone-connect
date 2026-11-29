@@ -1,5 +1,5 @@
 import {
-  AlarmClock, ArrowRightLeft, CalendarCheck, CalendarPlus, ClipboardList, Clock, Contact, Download, FileText, FolderOpen, HardDriveUpload, Handshake,
+  AlarmClock, ArrowRightLeft, CalendarCheck, CalendarPlus, ClipboardList, Clock, Contact, FileText, FolderOpen, HardDriveUpload, Handshake,
   History, IndianRupee, MapPin, MessageCircle, Phone, PhoneCall, ShieldAlert, ShieldCheck, Sparkles, TriangleAlert, Upload, UserRound, Users,
 } from 'lucide-react';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -14,8 +14,9 @@ import { LabelButton, LabelChip, useLabels } from '../components/Labels.tsx';
 import { Page } from '../components/Layout.tsx';
 import {
   Badge, Input, Button, Card, CardHeader, Empty, ErrorNote, IconChip, Modal, Notice, PageHeader, Select, SelectField, Spinner, Stat, Stepper, TempBadge, TextField, Textarea,
-  TextareaField, useAction, useConfirm, useToast,
+  TextareaField, cx, useAction, useCardLink, useConfirm, useToast,
 } from '../components/ui.tsx';
+import { downloadFile, useFileViewer } from '../components/FileViewer.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { ago, dateTime, downloadVcard, googleCalendarLink, isOverdue, lakhs, localToUtc, prettyPhone } from '../lib/format.ts';
@@ -281,6 +282,11 @@ function KycNumbers({ leadId }: { leadId: number }) {
   );
 }
 
+function DocumentRow({ d, onOpen, children }: { d: any; onOpen?: () => void; children: ReactNode }) {
+  const link = useCardLink({ onOpen, label: `Open ${d.type}, ${d.filename ?? ''}`, disabled: !onOpen });
+  return <li {...link} className={cx(link.className, 'px-4 py-2', onOpen && 'pr-8')}>{children}</li>;
+}
+
 function Documents({ leadId, documents, onChange }: { leadId: number; documents: any[]; onChange: () => void }) {
   const { can, on, user } = useAuth();
   const [removing, setRemoving] = useState<any>(null);
@@ -301,6 +307,10 @@ function Documents({ leadId, documents, onChange }: { leadId: number; documents:
     await run(() => api.post(`/documents/${id}/drive`), 'Copied to Google Drive');
     onChange();
   };
+  const { openFile, viewer } = useFileViewer();
+  // The viewer opens the same logged view address as before; only people with KYC permission are offered it.
+  const docFile = (x: any) => ({ url: `/api/documents/${x.id}/file`, name: x.filename || x.type });
+  const openDoc = (d: any) => { if (!openFile(docFile(d), documents.map(docFile))) downloadFile(docFile(d)); };
   // Two switches: "KYC documents" for the files, "KYC number checks" for PAN and Aadhaar numbers.
   const files = on('kyc_docs');
   const numbers = on('kyc') && can('kyc.view');
@@ -317,28 +327,29 @@ function Documents({ leadId, documents, onChange }: { leadId: number; documents:
       </div>
       <ul className="divide-y divide-line border-t border-line">
         {documents.map((d) => (
-          <li key={d.id} className="px-4 py-2">
-            <div className="flex items-center justify-between gap-2">
-              {can('kyc.view')
-                ? <a href={`/api/documents/${d.id}/file`} className="min-w-0 truncate text-sm font-medium text-ink hover:underline"><Download size={13} className="mr-1 inline" />{d.type}</a>
-                : <span className="min-w-0 truncate text-sm font-medium text-ink" title="You do not have permission to open KYC documents">{d.type}</span>}
-              <Badge tone={d.status === 'verified' ? 'green' : d.status === 'rejected' ? 'red' : 'amber'}>{d.status}</Badge>
-            </div>
-            <p className="truncate text-xs text-muted">{d.filename} · {d.uploaded_by_name}{d.in_drive ? ' · In Drive' : ''}</p>
-            <div className="mt-1 flex gap-1.5">
-              {d.status === 'pending' && can('booking.manage') && (
-                <>
-                  <Button size="sm" onClick={() => review(d.id, 'verified')}>Verify</Button>
-                  <Button size="sm" onClick={() => review(d.id, 'rejected')}>Reject</Button>
-                </>
-              )}
-              {!d.in_drive && <Button size="sm" variant="ghost" onClick={() => toDrive(d.id)}><HardDriveUpload size={14} />Drive</Button>}
-              {user!.role === 'admin' && <EraseButton label="Delete file" onClick={() => setRemoving(d)} />}
-            </div>
-          </li>
+          <DocumentRow key={d.id} d={d} onOpen={can('kyc.view') ? () => openDoc(d) : undefined}>
+              <div className="flex items-center justify-between gap-2">
+                {can('kyc.view')
+                  ? <span className="min-w-0 truncate text-sm font-medium text-ink"><FileText size={13} className="mr-1 inline" />{d.type}</span>
+                  : <span className="min-w-0 truncate text-sm font-medium text-ink" title="You do not have permission to open KYC documents">{d.type}</span>}
+                <Badge tone={d.status === 'verified' ? 'green' : d.status === 'rejected' ? 'red' : 'amber'}>{d.status}</Badge>
+              </div>
+              <p className="truncate text-xs text-muted">{d.filename} · {d.uploaded_by_name}{d.in_drive ? ' · In Drive' : ''}</p>
+              <div className="mt-1 flex gap-1.5">
+                {d.status === 'pending' && can('booking.manage') && (
+                  <>
+                    <Button size="sm" onClick={() => review(d.id, 'verified')}>Verify</Button>
+                    <Button size="sm" onClick={() => review(d.id, 'rejected')}>Reject</Button>
+                  </>
+                )}
+                {!d.in_drive && <Button size="sm" variant="ghost" onClick={() => toDrive(d.id)}><HardDriveUpload size={14} />Drive</Button>}
+                {user!.role === 'admin' && <EraseButton label="Delete file" onClick={() => setRemoving(d)} />}
+              </div>
+          </DocumentRow>
         ))}
       </ul>
       </>}
+      {viewer}
       {removing && (
         <ConfirmErase title={`Delete ${removing.type}`} actionLabel="Delete file" onClose={() => setRemoving(null)} onDone={() => { setRemoving(null); onChange(); }}
           action={() => api.del(`/erase/documents/${removing.id}`)}>

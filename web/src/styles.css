@@ -1020,3 +1020,54 @@ html.page-hidden .sky-win, html.page-hidden .sky-crane, html.page-hidden .sky-gl
 @keyframes pin-in { from { opacity: 0; transform: translateX(-10px); } }
 .pin-in { animation: pin-in 200ms var(--motion-out) backwards; }
 @media (prefers-reduced-motion: reduce) { .pin-in { animation: none; } }
+
+/* Card link: a whole card or row you can tap to open. Only transform and opacity move. */
+.card-link {
+  position: relative;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  transition: transform var(--dur-2) var(--motion-out), border-color var(--dur-2);
+}
+.card-link::before { /* the shadow lives on its own layer, so only opacity changes */
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  box-shadow: var(--shadow-pop);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity var(--dur-2) var(--motion-out);
+}
+.card-link::after { /* the small arrow */
+  content: '';
+  position: absolute;
+  top: 50%;
+  right: 0.9rem;
+  width: 0.55rem;
+  height: 0.55rem;
+  margin-top: -0.28rem;
+  border-top: 2px solid var(--brand);
+  border-right: 2px solid var(--brand);
+  opacity: 0;
+  pointer-events: none;
+  transform: translate3d(-6px, 0, 0) rotate(45deg);
+  transition: transform var(--dur-2) var(--motion-out), opacity var(--dur-2);
+}
+@media (hover: hover) {
+  .card-link:hover { transform: translate3d(0, -2px, 0); border-color: color-mix(in srgb, var(--brand) 38%, var(--line)); }
+  .card-link:hover::before { opacity: 1; }
+  .card-link:hover::after { opacity: 0.8; transform: translate3d(0, 0, 0) rotate(45deg); }
+}
+.card-link:active { transform: scale(0.985); transition-duration: var(--dur-1); }
+.card-link:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; box-shadow: 0 0 0 5px color-mix(in srgb, var(--brand) 20%, transparent); }
+.card-link:focus-visible::after { opacity: 0.8; transform: translate3d(0, 0, 0) rotate(45deg); }
+@media (prefers-reduced-motion: reduce) {
+  .card-link, .card-link::after { transition: none; }
+  .card-link:hover, .card-link:active { transform: none; }
+}
+
+/* File viewer: the picture stays put while it is zoomed, the page around it scrolls. */
+.fv-stage { overscroll-behavior: contain; touch-action: pan-x pan-y pinch-zoom; }
+.fv-spin { animation: fv-spin 0.8s linear infinite; }
+@keyframes fv-spin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .fv-spin { animation-duration: 2.4s; } }

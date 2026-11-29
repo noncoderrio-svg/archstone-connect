@@ -8,7 +8,7 @@ import { FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters }
 import { Page } from '../components/Layout.tsx';
 import { EraseButton } from '../components/Erase.tsx';
 import {
-  type Accent, Badge, Button, Card, Empty, ErrorNote, IconChip, InlineLoader, Input, Modal, Notice, PageHeader, Progress, Ring, Select, Spinner, SuccessTick, TempBadge, TextField, Textarea, cx, useAction,
+  type Accent, Badge, Button, Card, CardLink, Empty, ErrorNote, IconChip, InlineLoader, Input, Modal, Notice, PageHeader, Progress, Ring, Select, Spinner, SuccessTick, TempBadge, TextField, Textarea, cx, toneClass, useAction,
 } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -452,7 +452,7 @@ export default function Dialer() {
           const percent = l.total ? Math.round((worked / l.total) * 100) : 0;
           const finished = l.total > 0 && l.untouched === 0;
           return (
-          <Card key={l.id} tone={finished ? 'ok' : 'brand'} className="p-4">
+          <CardLink key={l.id} onOpen={() => setActive({ list: l.id })} label={`Open calling list ${l.name}`} className={cx('card-accent p-4 pr-6', toneClass(finished ? 'ok' : 'brand'))}>
             <div className="flex items-start justify-between gap-2">
               <button type="button" onClick={() => setActive({ list: l.id })} className="min-w-0 text-left font-semibold text-ink hover:text-brand-ink hover:underline">{l.name}</button>
               {finished && <Badge tone="green">Finished</Badge>}
@@ -468,7 +468,7 @@ export default function Dialer() {
               {can('lead.reassign') && <Button size="sm" onClick={() => setResplitting(l)}><Shuffle size={14} />Re-split</Button>}
               {user!.role === 'admin' && <EraseButton label="Delete list" onClick={() => setDeleting(l)} />}
             </div>
-          </Card>
+          </CardLink>
           );
         })}
       </div>

@@ -6,8 +6,9 @@ import { ConfirmErase, EraseBooking, EraseButton } from '../components/Erase.tsx
 import { FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import {
-  Badge, Button, Card, Empty, ErrorNote, IconChip, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, TextField, TextareaField, cx, useAction, useToast,
+  Badge, Button, Card, Empty, ErrorNote, IconChip, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, TextField, TextareaField, cx, toneClass, useAction, useCardLink, useToast,
 } from '../components/ui.tsx';
+import { useMediaOpener } from './Media.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, lakhs } from '../lib/format.ts';
@@ -210,6 +211,7 @@ function Inventory({ project, onEdit }: { project: any; onEdit: () => void }) {
   const isAdmin = user!.role === 'admin';
   const { data: buyers } = useApi(showBuyers ? `/projects/${project.id}/buyers` : null);
   const navigate = useNavigate();
+  const { openMedia, viewer } = useMediaOpener();
   const startBulkDelete = async () => {
     const preview = await action.run(() => api.post('/erase/units/preview', { ids: shownUnits.map((u: any) => u.id) }));
     if (preview) setBulkDelete(preview);
@@ -290,9 +292,10 @@ function Inventory({ project, onEdit }: { project: any; onEdit: () => void }) {
       {!!media?.media.length && (
         <Card className="mt-4 p-4">
           <h2 className="mb-2 text-[15px] font-semibold">Files</h2>
-          <div className="flex flex-wrap gap-2">{media.media.map((m: any) => <a key={m.id} href={m.preview} target="_blank" rel="noreferrer"><Badge tone="brand">{m.title}</Badge></a>)}</div>
+          <div className="flex flex-wrap gap-x-2">{media.media.map((m: any) => <button key={m.id} type="button" onClick={() => openMedia(m, media.media)} aria-label={`Open ${m.title}`} className="press inline-flex min-h-10 items-center"><Badge tone="brand">{m.title}</Badge></button>)}</div>
         </Card>
       )}
+      {viewer}
       {qr && (
         <Modal title={`QR code for ${project.name}`} onClose={() => setQr(null)}>
           <img src={qr.qr} alt="WhatsApp QR code" className="mx-auto w-64 rounded-lg bg-white" />
@@ -339,6 +342,35 @@ function Inventory({ project, onEdit }: { project: any; onEdit: () => void }) {
   );
 }
 
+function ProjectCard({ p }: { p: any }) {
+  const link = useCardLink({ to: `/projects/${p.id}`, label: `Open project ${p.name}` });
+  const tone = p.total_units > 0 && !p.available_units ? 'muted' : p.rera_number ? 'ok' : 'warn';
+  return (
+    <div {...link} className={cx(link.className, 'card card-accent h-full rounded-2xl border border-line/80 bg-surface p-4', toneClass(tone))}>
+          <div className="flex items-start gap-3">
+            <IconChip icon={<Building2 size={20} />} tone="brand" size="lg" />
+            <div className="min-w-0">
+              <h2 className="truncate text-lg font-bold">{p.name}</h2>
+              <p className="truncate text-[13px] text-muted">{p.location}</p>
+            </div>
+          </div>
+          <p className="mt-3 text-sm">{p.configuration}</p>
+          <p className="text-sm text-muted">{p.type} · from {lakhs(p.price_from_lakhs)}</p>
+          {p.total_units > 0 && (
+            <div className="mt-3">
+              <div className="mb-1 flex justify-between text-xs text-muted"><span>{p.total_units - p.available_units} of {p.total_units} sold or held</span><span className="tabular-nums">{Math.round(((p.total_units - p.available_units) / p.total_units) * 100)}%</span></div>
+              <Progress value={p.total_units - p.available_units} max={p.total_units} tone="ok" size="sm" label={`${p.name} units sold or held`} />
+            </div>
+          )}
+          <div className="mt-3 flex flex-wrap gap-1.5">
+            {p.total_units > 0 ? <Badge tone="green">{p.available_units} of {p.total_units} available</Badge> : <Badge>No units added</Badge>}
+            {!p.rera_number && <Badge tone="amber">MahaRERA missing</Badge>}
+            {p.verify_note && <Badge tone="amber">Verify details</Badge>}
+          </div>
+    </div>
+  );
+}
+
 export default function Projects() {
   const { id } = useParams();
   const { can } = useAuth();
@@ -382,30 +414,7 @@ export default function Projects() {
       {!rows.length && <Card><Empty art="building" title="No projects match">Try clearing a filter.</Empty></Card>}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {rows.map((p: any) => (
-          <Link key={p.id} to={`/projects/${p.id}`} className="block">
-            <Card className="h-full p-4 transition-transform duration-200 hover:-translate-y-0.5 hover:border-brand hover:shadow-[var(--shadow-raise)]" tone={p.total_units > 0 && !p.available_units ? 'muted' : p.rera_number ? 'ok' : 'warn'}>
-              <div className="flex items-start gap-3">
-                <IconChip icon={<Building2 size={20} />} tone="brand" size="lg" />
-                <div className="min-w-0">
-                  <h2 className="truncate text-lg font-bold">{p.name}</h2>
-                  <p className="truncate text-[13px] text-muted">{p.location}</p>
-                </div>
-              </div>
-              <p className="mt-3 text-sm">{p.configuration}</p>
-              <p className="text-sm text-muted">{p.type} · from {lakhs(p.price_from_lakhs)}</p>
-              {p.total_units > 0 && (
-                <div className="mt-3">
-                  <div className="mb-1 flex justify-between text-xs text-muted"><span>{p.total_units - p.available_units} of {p.total_units} sold or held</span><span className="tabular-nums">{Math.round(((p.total_units - p.available_units) / p.total_units) * 100)}%</span></div>
-                  <Progress value={p.total_units - p.available_units} max={p.total_units} tone="ok" size="sm" label={`${p.name} units sold or held`} />
-                </div>
-              )}
-              <div className="mt-3 flex flex-wrap gap-1.5">
-                {p.total_units > 0 ? <Badge tone="green">{p.available_units} of {p.total_units} available</Badge> : <Badge>No units added</Badge>}
-                {!p.rera_number && <Badge tone="amber">MahaRERA missing</Badge>}
-                {p.verify_note && <Badge tone="amber">Verify details</Badge>}
-              </div>
-            </Card>
-          </Link>
+          <ProjectCard key={p.id} p={p} />
         ))}
       </div>
       {modal}

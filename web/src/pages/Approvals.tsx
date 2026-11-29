@@ -1,13 +1,19 @@
 import { CircleCheck, CircleX, ClipboardCheck, Hourglass } from 'lucide-react';
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { DatePill, FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { ConfirmErase, EraseButton } from '../components/Erase.tsx';
-import { Avatar, Badge, Button, Card, Empty, ErrorNote, PageHeader, Spinner, Stat, useAction } from '../components/ui.tsx';
+import { Avatar, Badge, Button, Card, Empty, ErrorNote, PageHeader, Spinner, Stat, cx, useAction, useCardLink } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { ago, dateTime, lakhs } from '../lib/format.ts';
+
+/** One request. Tapping anywhere on it opens the lead; Approve, Reject and Delete keep their own action. */
+function ApprovalRow({ a, children }: { a: any; children: ReactNode }) {
+  const link = useCardLink({ to: `/leads/${a.lead_id}`, label: `Open ${a.type} request for ${a.lead_name}` });
+  return <li {...link} className={cx(link.className, 'flex flex-wrap items-center gap-3 px-4 py-3 pr-8 hover:bg-brand-soft/30')}>{children}</li>;
+}
 
 export default function Approvals() {
   const { can, on, user } = useAuth();
@@ -50,7 +56,7 @@ export default function Approvals() {
         {!!data.approvals.length && !rows.length && <Empty art="done" title="No requests match">Try clearing a filter.</Empty>}
         <ul className="divide-y divide-line">
           {rows.map((a: any) => (
-            <li key={a.id} className="flex flex-wrap items-center gap-3 px-4 py-3 transition-colors hover:bg-brand-soft/30">
+            <ApprovalRow key={a.id} a={a}>
               <Avatar name={a.lead_name} />
               <div className="min-w-0 flex-1">
                 <p className="text-ink"><span className="font-medium capitalize">{a.type}</span> · <Link to={`/leads/${a.lead_id}`} className="hover:underline">{a.lead_name}</Link></p>
@@ -69,7 +75,7 @@ export default function Approvals() {
                 </span>
               )}
               {user!.role === 'admin' && <EraseButton label="Delete" onClick={() => setDeleting(a)} />}
-            </li>
+            </ApprovalRow>
           ))}
         </ul>
       </Card>

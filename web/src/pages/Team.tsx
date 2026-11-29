@@ -1,10 +1,11 @@
 import { Copy, Crosshair, Gauge, KeyRound, ListChecks, Pause, Pencil, Play, Plus, ShieldCheck, ShieldOff, Users } from 'lucide-react';
-import { useState, type FormEvent } from 'react';
+import { useState, type FormEvent, type ReactNode } from 'react';
 import { LANGUAGES, ROLES, ROLE_LABELS, MANAGER_ROLES, type Role } from '../../../shared/domain.ts';
 import { CountTabs, FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorNote, Menu, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, Tabs, TextField, useAction, useToast } from '../components/ui.tsx';
+import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorNote, Menu, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, Tabs, TextField, cx, useAction, useCardLink, useToast } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
+import { useCanOpen } from '../components/Layout.tsx';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime } from '../lib/format.ts';
 import { RolePermissions, UserPermissions } from './Permissions.tsx';
@@ -24,12 +25,25 @@ function PasswordModal({ value, onClose }: { value: string; onClose: () => void 
 }
 
 
+/** A team member's row: tap anywhere to open their performance page. Edit, menus and buttons keep their own action. */
+function PersonRow({ u, className, children }: { u: any; className?: string; children: ReactNode }) {
+  const canOpen = useCanOpen();
+  const link = useCardLink({ to: `/performance?owner=${u.id}`, label: `Open performance of ${u.name}`, disabled: !canOpen('/performance') });
+  return <li {...link} className={cx(link.className, className)}>{children}</li>;
+}
+
+function PersonRowDiv({ u, className, children }: { u: any; className?: string; children: ReactNode }) {
+  const canOpen = useCanOpen();
+  const link = useCardLink({ to: `/performance?owner=${u.id}`, label: `Open performance of ${u.name}`, disabled: !canOpen('/performance') });
+  return <div {...link} className={cx(link.className, className)}>{children}</div>;
+}
+
 function TreeNode({ person, all, depth, onEdit, onMove }: { person: any; all: any[]; depth: number; onEdit: (u: any) => void; onMove: (u: any) => void }) {
   const reports = all.filter((u) => u.manager_id === person.id);
   const below = (id: number): number => all.filter((u) => u.manager_id === id).reduce((sum, u) => sum + 1 + below(u.id), 0);
   return (
     <li>
-      <div className="flex flex-wrap items-center gap-2.5 py-2">
+      <PersonRowDiv u={person} className="flex flex-wrap items-center gap-2.5 py-2 pr-6">
         <Avatar name={person.name} size="sm" />
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium text-ink">{person.name}{person.status === 'paused' && <span className="ml-2"><Badge tone="red">Paused</Badge></span>}</p>
@@ -39,7 +53,7 @@ function TreeNode({ person, all, depth, onEdit, onMove }: { person: any; all: an
           {!!reports.length && <Button size="sm" onClick={() => onMove(person)}>Move team</Button>}
           <Button size="sm" onClick={() => onEdit(person)}>Edit</Button>
         </span>
-      </div>
+      </PersonRowDiv>
       {!!reports.length && (
         <ul className={depth < 3 ? 'ml-3 border-l-2 border-brand/25 pl-3 sm:ml-5 sm:pl-4' : 'border-l-2 border-line pl-2'}>
           {reports.map((u) => <TreeNode key={u.id} person={u} all={all} depth={depth + 1} onEdit={onEdit} onMove={onMove} />)}
@@ -139,7 +153,7 @@ function Targets() {
       {!data.people.length && <Empty art="people" title="Nobody to show" />}
       <ul className="divide-y divide-line">
         {data.people.map((p: any) => (
-          <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm">
+          <PersonRow key={p.id} u={p} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 pr-8 text-sm">
             <Avatar name={p.name} size="sm" />
             <span className="min-w-40 flex-1"><span className="font-medium text-ink">{p.name}</span><span className="block text-xs text-muted">{ROLE_LABELS[p.role as Role]}</span>
               {p.score != null && <span className="mt-1.5 block max-w-56"><Progress size="sm" label={`${p.name} target met`} value={Math.min(100, p.score)} tone={p.score >= 100 ? 'ok' : p.score >= 60 ? 'brand' : 'danger'} /></span>}
@@ -147,7 +161,7 @@ function Targets() {
             {p.goals.map((g: any) => <span key={g.key} className="tabular-nums">{g.label} {goalText(g, g.actual)}/{g.target ? goalText(g, g.target) : '—'}</span>)}
             <Badge tone={p.score == null ? 'neutral' : p.score >= 100 ? 'green' : p.score >= 60 ? 'brand' : 'red'}>{p.score == null ? 'No target' : `${p.score}% met`}</Badge>
             {data.can_edit && <Button size="sm" onClick={() => setOnEdit(p)}>Set target</Button>}
-          </li>
+          </PersonRow>
         ))}
       </ul>
       {onEdit && <TargetModal person={onEdit} onClose={() => { setOnEdit(null); void reload(); }} />}
@@ -235,14 +249,14 @@ export default function Team() {
         {!people.length && <Empty art="people" title="Nobody matches these filters">Change or clear the filters.</Empty>}
         <ul className="divide-y divide-line">
           {people.map((u: any) => (
-            <li key={u.id} className="flex items-center gap-x-3 gap-y-2 px-4 py-2.5 max-sm:flex-wrap">
-              <button type="button" onClick={() => setEditing(u)} aria-label={`Edit ${u.name}`} className="press flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl text-left max-sm:basis-full">
+            <PersonRow key={u.id} u={u} className="flex items-center gap-x-3 gap-y-2 px-4 py-2.5 pr-8 max-sm:flex-wrap">
+              <div className="flex min-h-11 min-w-0 flex-1 items-center gap-3 max-sm:basis-full">
                 <Avatar name={u.name} />
                 <span className="min-w-0 flex-1">
                   <span className="block font-medium text-ink">{u.name}{u.id === me!.id && <span className="ml-1.5 text-xs font-normal text-muted">you</span>}</span>
                   <span className="block truncate text-[13px] text-muted">{u.manager_name ? `Reports to ${u.manager_name}` : u.email} · last login {u.last_login_at ? dateTime(u.last_login_at) : 'never'}</span>
                 </span>
-              </button>
+              </div>
               <Badge tone={u.role === 'admin' ? 'violet' : 'info'}>{ROLE_LABELS[u.role as keyof typeof ROLE_LABELS]}</Badge>
               {u.status === 'paused' && <Badge tone="red">Paused</Badge>}
               <span className="ml-auto flex items-center gap-1.5">
@@ -256,7 +270,7 @@ export default function Team() {
                   ...(u.id !== me!.id ? [{ label: u.status === 'active' ? 'Pause' : 'Restore', icon: u.status === 'active' ? <Pause size={15} /> : <Play size={15} />, danger: u.status === 'active', onClick: () => setStatus(u, u.status === 'active' ? 'paused' : 'active') }] : []),
                 ]} />
               </span>
-            </li>
+            </PersonRow>
           ))}
         </ul>
       </Card>}
