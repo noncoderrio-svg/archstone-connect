@@ -10,6 +10,9 @@ import './lib/theme.ts';
 import { ChangePassword, Login } from './pages/Login.tsx';
 import './styles.css';
 
+// Looping decorations rest while the app is in the background, to save battery (see html.page-hidden in styles.css).
+document.addEventListener('visibilitychange', () => document.documentElement.classList.toggle('page-hidden', document.hidden));
+
 const Dashboard = lazyPage(() => import('./pages/Dashboard.tsx'));
 const Leads = lazyPage(() => import('./pages/Leads.tsx'));
 const LeadDetail = lazyPage(() => import('./pages/LeadDetail.tsx'));

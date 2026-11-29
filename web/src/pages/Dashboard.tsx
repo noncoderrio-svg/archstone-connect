@@ -3,6 +3,7 @@ import { Fragment, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { DISPOSITIONS, ROLE_LABELS, isLeadRole, isManager } from '../../../shared/domain.ts';
 import { AreaChart, BarList, Donut, Funnel } from '../components/Charts.tsx';
+import { NightSkyline } from '../components/NightSkyline.tsx';
 import { DatePill, FilterBar, FilterPill, dateBounds, useFilters } from '../components/Filters.tsx';
 import { Page, useCanOpen } from '../components/Layout.tsx';
 import { openAssistant } from '../components/Assistant.tsx';
@@ -102,14 +103,8 @@ function Go({ to, className, linkClass, children, label }: { to?: string; classN
   return to ? <Link to={to} aria-label={label} className={cx(className, linkClass)}>{children}</Link> : <span className={className}>{children}</span>;
 }
 
-/** A line drawing of a skyline behind the greeting. Three paths, drawn once. */
-const Skyline = () => (
-  <svg className="banner-skyline max-lg:hidden" viewBox="0 0 400 120" fill="none" stroke="#fff" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-    <path className="draw" pathLength={1} d="M0 118H28V70H52V118H64V40H76V28H96V40H108V118H124V58l18-14 18 14V118H172V20H204V118H218V64H250V118H262V84H290V118H304V34h10V22h14v12h10V118H352V76H384V118H400" />
-    <path className="draw" pathLength={1} style={{ ['--i' as string]: 3 }} d="M72 52H100M72 66H100M72 80H100M180 36H196M180 52H196M180 68H196M180 84H196M312 48H330M312 64H330M312 80H330M226 78H242M360 90H376" />
-    <path className="draw" pathLength={1} style={{ ['--i' as string]: 5 }} d="M188 20V6H236M188 6L174 13M226 6V15" />
-  </svg>
-);
+/** The animated night city behind the greeting: windows light up, the crane swings, the sun glows. */
+const Skyline = () => <NightSkyline className="banner-skyline" />;
 
 /** The greeting banner: the date, the day's key numbers, the month's score and the quick actions this person can take. */
 function Hero({ greeting, name, role, numbers, score, scoreTo, waiting, onAddLead }: {

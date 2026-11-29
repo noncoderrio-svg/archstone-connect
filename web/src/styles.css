@@ -909,7 +909,27 @@ main .grid > .card:nth-child(n + 7), .card > ul > li:nth-child(n + 7), .card > o
 .snap-row > * { flex-shrink: 0; scroll-snap-align: start; }
 
 /* The banner skyline sits behind the greeting. */
-.banner-skyline { position: absolute; z-index: -1; right: 1.25rem; bottom: 0; width: min(36%, 26rem); height: auto; opacity: 0.3; pointer-events: none; }
+.banner-skyline { position: absolute; z-index: -1; right: 0; bottom: 0; width: min(58%, 34rem); height: auto; opacity: 0.95; pointer-events: none; }
+@media (max-width: 639px) { .banner-skyline { width: 92%; opacity: 0.45; } }
+
+/* ---------- The animated night city in the dashboard banner (NightSkyline.tsx). Only opacity and transform move. ---------- */
+.sky-win { opacity: 0.12; animation: sky-light 0.6s ease-out forwards, sky-flicker 9s ease-in-out 5s infinite; }
+@keyframes sky-light { to { opacity: 0.95; } }
+@keyframes sky-flicker { 0%, 92%, 100% { opacity: 0.95; } 95% { opacity: 0.35; } }
+.sky-crane { transform-box: view-box; transform-origin: 216px 2px; animation: sky-swing 14s ease-in-out infinite alternate; }
+@keyframes sky-swing { from { transform: rotate(-7deg); } to { transform: rotate(9deg); } }
+.sky-glow { transform-box: fill-box; transform-origin: center; animation: sky-breathe 6s ease-in-out infinite alternate; }
+@keyframes sky-breathe { from { opacity: 0.55; transform: scale(0.94); } to { opacity: 0.95; transform: scale(1.06); } }
+.sky-stars { display: none; }
+.dark .sky-stars { display: inline; }
+.sky-star { animation: sky-twinkle 3.2s ease-in-out infinite alternate; }
+@keyframes sky-twinkle { from { opacity: 0.15; } to { opacity: 0.9; } }
+/* Loops rest while the page is hidden, to save the phone's battery. */
+html.page-hidden .sky-win, html.page-hidden .sky-crane, html.page-hidden .sky-glow, html.page-hidden .sky-star { animation-play-state: paused; }
+@media (prefers-reduced-motion: reduce) {
+  .sky-win { animation: none; opacity: 0.95; }
+  .sky-crane, .sky-glow, .sky-star { animation: none; }
+}
 /* On the brand banner, marks and focus rings are white so they can be seen. */
 .banner h1 { color: #fff; }
 .banner .ring-arc { stroke: #fff; }
