@@ -39,6 +39,7 @@ class MainActivity : AppCompatActivity() {
         ui = ActivityMainBinding.inflate(layoutInflater)
         setContentView(ui.root)
         Ui.fitSystemBars(ui.root)
+        Ui.protect(this)
         Jobs.start(this)
 
         ui.syncNow.setOnClickListener {
@@ -73,6 +74,7 @@ class MainActivity : AppCompatActivity() {
     override fun onResume() {
         super.onResume()
         if (!::ui.isInitialized) return
+        Ui.protect(this) // the admin may have changed the screenshot switch since the app was opened
         // Signed out by the CRM while the app was closed, or handed to a new person who has not read the notice yet.
         if (!store.signedIn || store.noticeGate) { startActivity(Intent(this, LoginActivity::class.java)); finish(); return }
         refresh()

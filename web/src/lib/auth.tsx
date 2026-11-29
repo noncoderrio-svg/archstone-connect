@@ -24,6 +24,8 @@ interface SessionData {
   aiEnabled: boolean;
   mustSetupTwoFactor: boolean;
   features: FeatureSwitches;
+  /** Screenshot protection, set by an admin in Settings, Security. */
+  screen: { block: boolean; watermark: boolean };
 }
 
 interface Session extends SessionData {
@@ -38,7 +40,10 @@ interface Session extends SessionData {
 const Ctx = createContext<Session>(null as unknown as Session);
 export const useAuth = () => useContext(Ctx);
 
-const EMPTY: SessionData = { user: null, demoMode: false, whatsappLive: false, telephonyLive: false, aiEnabled: false, mustSetupTwoFactor: false, features: FEATURE_DEFAULTS };
+const EMPTY: SessionData = {
+  user: null, demoMode: false, whatsappLive: false, telephonyLive: false, aiEnabled: false, mustSetupTwoFactor: false, features: FEATURE_DEFAULTS,
+  screen: { block: true, watermark: false },
+};
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState({ ...EMPTY, loading: true });
@@ -46,7 +51,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const refresh = async () => {
     try {
       const data = await api.get('/auth/me');
-      setState({ ...data, loading: false });
+      setState({ ...EMPTY, ...data, loading: false });
+      // In the Android app, follow the admin's screenshot switch. The app starts blocked and stays blocked unless told otherwise.
+      window.ArchstoneApp?.setScreenProtection?.(data.screen?.block !== false);
     } catch (e) {
       if (e instanceof ApiError && e.status === 401) setState((s) => ({ ...s, user: null, loading: false }));
       else setState((s) => ({ ...s, loading: false }));

@@ -34,6 +34,7 @@ class DiagnosticsActivity : AppCompatActivity() {
         ui = ActivityDiagnosticsBinding.inflate(layoutInflater)
         setContentView(ui.root)
         Ui.fitSystemBars(ui.root)
+        Ui.protect(this)
         ui.back.setOnClickListener { finish() }
         ui.title.text = "Diagnostics"
         ui.intro.text = "What this phone is, what the set-up test found, and what is waiting to upload. Share the report with your admin if something is not working."

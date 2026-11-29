@@ -255,6 +255,7 @@ class PermissionsActivity : AppCompatActivity() {
         ui = ActivityPermissionsBinding.inflate(layoutInflater)
         setContentView(ui.root)
         Ui.fitSystemBars(ui.root)
+        Ui.protect(this)
         ui.back.setOnClickListener { finish() }
         ui.title.text = "Permissions and setup"
         ui.intro.text = "Each item says why it is needed. You can say no to any of them: the app keeps working and tells you what will be missing. " +

@@ -494,8 +494,117 @@ function ReportSchedule({ settings, runs, onSaved }: { settings: any; runs: any[
   );
 }
 
-/** Whether admin accounts must use two-factor login. Only an admin sees or changes it, after re-entering their password. */
+/** Settings, Security: two-factor for admins, screenshot protection and everyone's sign-in history. Admins only. */
 function SecuritySettings() {
+  const { user } = useAuth();
+  if (user?.role !== 'admin') return <Card className="max-w-3xl p-4 text-sm text-muted">Only an admin can change security settings.</Card>;
+  return (
+    <div className="space-y-3">
+      <AdminTwoFactorCard />
+      <ScreenProtectionCard />
+      <LoginHistory />
+    </div>
+  );
+}
+
+/** Two switches: block screenshots in the Android apps, and the watermark on the website. Every change goes to the audit log. */
+function ScreenProtectionCard() {
+  const { refresh } = useAuth();
+  const { data, reload } = useApi('/security/screen');
+  const { busy, run } = useAction();
+  if (!data) return <Spinner />;
+  const save = async (next: { block: boolean; watermark: boolean }, message: string) => {
+    if (await run(() => api.put('/security/screen', next), message)) { void reload(); void refresh(); }
+  };
+  return (
+    <Card tone={data.block && data.watermark ? 'ok' : 'warn'} className="max-w-3xl">
+      <CardHeader tone={data.block && data.watermark ? 'ok' : 'warn'} icon={<ShieldCheck size={16} />} title="Screenshot protection"
+        hint="Stops customer details leaving the CRM as screenshots." />
+      <div className="divide-y divide-line px-4 pb-2">
+        <div className="flex items-center justify-between gap-3 py-3">
+          <div>
+            <p className="text-sm font-medium text-ink">Block screenshots in the Android apps</p>
+            <p className="text-[13px] text-muted">The CRM app and the Call Sync app: screenshots and screen recordings come out black, and the app is hidden in the recent-apps view.</p>
+          </div>
+          <Switch label="Block screenshots in the Android apps" checked={data.block} busy={busy}
+            onChange={(block) => save({ ...data, block }, block ? 'Screenshots are blocked in the apps' : 'Screenshots are allowed in the apps')} />
+        </div>
+        <div className="flex items-center justify-between gap-3 py-3">
+          <div>
+            <p className="text-sm font-medium text-ink">Watermark on the website</p>
+            <p className="text-[13px] text-muted">A faint line with the person's name, phone and the time across every page. A browser cannot stop screenshots, but any leaked one shows who took it.</p>
+          </div>
+          <Switch label="Watermark on the website" checked={data.watermark} busy={busy}
+            onChange={(watermark) => save({ ...data, watermark }, watermark ? 'Watermark is on' : 'Watermark is off')} />
+        </div>
+        <p className="py-2 text-[13px] text-muted">Nothing can stop someone photographing a screen with another phone. Every change here is recorded in the Audit log.</p>
+      </div>
+    </Card>
+  );
+}
+
+const LOGIN_KINDS = [{ value: '', label: 'All results' }, { value: 'success', label: 'Signed in' }, { value: 'failed', label: 'Failed' }, { value: 'signout', label: 'Signed out' }];
+
+/** Every person's sign-ins: who, when, result, where from, device and network address. Passwords are never stored or shown. */
+function LoginHistory() {
+  const [person, setPerson] = useState('');
+  const [kind, setKind] = useState('');
+  const query = new URLSearchParams(Object.entries({ user: person, kind }).filter(([, v]) => v)).toString();
+  const { data } = useApi(`/security/logins${query ? `?${query}` : ''}`);
+  return (
+    <Card className="max-w-5xl">
+      <CardHeader icon={<ShieldCheck size={16} />} title="Login history" hint="Every sign-in to the CRM, the Android app and the Call Sync app. Passwords are never stored or shown." />
+      <div className="space-y-3 px-4 pb-4">
+        {!data ? <Spinner /> : (
+          <>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[13px]">
+                <thead className="text-left text-muted"><tr><th className="py-1.5 pr-3">Person</th><th className="pr-3">Last sign-in</th><th className="pr-3">Sign-ins (30 days)</th><th>Failed (30 days)</th></tr></thead>
+                <tbody className="divide-y divide-line">{data.people.map((p: any) => (
+                  <tr key={p.id} className={p.status === 'active' ? '' : 'text-muted'}>
+                    <td className="py-1.5 pr-3"><button className="text-left font-medium text-ink hover:underline" onClick={() => setPerson(String(p.id))}>{p.name}</button>{p.status !== 'active' && ' (inactive)'}</td>
+                    <td className="pr-3">{p.last_login ? dateTime(p.last_login) : 'Never'}</td>
+                    <td className="pr-3 num">{p.logins_30d}</td>
+                    <td className={cx('num', p.failed_30d >= 5 && 'font-semibold text-danger-ink')}>{p.failed_30d}{p.failed_30d >= 5 && ' — check this'}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+            </div>
+            <div className="flex flex-wrap items-end gap-2 pt-2">
+              <SelectField label="Person" value={person} onChange={(e) => setPerson(e.target.value)}>
+                <option value="">Everyone</option>
+                {data.people.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
+              </SelectField>
+              <SelectField label="Result" value={kind} onChange={(e) => setKind(e.target.value)}>
+                {LOGIN_KINDS.map((k) => <option key={k.value} value={k.value}>{k.label}</option>)}
+              </SelectField>
+              <span className="pb-2 text-[13px] text-muted">{data.rows.length === 500 ? 'Newest 500 shown' : `${data.rows.length} shown`}</span>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-[13px]">
+                <thead className="text-left text-muted"><tr><th className="py-1.5 pr-3">When</th><th className="pr-3">Person</th><th className="pr-3">Result</th><th className="pr-3">Where</th><th className="pr-3">Device</th><th>Network address</th></tr></thead>
+                <tbody className="divide-y divide-line">{data.rows.map((r: any) => (
+                  <tr key={r.id}>
+                    <td className="whitespace-nowrap py-1.5 pr-3">{dateTime(r.at)}</td>
+                    <td className="pr-3">{r.name || (r.typed_email ? `Unknown (${r.typed_email})` : 'Unknown')}</td>
+                    <td className={cx('pr-3', r.kind === 'failed' && 'text-danger-ink', r.kind === 'success' && 'text-ok-ink')}>{r.result}</td>
+                    <td className="pr-3">{r.where}</td>
+                    <td className="pr-3">{r.device || '—'}</td>
+                    <td className="num">{r.ip || '—'}</td>
+                  </tr>
+                ))}</tbody>
+              </table>
+              {!data.rows.length && <Empty title="No sign-ins match" art="files" />}
+            </div>
+          </>
+        )}
+      </div>
+    </Card>
+  );
+}
+
+/** Whether admin accounts must use two-factor login. Only an admin sees or changes it, after re-entering their password. */
+function AdminTwoFactorCard() {
   const { user, refresh } = useAuth();
   const { data, reload } = useApi(user?.role === 'admin' ? '/security/admin-2fa' : null);
   const [want, setWant] = useState<boolean | null>(null);

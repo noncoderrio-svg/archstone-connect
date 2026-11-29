@@ -20,6 +20,7 @@ import {
 } from '../services/recordings.ts';
 import { signHmac, verifyHmac } from '../services/secrets.ts';
 import { acceptSecondFactor } from './admin.ts';
+import { recordLogin } from '../services/logins.ts';
 
 export const callSync = Router();
 export const recordings = Router();
@@ -78,7 +79,7 @@ callSync.post('/login', async (req, res) => {
   const valid = row ? await verifyPassword(b.password, row.password_hash) : false;
   if (!row || !valid || row.status !== 'active') {
     recordFailure(key);
-    audit(null, 'callsync.login_failed', 'user', '', b.email);
+    recordLogin(req, 'callsync.login_failed', null, b.email);
     throw new HttpError(401, 'Incorrect email or password.');
   }
   if (row.totp_enabled) {
@@ -126,7 +127,7 @@ callSync.post('/login', async (req, res) => {
     user.id, d.key, d.name, d.manufacturer, d.model, d.android_version, d.app_version, hashToken(token), minutesFromNow(TOKEN_DAYS * 1440), now,
     d.android_id, uid, now, d.sdk_int, d.app_version_code, d.dialer_package, d.dialer_label,
   );
-  audit(null, 'callsync.login', 'user', user.id, `${d.manufacturer} ${d.model}`.trim());
+  recordLogin(req, 'callsync.login', user.id, `${d.manufacturer} ${d.model}`.trim());
   const base = { token, user: { id: user.id, name: user.name, role: user.role }, expires_days: TOKEN_DAYS };
   if (!isV2(b.v)) return res.json(base);
   const device = get<any>('SELECT id, name, status, compat_status FROM call_devices WHERE user_id = ? AND device_key = ?', user.id, d.key)!;
@@ -195,7 +196,7 @@ callSync.get('/status', (req: DeviceRequest, res) => {
 
 callSync.post('/logout', (req: DeviceRequest, res) => {
   run(`UPDATE call_devices SET status = 'signed_out', released_at = ? WHERE id = ?`, nowIso(), req.device!.id);
-  audit(null, 'callsync.logout', 'call_device', req.device!.id, req.user.name);
+  recordLogin(req, 'callsync.logout', req.user.id, '');
   res.json({ ok: true });
 });
 

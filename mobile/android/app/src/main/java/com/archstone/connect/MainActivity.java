@@ -6,6 +6,7 @@ import android.content.pm.PackageManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.view.View;
+import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
@@ -40,10 +41,27 @@ public class MainActivity extends BridgeActivity {
             pendingLink = "";
             return link;
         }
+
+        /** The admin's screenshot switch (Settings, Security), sent by the web app after sign-in. */
+        @JavascriptInterface
+        public void setScreenProtection(boolean on) {
+            runOnUiThread(() -> applyScreenProtection(on));
+        }
+    }
+
+    /**
+     * Android's own screenshot block: screenshots and screen recordings of this app come out black,
+     * and the app's preview in the recent-apps view is hidden.
+     */
+    private void applyScreenProtection(boolean on) {
+        if (on) getWindow().setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE);
+        else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
     }
 
     @Override
     public void onCreate(Bundle savedInstanceState) {
+        // Blocked from the first frame, before the CRM has even loaded. The CRM can switch it off if an admin chose so.
+        applyScreenProtection(true);
         super.onCreate(savedInstanceState);
         pendingLink = linkFrom(getIntent());
         getBridge().getWebView().addJavascriptInterface(new ArchstoneApp(), "ArchstoneApp");

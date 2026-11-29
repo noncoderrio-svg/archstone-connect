@@ -17,7 +17,9 @@ import { connectionList, saveConnection } from '../services/connections.ts';
 import { AI_CHOICES, aiChoice, pickAi } from '../services/aiChoice.ts';
 import { featureOn, features } from '../services/workplace.ts';
 import { dataDir } from '../services/secrets.ts';
-import { audit, leadScope, subscribe } from '../services/core.ts';
+import { audit, broadcast, leadScope, subscribe } from '../services/core.ts';
+import { clientLabel, loginHistory, recordLogin } from '../services/logins.ts';
+import { screenProtection } from '../services/screen.ts';
 import {
   clearFcmAccount, clearFcmClient, fcmClient, fcmProject, fcmReady, lastPhoneSend, parseGoogleServices, phonesByPerson, saveFcmAccount, saveFcmClient,
 } from '../services/fcm.ts';
@@ -72,21 +74,21 @@ publicAuth.post('/auth/login', async (req, res) => {
   const valid = user ? await verifyPassword(password, user.password_hash) : false;
   if (!user || !valid || user.status !== 'active') {
     recordFailure(key);
-    audit(null, 'auth.failed', 'user', '', email);
+    recordLogin(req, 'auth.failed', null, `${email} · ${clientLabel(req.get('user-agent'))}`);
     throw new HttpError(401, 'Incorrect email or password.');
   }
   if (user.totp_enabled) {
     if (!code) return res.json({ needs_code: true });
     if (!acceptSecondFactor(user, code)) {
       recordFailure(key);
-      audit(null, 'auth.2fa_failed', 'user', user.id);
+      recordLogin(req, 'auth.2fa_failed', user.id, clientLabel(req.get('user-agent')));
       throw new HttpError(401, 'That code is not correct.');
     }
   }
   clearFailures(key);
   createSession(res, user.id, req.ip ?? '', remember);
   run('UPDATE users SET last_login_at = ? WHERE id = ?', nowIso(), user.id);
-  run(`INSERT INTO audit_log(actor_id, action, entity, entity_id, ip) VALUES(?, 'auth.login', 'user', ?, ?)`, user.id, String(user.id), req.ip ?? '');
+  recordLogin(req, 'auth.login', user.id, clientLabel(req.get('user-agent')));
   res.json({ ok: true });
 });
 
@@ -104,7 +106,32 @@ admin.get('/auth/me', (req, res) => {
     aiEnabled: Boolean(config.gemini.key || config.anthropic.key),
     mustSetupTwoFactor: adminNeedsTwoFactor(req.user),
     features: features(),
+    screen: screenProtection(),
   });
+});
+
+// ---------- Security: screenshot protection (admin switches) ----------
+admin.get('/security/screen', (req, res) => {
+  if (req.user.role !== 'admin') throw new HttpError(403, 'Only an admin can see this.');
+  res.json(screenProtection());
+});
+
+admin.put('/security/screen', (req, res) => {
+  if (req.user.role !== 'admin') throw new HttpError(403, 'Only an admin can change this.');
+  const b = z.object({ block: z.boolean(), watermark: z.boolean() }).parse(req.body);
+  const before = screenProtection();
+  setSetting('screen_protection', b);
+  if (before.block !== b.block) audit(req, b.block ? 'security.screen_block_on' : 'security.screen_block_off', 'setting', 'screen_protection');
+  if (before.watermark !== b.watermark) audit(req, b.watermark ? 'security.watermark_on' : 'security.watermark_off', 'setting', 'screen_protection');
+  broadcast('features'); // every open screen and app picks up the change at once
+  res.json(b);
+});
+
+// ---------- Security: everyone's sign-in history (admin only; passwords are never stored or shown) ----------
+admin.get('/security/logins', (req, res) => {
+  if (req.user.role !== 'admin') throw new HttpError(403, 'Only an admin can see sign-in history.');
+  const q = req.query as Record<string, string | undefined>;
+  res.json(loginHistory({ user: Number(q.user) || undefined, kind: q.kind, from: q.from, to: q.to }));
 });
 
 // ---------- Security: whether admins must use two-factor login ----------
@@ -154,6 +181,7 @@ admin.put('/security/admin-2fa', async (req, res) => {
 });
 
 admin.post('/auth/logout', (req, res) => {
+  recordLogin(req, 'auth.logout', req.user.id, clientLabel(req.get('user-agent')));
   destroySession(req, res);
   res.json({ ok: true });
 });

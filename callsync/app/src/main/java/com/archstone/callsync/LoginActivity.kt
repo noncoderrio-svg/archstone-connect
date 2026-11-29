@@ -21,6 +21,7 @@ class LoginActivity : AppCompatActivity() {
         ui = ActivityLoginBinding.inflate(layoutInflater)
         setContentView(ui.root)
         Ui.fitSystemBars(ui.root)
+        Ui.protect(this)
         store = Store(this)
         ui.server.setText(store.server)
         ui.signIn.setOnClickListener { signIn() }

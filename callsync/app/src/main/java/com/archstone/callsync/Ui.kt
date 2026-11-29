@@ -17,6 +17,15 @@ import com.google.android.material.button.MaterialButton
 object Ui {
     fun dp(context: Context, value: Int) = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_DIP, value.toFloat(), context.resources.displayMetrics).toInt()
 
+    /**
+     * The admin's screenshot switch: when on, screenshots and screen recordings of this app come out black
+     * and the recent-apps preview is hidden (Android's own FLAG_SECURE). On until the CRM says otherwise.
+     */
+    fun protect(activity: android.app.Activity) {
+        val flag = android.view.WindowManager.LayoutParams.FLAG_SECURE
+        if (Store(activity).policy.screenBlock) activity.window.setFlags(flag, flag) else activity.window.clearFlags(flag)
+    }
+
     /** Keeps the screen clear of the status bar, the navigation bar and the keyboard. */
     fun fitSystemBars(root: View) {
         val left = root.paddingLeft; val top = root.paddingTop; val right = root.paddingRight; val bottom = root.paddingBottom

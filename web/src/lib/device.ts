@@ -3,7 +3,7 @@ import { api } from './api.ts';
 /** The Android app adds these to the page. They do not exist in a normal browser. */
 declare global {
   interface Window {
-    ArchstoneApp?: { pushToken: () => string; takeLink: () => string; configureFirebase?: (json: string) => void };
+    ArchstoneApp?: { pushToken: () => string; takeLink: () => string; configureFirebase?: (json: string) => void; setScreenProtection?: (on: boolean) => void };
     archstoneOpen?: (link: string) => void;
   }
 }

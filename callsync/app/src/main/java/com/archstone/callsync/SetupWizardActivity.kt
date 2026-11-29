@@ -61,6 +61,7 @@ class SetupWizardActivity : AppCompatActivity() {
         ui = ActivityWizardBinding.inflate(layoutInflater)
         setContentView(ui.root)
         Ui.fitSystemBars(ui.root)
+        Ui.protect(this)
         ui.back.setOnClickListener { confirmClose() }
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() = confirmClose()

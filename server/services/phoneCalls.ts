@@ -8,6 +8,7 @@ import { all, get, getSetting, minutesFromNow, nowIso, run, tx } from '../db.ts'
 import { broadcast, normalizePhone, notify, visibleLead } from './core.ts';
 import { teamOf } from './hierarchy.ts';
 import { logActivity, markResponded } from './leads.ts';
+import { screenProtection } from './screen.ts';
 import { applyCallLog, deleteParked, deleteRecording, fileParked, matchPhoneCall, unfileRecording } from './recordings.ts';
 
 // ---------- Sync policy ----------
@@ -42,7 +43,12 @@ export const POLICY_DEFAULTS: Omit<Policy, 'version'> = {
 };
 
 export const policyVersion = () => getSetting<number>('call_sync_policy_version', 1);
-export const syncPolicy = (): Policy => ({ ...POLICY_DEFAULTS, ...getSetting<Partial<Policy>>('call_sync_policy', {}), version: policyVersion() });
+/** The rules as the phone receives them. screen_block is not one of the saved sync rules; it comes from Settings, Security. */
+export const syncPolicy = (): Policy & { screen_block: boolean } => ({
+  ...POLICY_DEFAULTS, ...getSetting<Partial<Policy>>('call_sync_policy', {}), version: policyVersion(),
+  // The admin's screenshot switch (Settings, Security), so the Call Sync app blacks out screenshots too.
+  screen_block: screenProtection().block,
+});
 
 /**
  * Checks whether the admin's recording policy allows recording this call.

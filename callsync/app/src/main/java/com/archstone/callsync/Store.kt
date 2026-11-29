@@ -28,6 +28,8 @@ data class Policy(
     val minAppVersionCode: Int = 0,
     val recordIncoming: Boolean = true,
     val recordOutgoing: Boolean = true,
+    /** The admin's screenshot switch (Settings, Security in the CRM). Blocked until the CRM says otherwise. */
+    val screenBlock: Boolean = true,
 ) {
     val wifiOnly get() = uploadNetwork == "wifi_only"
     val allCalls get() = scope == "all"
@@ -71,6 +73,7 @@ data class Policy(
                 minAppVersionCode = j.optInt("min_app_version_code", 0),
                 recordIncoming = j.optBoolean("record_incoming", true),
                 recordOutgoing = j.optBoolean("record_outgoing", true),
+                screenBlock = j.optBoolean("screen_block", true),
             )
         }
     }

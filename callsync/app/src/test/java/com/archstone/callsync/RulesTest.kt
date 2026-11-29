@@ -108,6 +108,12 @@ class RulesTest {
         assertTrue("about 7 days, was ${totalMinutes / 1440.0}", totalMinutes in 6 * 1440..7 * 1440 + 360)
     }
 
+    // Android's JSON reader is only a stand-in in laptop tests, so Policy.parse() is checked on the phone, not here.
+    @Test fun screenshotsAreBlockedUntilTheCrmSaysOtherwise() {
+        assertTrue("no rules yet: blocked", Policy().screenBlock)
+        assertFalse("the admin switched it off", Policy(screenBlock = false).screenBlock)
+    }
+
     @Test fun uploadHoursAreInIndiaTime() {
         val policy = Policy(uploadHoursStart = 9, uploadHoursEnd = 18)
         val ist = TimeZone.getTimeZone("Asia/Kolkata")

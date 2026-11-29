@@ -8,6 +8,7 @@ import { AuthProvider, useAuth } from './lib/auth.tsx';
 import './lib/install.ts';
 import './lib/theme.ts';
 import { ChangePassword, Login } from './pages/Login.tsx';
+import { Watermark } from './components/Watermark.tsx';
 import './styles.css';
 
 // Looping decorations rest while the app is in the background, to save battery (see html.page-hidden in styles.css).
@@ -89,6 +90,15 @@ function ForcedTwoFactor() {
 }
 
 function Root() {
+  return (
+    <>
+      <Screens />
+      <Watermark />
+    </>
+  );
+}
+
+function Screens() {
   const { user, loading, mustSetupTwoFactor } = useAuth();
   if (loading) return <Spinner />;
   if (!user) return <Login />;
