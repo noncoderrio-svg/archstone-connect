@@ -1,10 +1,10 @@
-import { MessageSquareText, Printer, ReceiptIndianRupee } from 'lucide-react';
+import { CalendarClock, CircleCheck, FileWarning, MessageSquareText, Printer, ReceiptIndianRupee, TriangleAlert, Wallet } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { FilterBar, FilterPill, SearchBox, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { ConfirmErase, EraseBooking, EraseButton } from '../components/Erase.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, SelectField, Spinner, Stat, TextField, TextareaField, cx, useAction } from '../components/ui.tsx';
+import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, Progress, SelectField, Spinner, Stat, TextField, TextareaField, cx, useAction } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, lakhs } from '../lib/format.ts';
@@ -90,19 +90,19 @@ export default function Payments() {
 
   return (
     <Page>
-      <PageHeader title="Payment follow-up" subtitle="Every active booking on the project, with its payment stages in order"
+      <PageHeader band icon={<Wallet size={22} />} tone="ok" title="Payment follow-up" subtitle="Every active booking on the project, with its payment stages in order"
         actions={data.projects.length > 1 && (
           <SelectField label="Project" value={String(data.project_id)} onChange={(e) => set({ project: e.target.value, stage: '' })}>
             {data.projects.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
           </SelectField>
         )} />
-      {!data.projects.length ? <Card><Empty title="No projects yet">Ask an admin to assign you to a project.</Empty></Card> : (
+      {!data.projects.length ? <Card><Empty art="building" title="No projects yet">Ask an admin to assign you to a project.</Empty></Card> : (
         <>
           <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Overdue" value={lakhs(s.overdue_lakhs)} tone={s.overdue_lakhs > 0 ? 'alert' : undefined} />
-            <Stat label="Due in 7 days" value={lakhs(s.due_week_lakhs)} />
-            <Stat label="Collected this month" value={lakhs(s.collected_month_lakhs)} />
-            <Stat label="Bookings without a schedule" value={s.without_schedule} tone={s.without_schedule > 0 ? 'alert' : undefined} />
+            <Stat label="Overdue" value={lakhs(s.overdue_lakhs)} tone={s.overdue_lakhs > 0 ? 'alert' : 'muted'} icon={<TriangleAlert size={16} />} />
+            <Stat label="Due in 7 days" value={lakhs(s.due_week_lakhs)} tone="gold" icon={<CalendarClock size={16} />} />
+            <Stat label="Collected this month" value={lakhs(s.collected_month_lakhs)} tone="ok" icon={<CircleCheck size={16} />} />
+            <Stat label="Bookings without a schedule" value={s.without_schedule} tone={s.without_schedule > 0 ? 'alert' : 'muted'} icon={<FileWarning size={16} />} />
           </div>
 
           {!!data.stages.length && (
@@ -113,7 +113,7 @@ export default function Payments() {
                   const on = f.stage === st.label;
                   return (
                     <button key={st.label} type="button" aria-pressed={on} onClick={() => set({ stage: on ? '' : st.label })}
-                      className={cx('min-w-44 shrink-0 rounded-xl border px-3 py-2 text-left transition-colors', on ? 'border-brand bg-brand-soft' : 'border-line bg-surface hover:border-brand/50')}>
+                      className={cx('press min-w-44 shrink-0 rounded-xl border px-3 py-2 text-left transition-transform hover:-translate-y-0.5', on ? 'border-brand bg-brand-soft shadow-[var(--shadow-glow)]' : 'border-line bg-surface hover:border-brand/50')}>
                       <span className="block truncate text-sm font-medium text-ink">{st.label}</span>
                       <span className="block text-xs text-muted">{st.received} received · <span className={st.overdue ? 'text-red-700 dark:text-red-400' : ''}>{st.overdue} overdue</span></span>
                       <span className="mt-1 block text-sm font-semibold text-ink tabular-nums">{lakhs(st.pending_lakhs)} <span className="text-xs font-normal text-muted">pending</span></span>
@@ -130,16 +130,19 @@ export default function Payments() {
             {f.stage && <FilterPill label="Stage" value={f.stage} options={[{ value: f.stage, label: f.stage }]} onChange={(stage) => set({ stage })} />}
           </FilterBar>
 
-          {!bookings.length ? <Card><Empty title={data.bookings.length ? 'No bookings match' : 'No active bookings on this project'} /></Card> : (
+          {!bookings.length ? <Card><Empty art="keys" title={data.bookings.length ? 'No bookings match' : 'No active bookings on this project'} /></Card> : (
             <div className="space-y-3">
               {bookings.map((b: any) => (
-                <Card key={b.id}>
+                <Card key={b.id} tone={b.stages.some((p: any) => p.state === 'Overdue') ? 'danger' : 'ok'}>
                   <div className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-line px-4 py-3">
                     <div className="min-w-0 flex-1">
                       <Link to={`/leads/${b.lead_id}`} className="font-medium text-ink hover:underline">{b.lead_name}</Link>
                       <p className="text-[13px] text-muted">Flat {b.tower}-{b.unit_number} · {b.phone} · booked {prettyDate(b.created_at.slice(0, 10))}</p>
                     </div>
-                    <p className="text-sm tabular-nums"><span className="font-semibold text-ink">{lakhs(b.collected_lakhs)}</span> <span className="text-muted">of {lakhs(b.amount_lakhs)} collected</span></p>
+                    <div className="min-w-44 text-sm tabular-nums">
+                      <p className="text-right"><span className="font-semibold text-ink">{lakhs(b.collected_lakhs)}</span> <span className="text-muted">of {lakhs(b.amount_lakhs)} collected</span></p>
+                      {b.amount_lakhs > 0 && <div className="mt-1"><Progress value={b.collected_lakhs} max={b.amount_lakhs} tone={b.stages.some((p: any) => p.state === 'Overdue') ? 'danger' : 'ok'} size="sm" label={`${b.lead_name} collected`} /></div>}
+                    </div>
                     {user!.role === 'admin' && <EraseButton onClick={() => setErasing(b.id)} />}
                   </div>
                   {!b.stages.length ? (

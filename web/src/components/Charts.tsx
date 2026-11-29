@@ -1,5 +1,5 @@
 import { ArrowRight } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Empty, Reveal, cx } from './ui.tsx';
 
@@ -10,6 +10,8 @@ type MarkTone = 'ok' | 'warn' | 'danger' | 'brand' | 'muted';
 const MARK: Record<MarkTone, string> = { ok: 'var(--ok)', warn: 'var(--warn)', danger: 'var(--danger)', brand: 'var(--brand)', muted: 'var(--muted)' };
 const chartVar = (t: ChartTone | 'muted' = 1) => (t === 'muted' ? 'var(--muted)' : `var(--chart-${t})`);
 const vars = (o: Record<string, string | number>) => o as CSSProperties;
+/** A bar fill that brightens towards its end, in one hue. */
+const barFill = (c: string) => `linear-gradient(90deg, color-mix(in srgb, ${c} 50%, var(--surface)), ${c})`;
 const ROW_LINK = 'tile-row group/row -mx-2 block rounded-xl px-2 py-1.5 hover:bg-surface-2 focus-visible:bg-surface-2';
 const Go = () => <ArrowRight size={13} className="tile-go text-muted group-hover/row:translate-x-0.5 group-hover/row:opacity-100" aria-hidden="true" />;
 
@@ -40,8 +42,8 @@ export function BarList<R extends { label: string; value: number }>({ rows, form
                   {to && <Go />}
                 </span>
               </span>
-              <span className="bar-track block h-2 rounded-full bg-surface-2">
-                <span className="bar-in block h-full rounded-full" style={vars({ width: `${Math.max(1.5, (r.value / max) * 100)}%`, background: chartVar(tone), '--i': i })} />
+              <span className="bar-track block h-2.5 rounded-full bg-surface-2 shadow-[inset_0_1px_2px_rgb(0_0_0/7%)]">
+                <span className="bar-in block h-full rounded-full shadow-[0_2px_6px_-2px_var(--bar-c)]" style={vars({ width: `${Math.max(1.5, (r.value / max) * 100)}%`, background: barFill(chartVar(tone)), '--bar-c': chartVar(tone), '--i': i })} />
               </span>
             </>
           );
@@ -76,7 +78,7 @@ export function Funnel({ rows, href, conversion }: {
             <span className={grid}>
               <span className="truncate text-body">{r.stage}</span>
               <span className="bar-track block h-5 rounded-md bg-surface-2">
-                <span className="bar-in block h-full rounded-md bg-brand" style={vars({ width: r.count ? `${Math.max(2, (r.count / peak) * 100)}%` : 0, opacity: 1 - i * 0.07, '--i': i })} />
+                <span className="bar-in block h-full rounded-md" style={vars({ width: r.count ? `${Math.max(2, (r.count / peak) * 100)}%` : 0, background: 'linear-gradient(90deg, var(--brand), var(--brand-2))', opacity: 1 - i * 0.07, '--i': i })} />
               </span>
               <span className="num text-right font-medium text-ink">{r.count}</span>
               {conversion && <span className="num text-right text-xs text-muted" title={kept ? `${kept} of the stage before` : undefined}>{kept}</span>}
@@ -103,6 +105,7 @@ export function AreaChart({ series, labels, height = 160, label }: {
 }) {
   const box = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(600);
+  const fillId = `area-${useId().replace(/:/g, '')}`;
   useLayoutEffect(() => {
     const measure = () => { const w = box.current?.clientWidth; if (w) setWidth(w); };
     measure();
@@ -130,15 +133,22 @@ export function AreaChart({ series, labels, height = 160, label }: {
       </ul>
       <div ref={box}>
         <svg width="100%" height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label} className="block overflow-visible">
+          <defs>
+            <linearGradient id={fillId} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" style={{ stopColor: chartVar(series[0]?.tone), stopOpacity: 0.3 }} />
+              <stop offset="1" style={{ stopColor: chartVar(series[0]?.tone), stopOpacity: 0 }} />
+            </linearGradient>
+          </defs>
           {[0, 0.5, 1].map((f) => <line key={f} x1={pad} x2={width - pad} y1={y(max * f)} y2={y(max * f)} stroke="var(--line)" strokeWidth="1" strokeDasharray={f ? '3 5' : undefined} />)}
           {series.map((s, i) => {
             const d = line(s.points);
             if (s.tone === 'muted') return <path key={s.label} className="fade-late" d={d} fill="none" stroke="var(--muted)" strokeWidth="1.75" strokeDasharray="5 5" strokeLinecap="round" strokeLinejoin="round" />;
             return (
               <g key={s.label}>
-                {i === 0 && <path className="fade-late" d={`${d} L${x(s.points.length - 1).toFixed(1)} ${y(0)} L${x(0).toFixed(1)} ${y(0)} Z`} fill={chartVar(s.tone)} fillOpacity="0.13" />}
-                <path className="draw" d={d} pathLength={1} fill="none" stroke={chartVar(s.tone)} strokeWidth="2.25" strokeLinecap="round" strokeLinejoin="round" />
-                {i === 0 && <circle className="fade-late" cx={x(s.points.length - 1)} cy={y(s.points[s.points.length - 1])} r="3.5" fill={chartVar(s.tone)} stroke="var(--surface)" strokeWidth="2" />}
+                {i === 0 && <path className="fade-late" d={`${d} L${x(s.points.length - 1).toFixed(1)} ${y(0)} L${x(0).toFixed(1)} ${y(0)} Z`} fill={`url(#${fillId})`} />}
+                <path className="draw" d={d} pathLength={1} fill="none" stroke={chartVar(s.tone)} strokeWidth="2.5" strokeLinecap="round" strokeLinejoin="round" />
+                {i === 0 && <circle className="fade-late" cx={x(s.points.length - 1)} cy={y(s.points[s.points.length - 1])} r="8" fill={chartVar(s.tone)} fillOpacity="0.16" />}
+                {i === 0 && <circle className="fade-late" cx={x(s.points.length - 1)} cy={y(s.points[s.points.length - 1])} r="4" fill={chartVar(s.tone)} stroke="var(--surface)" strokeWidth="2" />}
               </g>
             );
           })}
@@ -158,7 +168,7 @@ function Legend({ parts, total }: { parts: Part[]; total: number }) {
       {parts.map((p) => {
         const body = (
           <>
-            <span className="size-2.5 shrink-0 rounded-full" style={{ background: MARK[p.tone] }} aria-hidden="true" />
+            <span className="size-2.5 shrink-0 rounded-[4px] shadow-[0_0_0_3px_color-mix(in_srgb,currentColor_16%,transparent)]" style={{ background: MARK[p.tone], color: MARK[p.tone] }} aria-hidden="true" />
             <span className="min-w-0 flex-1 truncate text-body">{p.label}</span>
             {total > 0 && <span className="num text-xs text-muted">{Math.round((p.value / total) * 100)}%</span>}
             <span className="num font-medium text-ink">{p.value.toLocaleString('en-IN')}</span>

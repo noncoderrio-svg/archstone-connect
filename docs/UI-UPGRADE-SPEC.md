@@ -418,3 +418,60 @@ No schema change, no changed or removed field, no new endpoint. The UI must work
 - [ ] Sign-in, forced password change, forced two-factor setup and the buyer page still load (they run outside the router).
 - [ ] Print pages (cost sheet, receipt) and the buyer page look the same as before apart from their briefs.
 - [ ] Android app: deep links (`archstoneOpen`), push reminder, offline banner and offline queue still work.
+
+## 7. Online references (added 29 Nov 2026, owner asked for online inspiration)
+
+Use these as the visual bar for every screen, together with the owner's Elite HRMS (warm skyline, orange-lit windows, crane, orange gradient buttons):
+- **Attio** (reporting and "Atlas" cards): colourful tinted cards, big confident numbers, soft charts. Model the dashboard and report tiles on this.
+- **Twenty** (open-source CRM): calm Notion-like tables and kanban pipelines. Model the Leads list and board on this.
+- **folk**: minimal, list-first records with a clean person header. Model the lead page header on this.
+- **Pipedrive**: a clear pipeline board with stage columns and deal cards.
+- **Close**: activity-first, with rep leaderboards. Model Performance and the team leaderboard on this.
+- **Real-estate CRM concepts (2026)**: property cards with a cover image or illustration, a price chip and a status pill; a mobile-first layout for field staff.
+
+Takeaways for this CRM:
+1. Every section gets its own soft accent colour and icon chip.
+2. Numbers are big and bold, with a small trend or sparkline.
+3. Cards are tinted rather than plain white.
+4. Tables are calm, with tinted sticky headers.
+5. Project and unit cards look like property cards.
+6. Leaderboards show avatars and rank badges.
+
+## 8. Animation and motion graphics (owner asked again, 29 Nov 2026)
+
+The owner wants the CRM to feel alive. Use CSS and inline SVG only, with no libraries. Animate only transform and opacity (SVG stroke-dashoffset is also fine). Everything stops under prefers-reduced-motion. Keep it smooth on cheap phones: at most one looping animation visible per screen area, and pause loops when the tab is hidden.
+
+- **Skyline banner (dashboard and page headers):**
+  - Building windows light up one by one in warm orange, as in the HRMS.
+  - The crane arm swings slowly.
+  - The sun glows and pulses gently.
+  - Stars twinkle in dark mode.
+  - Plays on load, then settles into a slow loop.
+- **Numbers:**
+  - Count up on first view.
+  - A tiny bounce when a value changes live.
+  - Up and down trend arrows slide in.
+- **Charts:**
+  - Lines draw in.
+  - Bars grow one after another.
+  - Donuts sweep round.
+  - The funnel fills stage by stage.
+- **Cards and lists:**
+  - Stagger up on page load.
+  - Lift slightly on hover, with a subtle 3D tilt on desktop only.
+  - Press down on tap.
+- **Page changes:** a quick fade and slide; tab switches move an underline.
+- **Live signals:**
+  - A soft pulse on unread or overdue badges.
+  - The ringing phone icon jiggles during a call.
+  - "Online" dots breathe.
+- **Success moments:**
+  - A drawn tick when something saves.
+  - A small burst of confetti for a booking or a won deal, once, under a second, in brand colours.
+- **Empty states:** illustrations move gently. A crane lifts a block, a key turns, a calendar page flips.
+- **Loading:**
+  - Shimmer skeletons in the shape of the real content.
+  - The AI assistant's typing dots.
+- **Sidebar:**
+  - The active item's glow slides between items.
+  - A pinned item slides into Pinned.

@@ -1,13 +1,15 @@
-import { AlarmClock, Check, MessageCircle, Phone } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { AlarmClock, CalendarCheck, Check, CheckCheck, Clock, MessageCircle, Phone, Sun, Sunrise, Sunset } from 'lucide-react';
+import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { CountTabs, DatePill, FUTURE_PRESETS, FilterBar, FilterPill, SearchBox, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
+import { DatePill, FUTURE_PRESETS, FilterBar, FilterPill, SearchBox, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, Spinner, TempBadge, TextField, useAction } from '../components/ui.tsx';
+import {
+  ActionBar, Badge, Button, Card, Empty, ErrorNote, IconChip, Menu, Modal, PageHeader, Spinner, Stat, TempBadge, TextField, cx, useAction, useDeferredDone,
+} from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { placeCall } from '../lib/calling.ts';
-import { dateTime, localToUtc, timeAgo } from '../lib/format.ts';
+import { dateTime, dueLabel, localToUtc } from '../lib/format.ts';
 import { isLeadRole, isManager } from '../../../shared/domain.ts';
 
 /** Tomorrow at 10:00 India time, as a stored UTC value. */
@@ -17,40 +19,30 @@ function tomorrowMorning() {
   return new Date(utc).toISOString().slice(0, 19).replace('T', ' ');
 }
 
-function SnoozeMenu({ onPick, onCustom }: { onPick: (body: object) => void; onCustom: () => void }) {
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (!open) return;
-    const outside = (e: MouseEvent) => { if (!box.current?.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener('mousedown', outside);
-    return () => document.removeEventListener('mousedown', outside);
-  }, [open]);
-  const choose = (body: object) => { setOpen(false); onPick(body); };
-  const items: [string, () => void][] = [
-    ['30 minutes', () => choose({ minutes: 30 })],
-    ['1 hour', () => choose({ minutes: 60 })],
-    ['3 hours', () => choose({ minutes: 180 })],
-    ['Tomorrow 10 am', () => choose({ due_at: tomorrowMorning() })],
-    ['Choose date and time', () => { setOpen(false); onCustom(); }],
-  ];
-  return (
-    <div ref={box} className="relative">
-      <Button size="sm" aria-expanded={open} onClick={() => setOpen((v) => !v)}><AlarmClock size={14} />Snooze</Button>
-      {open && (
-        <div className="fade-in absolute right-0 z-30 mt-1 w-48 rounded-xl border border-line bg-surface p-1.5 shadow-xl">
-          {items.map(([label, act]) => <button key={label} type="button" onClick={act} className="block min-h-8 w-full rounded-md px-2 py-1 text-left text-[13px] text-body hover:bg-surface-2">{label}</button>)}
-        </div>
-      )}
-    </div>
-  );
+/** "2026-11-16T14:30" for a datetime-local box, in the phone's own time. */
+const localInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+
+/** Which part of the day a stored time falls in, by the India clock. */
+function dayPart(dueAt: string): 'morning' | 'afternoon' | 'evening' {
+  const ms = new Date(/[zZ]|[+-]\d\d:?\d\d$/.test(dueAt) ? dueAt : `${dueAt.replace(' ', 'T')}Z`).getTime();
+  const hour = new Date(ms + 5.5 * 3600000).getUTCHours();
+  return hour < 12 ? 'morning' : hour < 17 ? 'afternoon' : 'evening';
 }
+const PARTS = [
+  { key: 'morning', label: 'Morning', hint: 'Before 12 pm', icon: <Sunrise size={14} /> },
+  { key: 'afternoon', label: 'Afternoon', hint: '12 to 5 pm', icon: <Sun size={14} /> },
+  { key: 'evening', label: 'Evening', hint: 'After 5 pm', icon: <Sunset size={14} /> },
+] as const;
+
+const DUE_BADGE = { danger: 'red', warn: 'amber', muted: 'neutral' } as const;
+const DUE_TONE = { danger: 'danger', warn: 'warn', muted: 'info' } as const;
 
 export default function FollowUps() {
   const { user } = useAuth();
   const { f, set, clear, activeCount } = useFilters(['view', 'q', 'owner', 'project', 'type', 'date', 'from', 'to'] as const, { defaults: { view: 'overdue' } });
   const [custom, setCustom] = useState<any>(null);
   const [when, setWhen] = useState('');
+  const [picked, setPicked] = useState<number[]>([]);
   const { busy, run } = useAction();
   const manager = isManager(user!.role);
 
@@ -64,20 +56,74 @@ export default function FollowUps() {
   const { data: projects } = useApi('/projects');
   const { data: directory } = useApi(manager ? '/directory' : null);
 
-  const done = async (id: number) => { if (await run(() => api.post(`/tasks/${id}/complete`), 'Follow-up completed')) void reload(); };
+  // "Done" leaves the list at once and can be undone for a few seconds before it is saved.
+  const done = useDeferredDone<number>({ send: (id) => api.post(`/tasks/${id}/complete`), doneText: 'Follow-up completed', onSettled: () => reload() });
   const snooze = async (id: number, body: object) => { if (await run(() => api.post(`/tasks/${id}/snooze`, body), 'Follow-up moved')) void reload(); };
-  const late = (t: any) => f.view === 'overdue';
 
+  const tasks: any[] = (data?.tasks ?? []).filter((t: any) => !done.gone.has(t.id));
+  const open = f.view !== 'done';
+  const chosen = picked.filter((id) => tasks.some((t) => t.id === id));
+  const toggle = (id: number) => setPicked((p) => (p.includes(id) ? p.filter((x) => x !== id) : [...p, id]));
+  const markDone = (ids: number[]) => { done.start(ids); setPicked([]); };
+  const moveTomorrow = async (ids: number[]) => {
+    const ok = await run(() => Promise.all(ids.map((id) => api.post(`/tasks/${id}/snooze`, { due_at: tomorrowMorning() }))), `${ids.length} ${ids.length === 1 ? 'follow-up' : 'follow-ups'} moved to tomorrow`);
+    if (ok) { setPicked([]); void reload(); }
+  };
+
+  const pastTime = Boolean(when) && new Date(when).getTime() < Date.now() - 60000;
+  const showStatus = (value: string, label: string, tone: 'danger' | 'warn' | 'info' | 'ok', value_?: ReactNode, hint?: string) => (
+    <Stat label={label} tone={tone} value={value_ ?? '—'} hint={hint} active={f.view === value} onClick={() => { setPicked([]); set({ view: value }); }}
+      icon={value === 'overdue' ? <AlarmClock size={16} /> : value === 'today' ? <Clock size={16} /> : value === 'upcoming' ? <CalendarCheck size={16} /> : <CheckCheck size={16} />} />
+  );
+
+  const row = (t: any): ReactNode => {
+    const due = dueLabel(t.due_at);
+    return (
+      <li key={t.id} className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3 transition-colors hover:bg-brand-soft/40', done.leaving.has(t.id) && 'row-out')}>
+        {open && (
+          <label className="-m-2.5 flex size-10 shrink-0 cursor-pointer items-center justify-center">
+            <input type="checkbox" aria-label={`Select ${t.lead_name}`} className="size-5 accent-[var(--brand)] max-sm:size-6" checked={chosen.includes(t.id)} onChange={() => toggle(t.id)} />
+          </label>
+        )}
+        <IconChip size="sm" tone={open ? DUE_TONE[due.tone] : 'ok'} icon={open ? <Clock size={16} /> : <Check size={16} />} className="max-sm:hidden" />
+        <div className="min-w-48 flex-1">
+          <p className="flex flex-wrap items-center gap-1.5">
+            <Link to={`/leads/${t.lead_id}`} className="font-semibold text-ink hover:text-brand-ink hover:underline">{t.lead_name}</Link>
+            <TempBadge value={t.temperature} />
+            {open ? <Badge tone={DUE_BADGE[due.tone]}>{due.text}</Badge> : <Badge tone="green">Completed</Badge>}
+          </p>
+          <p className="truncate text-[13px] text-muted">{t.type} · {dateTime(t.completed_at ?? t.due_at)}{t.project_name ? ` · ${t.project_name}` : ''}{manager && t.owner_name ? ` · ${t.owner_name}` : ''}</p>
+          {t.notes && <p className="text-[13px]">{t.notes}</p>}
+        </div>
+        {open && (
+          <span className="flex flex-wrap items-center gap-1.5">
+            {!t.masked && <Button size="sm" variant="primary" onClick={() => placeCall(t.lead_id, t.phone)}><Phone size={14} />Call</Button>}
+            <Link to={`/inbox/${t.lead_id}`}><Button size="sm" variant="whatsapp"><MessageCircle size={14} />WhatsApp</Button></Link>
+            <Menu label={`Move follow-up for ${t.lead_name}`} icon={<AlarmClock size={14} />} items={[
+              { label: '30 minutes', onClick: () => snooze(t.id, { minutes: 30 }) },
+              { label: '1 hour', onClick: () => snooze(t.id, { minutes: 60 }) },
+              { label: '3 hours', onClick: () => snooze(t.id, { minutes: 180 }) },
+              { label: 'Tomorrow 10 am', onClick: () => snooze(t.id, { due_at: tomorrowMorning() }) },
+              { label: 'Choose date and time', onClick: () => { setWhen(''); setCustom(t); } },
+            ]}>Snooze</Menu>
+            <Button size="sm" onClick={() => markDone([t.id])}><Check size={14} />Done</Button>
+          </span>
+        )}
+      </li>
+    );
+  };
+
+  const clearAll = !activeCount && f.view === 'overdue';
   return (
     <Page>
-      <PageHeader title="Follow-ups" subtitle={manager ? 'Every reminder across your team, in one list' : 'Your calls and meetings, most urgent first'} />
-      <CountTabs label="Follow-up status" value={f.view} onChange={(view) => set({ view })} tabs={[
-        { value: 'overdue', label: 'Overdue', count: data?.counts.overdue },
-        { value: 'today', label: 'Due today', count: data?.counts.today },
-        { value: 'upcoming', label: 'Upcoming', count: data?.counts.upcoming },
-        { value: 'done', label: 'Completed' },
-      ]} />
-      <FilterBar search={<SearchBox placeholder="Search customer or phone" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={data?.tasks.length} noun="follow-ups">
+      <PageHeader band icon={<AlarmClock size={22} />} tone="warn" title="Follow-ups" subtitle={manager ? 'Every reminder across your team, in one list' : 'Your calls and meetings, most urgent first'} />
+      <div role="group" aria-label="Follow-up status" className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {showStatus('overdue', 'Overdue', 'danger', data?.counts.overdue, 'Call these first')}
+        {showStatus('today', 'Due today', 'warn', data?.counts.today)}
+        {showStatus('upcoming', 'Upcoming', 'info', data?.counts.upcoming)}
+        {showStatus('done', 'Completed', 'ok', 'View', 'Finished follow-ups')}
+      </div>
+      <FilterBar search={<SearchBox placeholder="Search customer or phone" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={() => clear({ keep: ['view'] })} shown={data?.tasks.length} noun="follow-ups">
         <DatePill label="Due" preset={f.date} from={f.from} to={f.to} extra={FUTURE_PRESETS} onChange={(date, from, to) => set({ date, from, to })} />
         <FilterPill label="Action" value={f.type} options={toOptions(data?.types ?? [])} onChange={(type) => set({ type })} />
         <FilterPill label="Project" value={f.project} options={projects?.projects.map((p: any) => ({ value: String(p.id), label: p.name })) ?? []} onChange={(project) => set({ project })} />
@@ -86,40 +132,36 @@ export default function FollowUps() {
       {error && <ErrorNote>{error}</ErrorNote>}
       {loading && !data && <Spinner />}
       {data && (
-        <Card>
-          {!data.tasks.length && <Empty title={f.view === 'overdue' && !activeCount ? 'Nothing overdue' : 'No follow-ups here'}>{f.view === 'overdue' && !activeCount ? 'You are up to date.' : 'Try another tab or clear a filter.'}</Empty>}
-          <ul className="divide-y divide-line">
-            {data.tasks.map((t: any) => (
-              <li key={t.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-                <div className="min-w-48 flex-1">
-                  <p className="flex flex-wrap items-center gap-1.5">
-                    <Link to={`/leads/${t.lead_id}`} className="font-medium text-ink hover:underline">{t.lead_name}</Link>
-                    <TempBadge value={t.temperature} />
-                    {late(t) && <Badge tone="red">{timeAgo(t.due_at)} late</Badge>}
-                  </p>
-                  <p className="truncate text-[13px] text-muted">{t.type} · {dateTime(t.completed_at ?? t.due_at)}{t.project_name ? ` · ${t.project_name}` : ''}{manager && t.owner_name ? ` · ${t.owner_name}` : ''}</p>
-                  {t.notes && <p className="text-[13px]">{t.notes}</p>}
-                </div>
-                {f.view !== 'done' && (
-                  <span className="flex flex-wrap gap-1.5">
-                    {!t.masked && <Button size="sm" variant="primary" onClick={() => placeCall(t.lead_id, t.phone)}><Phone size={14} />Call</Button>}
-                    <Link to={`/inbox/${t.lead_id}`}><Button size="sm" variant="whatsapp"><MessageCircle size={14} />WhatsApp</Button></Link>
-                    <SnoozeMenu onPick={(body) => snooze(t.id, body)} onCustom={() => { setWhen(''); setCustom(t); }} />
-                    <Button size="sm" busy={busy} onClick={() => done(t.id)}><Check size={14} />Done</Button>
-                  </span>
-                )}
-              </li>
-            ))}
-          </ul>
+        <Card tone={f.view === 'overdue' ? 'danger' : f.view === 'today' ? 'warn' : f.view === 'done' ? 'ok' : 'info'}>
+          {!tasks.length && (
+            <Empty art={clearAll ? 'done' : 'files'} title={clearAll ? 'Nothing overdue' : 'No follow-ups here'}>{clearAll ? 'You are up to date.' : 'Try another tab or clear a filter.'}</Empty>
+          )}
+          {f.view === 'today' ? PARTS.map((part) => {
+            const rows = tasks.filter((t) => dayPart(t.due_at) === part.key);
+            if (!rows.length) return null;
+            return (
+              <section key={part.key} aria-label={part.label}>
+                <h2 className="flex items-center gap-1.5 border-b border-line bg-surface-2 px-4 py-1.5 text-xs font-semibold tracking-wide text-muted uppercase">{part.icon}{part.label}<span className="font-normal normal-case">{part.hint}</span><span className="num ml-auto">{rows.length}</span></h2>
+                <ul className="divide-y divide-line">{rows.map(row)}</ul>
+              </section>
+            );
+          }) : <ul className="divide-y divide-line">{tasks.map(row)}</ul>}
         </Card>
+      )}
+      {!!chosen.length && open && (
+        <ActionBar count={chosen.length} onClear={() => setPicked([])}>
+          <Button size="sm" variant="primary" onClick={() => markDone(chosen)}><Check size={14} />Done</Button>
+          <Button size="sm" busy={busy} onClick={() => moveTomorrow(chosen)}><AlarmClock size={14} />Tomorrow 10 am</Button>
+        </ActionBar>
       )}
       {custom && (
         <Modal title={`Move follow-up for ${custom.lead_name}`} onClose={() => setCustom(null)}>
           <div className="space-y-3">
-            <TextField label="New date and time" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+            <TextField label="New date and time" type="datetime-local" min={localInput(new Date())} value={when} onChange={(e) => setWhen(e.target.value)} />
+            {pastTime && <p className="text-[13px] text-danger-ink">That time has already passed. Pick a time ahead.</p>}
             <div className="flex justify-end gap-2">
               <Button onClick={() => setCustom(null)}>Cancel</Button>
-              <Button variant="primary" disabled={!when} onClick={async () => { await snooze(custom.id, { due_at: localToUtc(when) }); setCustom(null); }}>Move</Button>
+              <Button variant="primary" busy={busy} disabled={!when || pastTime} onClick={async () => { await snooze(custom.id, { due_at: localToUtc(when) }); setCustom(null); }}>Move</Button>
             </div>
           </div>
         </Modal>

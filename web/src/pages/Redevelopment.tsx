@@ -1,9 +1,9 @@
-import { Plus } from 'lucide-react';
+import { ArrowRight, Landmark, MapPin, Plus, Ruler, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { REDEVELOPMENT_SCHEMES, REDEVELOPMENT_STAGES } from '../../../shared/domain.ts';
 import { FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, toOptions, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, SelectField, Spinner, TextField, Textarea, TextareaField, useAction } from '../components/ui.tsx';
+import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, SelectField, Spinner, Stat, TextField, Textarea, TextareaField, useAction } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { dateTime } from '../lib/format.ts';
 
@@ -47,9 +47,11 @@ function DealModal({ id, onClose }: { id: number; onClose: () => void }) {
   if (!data) return <Modal title="Opportunity" onClose={onClose}><Spinner /></Modal>;
   const { deal, log } = data;
   const setStage = async (stage: string) => {
-    await run(() => api.post(`/redevelopment/${id}/stage`, { stage }));
+    await run(() => api.post(`/redevelopment/${id}/stage`, { stage }), 'Stage updated');
     void reload();
   };
+  const stageNow = REDEVELOPMENT_STAGES.indexOf(deal.stage);
+  const nextStage = stageNow >= 0 && deal.stage !== 'Dropped' ? REDEVELOPMENT_STAGES.slice(stageNow + 1).find((s) => s !== 'Dropped') : undefined;
   const addNote = async () => {
     if (await run(() => api.post(`/redevelopment/${id}/log`, { body: note }))) { setNote(''); void reload(); }
   };
@@ -64,6 +66,7 @@ function DealModal({ id, onClose }: { id: number; onClose: () => void }) {
         <div className="flex-1">
           <SelectField label="Stage" value={deal.stage} onChange={(e) => setStage(e.target.value)}>{REDEVELOPMENT_STAGES.map((s) => <option key={s}>{s}</option>)}</SelectField>
         </div>
+        {nextStage && <Button variant="primary" busy={busy} onClick={() => setStage(nextStage)}>Next: {nextStage}<ArrowRight size={15} /></Button>}
         <Button onClick={() => setEditing(true)}>Edit details</Button>
       </div>
       <div className="mt-3 flex gap-2">
@@ -97,7 +100,7 @@ export default function Redevelopment() {
   const stages = REDEVELOPMENT_STAGES.filter((s) => s !== 'Dropped' || rows.some((d: any) => d.stage === s));
   return (
     <Page>
-      <PageHeader title="Redevelopment" subtitle="SRA, private, government and BMC land opportunities"
+      <PageHeader band icon={<Landmark size={22} />} tone="violet" title="Redevelopment" subtitle="SRA, private, government and BMC land opportunities"
         actions={<Button variant="primary" onClick={() => setAdding(true)}><Plus size={16} />Add opportunity</Button>} />
       {!!data.deals.length && (
         <FilterBar search={<SearchBox placeholder="Search opportunities" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={rows.length} total={data.deals.length} noun="opportunities">
@@ -105,17 +108,26 @@ export default function Redevelopment() {
           <FilterPill label="Assigned to" value={f.owner} options={optionsFrom<any>(data.deals, (d) => d.owner_name)} onChange={(owner) => set({ owner })} />
         </FilterBar>
       )}
-      {!data.deals.length ? <Card><Empty title="No opportunities yet" /></Card> : (
-        <div className="scroll-thin flex gap-3 overflow-x-auto pb-3">
+      {!!data.deals.length && (
+        <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3">
+          <Stat label="Opportunities" value={rows.length} tone="violet" icon={<Landmark size={16} />} />
+          <Stat label="Tenements" value={rows.reduce((n: number, d: any) => n + (d.tenements || 0), 0).toLocaleString('en-IN')} tone="info" icon={<Users size={16} />} />
+          <Stat label="Plot area (sq ft)" value={rows.reduce((n: number, d: any) => n + (d.area_sqft || 0), 0).toLocaleString('en-IN')} tone="brand" icon={<Ruler size={16} />} />
+        </div>
+      )}
+      {!data.deals.length ? <Card><Empty art="building" title="No opportunities yet" /></Card> : (
+        <div className="scroll-thin snap-row flex gap-3 overflow-x-auto pb-3">
           {stages.map((stage) => {
             const deals = rows.filter((d: any) => d.stage === stage);
             return (
               <div key={stage} className="w-60 shrink-0 rounded-xl border border-line bg-surface-2 p-2">
-                <div className="flex justify-between px-1.5 py-1 text-[13px] font-medium text-ink"><span>{stage}</span><span className="text-muted">{deals.length}</span></div>
+                <div className="flex items-center justify-between px-1.5 py-1 text-[13px] font-semibold text-ink"><span>{stage}</span><Badge tone={deals.length ? 'brand' : 'neutral'} dot={false}>{deals.length}</Badge></div>
                 <div className="mt-1 min-h-14 space-y-2">
                   {deals.map((d: any) => (
-                    <button key={d.id} onClick={() => setOpen(d.id)} className="block w-full rounded-lg border border-line bg-surface px-3 py-2 text-left hover:border-brand">
+                    <button key={d.id} onClick={() => setOpen(d.id)} className="press block min-h-11 w-full rounded-lg border border-line bg-surface px-3 py-2 text-left shadow-[0_1px_1px_rgb(27_31_39/4%)] transition-transform hover:-translate-y-0.5 hover:border-brand hover:shadow-[var(--shadow-raise)]">
                       <span className="block truncate font-medium text-ink">{d.name}</span>
+                      {d.location && <span className="mt-0.5 flex items-center gap-1 truncate text-xs text-muted"><MapPin size={12} className="shrink-0" />{d.location}</span>}
+                      {(d.tenements || d.area_sqft) && <span className="mt-0.5 block truncate text-xs text-muted">{[d.tenements ? `${d.tenements} tenements` : '', d.area_sqft ? `${Number(d.area_sqft).toLocaleString('en-IN')} sq ft` : ''].filter(Boolean).join(' · ')}</span>}
                       <span className="mt-1 flex items-center justify-between gap-2"><Badge tone="brand">{d.scheme}</Badge><span className="truncate text-xs text-muted">{d.owner_name}</span></span>
                     </button>
                   ))}

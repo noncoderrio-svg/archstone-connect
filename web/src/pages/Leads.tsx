@@ -1,16 +1,16 @@
-import { Columns3, CopyCheck, Download, MessageCircle, Plus, Rows3, Shuffle, Upload } from 'lucide-react';
-import { useEffect, useMemo, useState, type DragEvent, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { AlarmClock, Columns3, CopyCheck, Download, Flame, Hourglass, MessageCircle, Plus, Rows3, Shuffle, Sparkles, Upload, UserCheck, UserX, Users } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CountTabs, DatePill, FilterBar, FilterPill, MultiPill, RangePill, SearchBox, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
 import { BOARD_STAGES, DISPOSITIONS, SOURCES, STAGES, isLeadRole } from '../../../shared/domain.ts';
 import { Page } from '../components/Layout.tsx';
 import {
-  Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, Select, SelectField, Spinner, TempBadge, TextField, TextareaField, cx, useAction,
+  ActionBar, Avatar, Badge, Button, Card, Chip, Empty, ErrorNote, Menu, Modal, PageHeader, Segmented, Select, SelectField, Skeleton, Spinner, TempBadge, TextField, TextareaField, cx, useAction, usePromptText,
 } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { LabelChip, useLabels } from '../components/Labels.tsx';
 import { useAuth } from '../lib/auth.tsx';
-import { lakhs, parseCsv, prettyPhone, timeAgo, ago } from '../lib/format.ts';
+import { ago, dueLabel, lakhs, parseCsv, prettyPhone } from '../lib/format.ts';
 
 export function AddLeadModal({ onClose }: { onClose: () => void }) {
   const nav = useNavigate();
@@ -137,15 +137,15 @@ function Board({ leads, onMoved }: { leads: any[]; onMoved: () => void }) {
             onDragOver={(e) => { e.preventDefault(); setOver(stage); }}
             onDragLeave={() => setOver('')}
             onDrop={(e) => drop(e, stage)}
-            className={cx('flex w-64 shrink-0 flex-col rounded-xl border bg-surface-2 p-2', over === stage ? 'border-brand' : 'border-line')}
+            className={cx('flex w-64 shrink-0 flex-col rounded-xl border bg-surface-2 p-2 transition-colors', over === stage ? 'border-brand bg-brand-soft' : 'border-line')}
           >
-            <div className="flex items-center justify-between px-1.5 py-1 text-[13px] font-medium text-ink">
-              <span>{stage}</span><span className="text-muted tabular-nums">{cards.length}</span>
+            <div className="flex items-center justify-between px-1.5 py-1 text-[13px] font-semibold text-ink">
+              <span>{stage}</span><span className="rounded-full bg-surface px-2 text-xs text-muted tabular-nums">{cards.length}</span>
             </div>
             <div className="mt-1 min-h-16 space-y-2">
               {cards.map((l) => (
                 <Link key={l.id} to={`/leads/${l.id}`} draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', String(l.id))}
-                  className="block rounded-lg border border-line bg-surface px-3 py-2 hover:border-brand">
+                  className="press block rounded-lg border border-line bg-surface px-3 py-2 shadow-[0_1px_2px_rgb(0_0_0/6%)] hover:border-brand hover:shadow-[var(--shadow-raise)]">
                   <span className="flex items-center justify-between gap-2"><span className="truncate font-medium text-ink">{l.name}</span><TempBadge value={l.temperature} /></span>
                   <span className="mt-0.5 block truncate text-[13px] text-muted">{l.project_name ?? 'No project'} · {lakhs(l.budget_lakhs)}</span>
                   <span className="block truncate text-xs text-muted">{l.owner_name ?? 'Unassigned'}</span>
@@ -159,7 +159,7 @@ function Board({ leads, onMoved }: { leads: any[]; onMoved: () => void }) {
   );
 }
 
-const FILTER_KEYS = ['q', 'stage', 'source', 'temperature', 'project', 'owner', 'label', 'date', 'from', 'to', 'task', 'action', 'budget', 'budget_max', 'configuration', 'overdue', 'sort', 'campaign', 'adset', 'ad', 'disposition'] as const;
+const FILTER_KEYS = ['q', 'stage', 'source', 'temperature', 'project', 'owner', 'label', 'date', 'from', 'to', 'task', 'action', 'budget', 'budget_max', 'configuration', 'overdue', 'sort', 'campaign', 'adset', 'ad', 'disposition', 'unread', 'waiting'] as const;
 
 const TASK_STATES = [{ value: 'overdue', label: 'Overdue' }, { value: 'today', label: 'Due today' }, { value: 'upcoming', label: 'Upcoming' }, { value: 'none', label: 'No follow-up' }];
 const BUDGETS = [{ value: 'lt100', label: 'Under ₹1 Cr' }, { value: '100-200', label: '₹1 to 2 Cr' }, { value: '200-500', label: '₹2 to 5 Cr' }, { value: 'gt500', label: 'Above ₹5 Cr' }];
@@ -167,6 +167,25 @@ const SORTS = [
   { value: '', label: 'Latest activity' }, { value: 'newest', label: 'Newest first' }, { value: 'oldest', label: 'Oldest first' }, { value: 'score', label: 'Highest score' },
   { value: 'budget_high', label: 'Budget: high to low' }, { value: 'budget_low', label: 'Budget: low to high' }, { value: 'name', label: 'Name A to Z' },
 ];
+
+/** A soft colour for each stage, so a long list can be scanned quickly. */
+function stageTone(stage: string): 'neutral' | 'brand' | 'green' | 'amber' | 'red' | 'info' | 'violet' {
+  switch (stage) {
+    case 'Not Contacted': return 'neutral';
+    case 'Contacted': return 'info';
+    case 'Qualified': return 'violet';
+    case 'Site Visit Scheduled': case 'Site Visit Done': return 'amber';
+    case 'Working Deal': return 'brand';
+    case 'Booked': return 'green';
+    default: return 'neutral';
+  }
+}
+
+/** When the next open follow-up is due, in the same wording as the follow-ups page. */
+function NextFollowUp({ at }: { at: string }) {
+  const due = dueLabel(at);
+  return <Badge tone={due.tone === 'danger' ? 'red' : due.tone === 'warn' ? 'amber' : 'neutral'}><AlarmClock size={11} />{due.text}</Badge>;
+}
 
 function DuplicatesModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
   const { data, reload } = useApi('/leads-duplicates');
@@ -201,19 +220,36 @@ function DuplicatesModal({ onClose, onDone }: { onClose: () => void; onDone: () 
 
 export default function Leads() {
   const { can, user } = useAuth();
-  const [view, setView] = useState<'table' | 'board'>(() => (localStorage.getItem('leadsView') as 'board') ?? 'table');
+  const [params, setParams] = useSearchParams();
+  // These three live in the address but are never sent to the server or to an export, so they stay out of the filters.
+  const view: 'table' | 'board' = params.get('view') === 'board' ? 'board' : params.get('view') === 'table' ? 'table' : localStorage.getItem('leadsView') === 'board' ? 'board' : 'table';
+  const page = Math.max(1, Math.floor(Number(params.get('page'))) || 1);
+  const setView = (next: 'table' | 'board') => {
+    localStorage.setItem('leadsView', next);
+    setParams((cur) => { const n = new URLSearchParams(cur); if (next === 'board') n.set('view', 'board'); else n.delete('view'); return n; }, { replace: true });
+  };
+  const setPage = (next: number) => setParams((cur) => { const n = new URLSearchParams(cur); if (next > 1) n.set('page', String(next)); else n.delete('page'); return n; }, { replace: true });
   const { f, set: setF, clear, activeCount } = useFilters(FILTER_KEYS);
   const catalog = useLabels();
-  const [page, setPage] = useState(1);
-  const [modal, setModal] = useState<'add' | 'import' | 'duplicates' | null>(null);
+  const askName = usePromptText();
+  const [modal, setModal] = useState<'add' | 'import' | 'duplicates' | null>(() => (params.get('new') === '1' && can('lead.create') ? 'add' : null));
   const [selected, setSelected] = useState<number[]>([]);
   const [assignee, setAssignee] = useState('');
   const { busy, run } = useAction();
 
-  useEffect(() => { localStorage.setItem('leadsView', view); }, [view]);
+  // ?new=1 opens the Add lead window once, then the key is removed from the address.
+  useEffect(() => {
+    if (!params.has('new')) return;
+    setParams((cur) => { const n = new URLSearchParams(cur); n.delete('new'); return n; }, { replace: true });
+  }, []);
 
+  // A changed filter starts again from page 1. A shared link keeps its page on the first render.
   const filterKey = JSON.stringify(f);
-  useEffect(() => setPage(1), [filterKey]);
+  const firstRender = useRef(true);
+  useEffect(() => {
+    if (firstRender.current) { firstRender.current = false; return; }
+    setPage(1);
+  }, [filterKey]);
 
   // The same filters drive the list and the exports, so a file matches the screen.
   const filterQuery = useMemo(() => {
@@ -263,10 +299,25 @@ export default function Leads() {
   };
   const bhk = ['1 BHK', '2 BHK', '3 BHK', '4 BHK'];
   const saveCurrent = async () => {
-    const name = prompt('Name this view');
+    const name = await askName({ title: 'Save this view', label: 'Name this view', confirmLabel: 'Save view', required: true, maxLength: 60 });
     if (name) { await run(() => api.post('/saved-filters', { name, query: new URLSearchParams(active).toString() }), 'View saved'); void reloadSaved(); }
   };
   const allOnPage = data?.leads.map((l: any) => l.id) ?? [];
+  const mine = String(user!.id);
+  const firstRun = Boolean(data) && data.total === 0 && !active.length;
+  const quick = [
+    ...(isLeadRole(user!.role) ? [{ key: 'mine', label: 'My leads', icon: <UserCheck size={14} />, on: f.owner === mine, toggle: () => setFilter('owner', f.owner === mine ? '' : mine) }] : []),
+    { key: 'hot', label: 'Hot', icon: <Flame size={14} />, on: f.temperature === 'Hot', toggle: () => setFilter('temperature', f.temperature === 'Hot' ? '' : 'Hot') },
+    { key: 'overdue', label: 'Overdue follow-up', icon: <AlarmClock size={14} />, on: f.overdue === '1', toggle: () => setFilter('overdue', f.overdue === '1' ? '' : '1') },
+    { key: 'new', label: 'New today', icon: <Sparkles size={14} />, on: f.date === 'today', toggle: () => setF(f.date === 'today' ? { date: '', from: '', to: '' } : { date: 'today', from: '', to: '' }) },
+    { key: 'none', label: 'Unassigned', icon: <UserX size={14} />, on: f.owner === 'none', count: data?.unassigned, toggle: () => setFilter('owner', f.owner === 'none' ? '' : 'none') },
+    { key: 'unread', label: 'Unread', icon: <MessageCircle size={14} />, on: f.unread === '1', toggle: () => setFilter('unread', f.unread === '1' ? '' : '1') },
+    { key: 'waiting', label: 'Waiting', icon: <Hourglass size={14} />, on: f.waiting === '1', toggle: () => setFilter('waiting', f.waiting === '1' ? '' : '1') },
+  ];
+  const moreItems = [
+    ...(can('lead.export') ? [{ label: 'Download Excel', icon: <Download size={16} />, href: `/api/leads/export.xlsx?${filterQuery}` }, { label: 'Download CSV', icon: <Download size={16} />, href: `/api/leads/export?${filterQuery}` }] : []),
+    ...(can('lead.delete') ? [{ label: 'Find duplicates', icon: <CopyCheck size={16} />, onClick: () => setModal('duplicates') }] : []),
+  ];
 
   const assign = async () => {
     const ok = await run(() => api.post('/leads/assign', { lead_ids: selected, owner_id: Number(assignee) }), `${selected.length} leads reassigned`);
@@ -276,17 +327,23 @@ export default function Leads() {
   return (
     <Page>
       <PageHeader
+        band
+        icon={<Users size={22} />}
         title="Leads"
         subtitle={data ? `${data.total} ${data.total === 1 ? 'lead' : 'leads'}` : undefined}
         actions={<>
           {can('lead.reassign') && f.owner === 'none' && !!data?.total && <Button busy={busy} onClick={distribute}><Shuffle size={16} />Auto distribute</Button>}
-          {can('lead.export') && <a href={`/api/leads/export.xlsx?${filterQuery}`}><Button><Download size={16} />Excel</Button></a>}
-          {can('lead.export') && <a href={`/api/leads/export?${filterQuery}`}><Button><Download size={16} />CSV</Button></a>}
-          {can('lead.delete') && <Button onClick={() => setModal('duplicates')}><CopyCheck size={16} />Duplicates</Button>}
+          <Menu label="More lead actions" items={moreItems}>More</Menu>
           {can('lead.import') && <Button onClick={() => setModal('import')}><Upload size={16} />Import</Button>}
           {canAdd && <Button variant="primary" onClick={() => setModal('add')}><Plus size={16} />Add lead</Button>}
         </>}
       />
+
+      {!firstRun && (
+        <div className="scroll-thin -mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label="Quick filters">
+          {quick.map((c) => <Chip key={c.key} pressed={c.on} onClick={c.toggle} icon={c.icon} count={c.count || undefined}>{c.label}</Chip>)}
+        </div>
+      )}
 
       {view === 'table' && data && <CountTabs label="Stage" tabs={stageTabs} value={f.stage} onChange={(v) => setFilter('stage', v)} />}
       {view === 'table' && !!resultTabs.length && <CountTabs label="Call result" tabs={[{ value: '', label: 'All call results' }, ...resultTabs]} value={f.disposition} onChange={(v) => setFilter('disposition', v)} />}
@@ -316,43 +373,57 @@ export default function Leads() {
       </FilterBar>
 
       <div className="mb-3 flex justify-end max-sm:hidden">
-        <div className="flex rounded-lg border border-line bg-surface p-0.5" role="group" aria-label="View">
-          <button aria-label="Table view" aria-pressed={view === 'table'} onClick={() => setView('table')} className={cx('flex size-9 items-center justify-center rounded-md', view === 'table' ? 'bg-brand-soft text-brand-ink' : 'text-muted')}><Rows3 size={17} /></button>
-          <button aria-label="Board view" aria-pressed={view === 'board'} onClick={() => setView('board')} className={cx('flex size-9 items-center justify-center rounded-md', view === 'board' ? 'bg-brand-soft text-brand-ink' : 'text-muted')}><Columns3 size={17} /></button>
-        </div>
+        <Segmented label="View" value={view} onChange={setView} options={[
+          { value: 'table', label: 'Table', icon: <Rows3 size={15} /> },
+          { value: 'board', label: 'Board', icon: <Columns3 size={15} /> },
+        ]} />
       </div>
 
       {error && <ErrorNote>{error}</ErrorNote>}
-      {loading && !data && <Spinner />}
+      {loading && !data && <Skeleton kind="list" rows={6} />}
 
       {!!selected.length && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-lg bg-brand-soft px-3 py-2 text-sm text-brand-ink">
-          <span className="font-medium">{selected.length} selected</span>
+        <ActionBar count={selected.length} onClear={() => setSelected([])}>
           <Select aria-label="Assign to" className="w-52" value={assignee} onChange={(e) => setAssignee(e.target.value)}>
             <option value="">Assign to…</option>
             {directory?.users.filter((u: any) => isLeadRole(u.role) && inTeam(u)).map((u: any) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </Select>
           <Button variant="primary" size="sm" busy={busy} disabled={!assignee} onClick={assign}>Assign</Button>
           <Button size="sm" busy={busy} onClick={assignToMe}>Assign to me</Button>
-          <Button variant="ghost" size="sm" onClick={() => setSelected([])}>Clear</Button>
-        </div>
+        </ActionBar>
       )}
 
       {data && view === 'board' && <Board leads={data.leads} onMoved={reload} />}
 
       {data && view === 'table' && (
         <Card>
-          {!data.leads.length ? <Empty title="No leads match">Try clearing a filter.</Empty> : (
+          {!data.leads.length ? (firstRun ? (
+            <Empty art="building" title="No leads yet">
+              Add your first lead{can('lead.import') ? ' or bring in a whole file of them' : ''}.
+              <div className="mt-4 flex flex-wrap justify-center gap-2">
+                {canAdd && <Button variant="primary" onClick={() => setModal('add')}><Plus size={16} />Add lead</Button>}
+                {can('lead.import') && <Button onClick={() => setModal('import')}><Upload size={16} />Import</Button>}
+              </div>
+            </Empty>
+          ) : <Empty art="search" title="No leads match">Try clearing a filter.</Empty>) : (
             <>
               {/* Phones get a card list; a wide table does not fit. */}
               <ul className="divide-y divide-line md:hidden">
                 {data.leads.map((l: any) => (
                   <li key={l.id}>
-                    <Link to={`/leads/${l.id}`} className="block px-4 py-3">
-                      <span className="flex items-center justify-between gap-2"><span className="truncate font-medium text-ink">{l.name}</span><TempBadge value={l.temperature} /></span>
-                      <span className="block truncate text-[13px] text-muted">{l.stage}{l.last_disposition ? ` · ${l.last_disposition}` : ''} · {l.project_name ?? 'No project'} · {ago(l.last_activity_at)}</span>
-                      {l.email && !l.phone_masked && <span className="block truncate text-[13px] text-muted">{l.email}</span>}
-                      {l.utm_campaign && <span className="block truncate text-xs text-muted">{l.utm_campaign}</span>}
+                    <Link to={`/leads/${l.id}`} className="tile-row flex items-start gap-3 px-4 py-3">
+                      <Avatar name={l.name} />
+                      <span className="min-w-0 flex-1">
+                        <span className="flex items-center justify-between gap-2"><span className="truncate font-semibold text-ink">{l.name}</span><TempBadge value={l.temperature} /></span>
+                        <span className="block truncate text-[13px] text-muted tabular-nums">{prettyPhone(l.phone)}</span>
+                        <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                          <Badge tone={stageTone(l.stage)}>{l.stage}</Badge>
+                          {l.next_task_at && <NextFollowUp at={l.next_task_at} />}
+                        </span>
+                        <span className="block truncate text-[13px] text-muted">{l.last_disposition ? `${l.last_disposition} · ` : ''}{l.project_name ?? 'No project'} · {ago(l.last_activity_at)}</span>
+                        {l.email && !l.phone_masked && <span className="block truncate text-[13px] text-muted">{l.email}</span>}
+                        {l.utm_campaign && <span className="block truncate text-xs text-muted">{l.utm_campaign}</span>}
+                      </span>
                     </Link>
                   </li>
                 ))}
@@ -368,7 +439,7 @@ export default function Leads() {
                             onChange={(e) => setSelected(e.target.checked ? allOnPage : [])} />
                         </th>
                       )}
-                      {['Lead', 'Stage', 'Project', 'Budget', 'Source', 'Assigned to', 'Last activity'].map((h) => <th key={h} className="px-3 py-2.5 font-medium">{h}</th>)}
+                      {['Lead', 'Stage', 'Next follow-up', 'Project', 'Budget', 'Source', 'Assigned to', 'Last activity'].map((h) => <th key={h} className="px-3 py-2.5 font-medium">{h}</th>)}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -381,13 +452,19 @@ export default function Leads() {
                           </td>
                         )}
                         <td className="px-3 py-2">
-                          <Link to={`/leads/${l.id}`} className="font-medium text-ink hover:text-brand-ink hover:underline">{l.name}</Link>
-                          <span className="block text-[13px] text-muted tabular-nums">{prettyPhone(l.phone)}</span>
+                          <span className="flex items-start gap-2.5">
+                            <Avatar name={l.name} size="sm" />
+                            <span className="min-w-0">
+                              <Link to={`/leads/${l.id}`} className="font-semibold text-ink hover:text-brand-ink hover:underline">{l.name}</Link>
+                              <span className="block text-[13px] text-muted tabular-nums">{prettyPhone(l.phone)}</span>
                           {l.email && !l.phone_masked && <span className="block max-w-56 truncate text-[13px] text-muted" title={l.email}>{l.email}</span>}
                           {!!l.labels.length && <span className="flex flex-wrap gap-1">{l.labels.map((x: string) => <LabelChip key={x} name={x} catalog={catalog} />)}</span>}
                           {l.last_comment && <span className="block max-w-56 truncate text-xs text-muted" title={l.last_comment}>{l.last_comment}</span>}
+                            </span>
+                          </span>
                         </td>
-                        <td className="px-3 py-2"><span className="flex items-center gap-1.5 whitespace-nowrap">{l.stage}<TempBadge value={l.temperature} /></span></td>
+                        <td className="px-3 py-2"><span className="flex items-center gap-1.5 whitespace-nowrap"><Badge tone={stageTone(l.stage)}>{l.stage}</Badge><TempBadge value={l.temperature} /></span></td>
+                        <td className="px-3 py-2 whitespace-nowrap">{l.next_task_at ? <NextFollowUp at={l.next_task_at} /> : <span className="text-muted">—</span>}</td>
                         <td className="px-3 py-2">{l.project_name ?? '—'}<span className="block text-[13px] text-muted">{l.configuration}</span></td>
                         <td className="px-3 py-2 whitespace-nowrap tabular-nums">{lakhs(l.budget_lakhs)}</td>
                         <td className="px-3 py-2">
@@ -410,8 +487,8 @@ export default function Leads() {
                 <div className="flex items-center justify-between border-t border-line px-4 py-2.5 text-sm text-muted">
                   <span>Page {page} of {Math.ceil(data.total / data.pageSize)}</span>
                   <span className="flex gap-2">
-                    <Button size="sm" disabled={page <= 1} onClick={() => setPage((p) => p - 1)}>Previous</Button>
-                    <Button size="sm" disabled={page * data.pageSize >= data.total} onClick={() => setPage((p) => p + 1)}>Next</Button>
+                    <Button size="sm" disabled={page <= 1} onClick={() => setPage(page - 1)}>Previous</Button>
+                    <Button size="sm" disabled={page * data.pageSize >= data.total} onClick={() => setPage(page + 1)}>Next</Button>
                   </span>
                 </div>
               )}

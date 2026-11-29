@@ -1,16 +1,32 @@
-import { FileImage, Plus, RefreshCw, Send, Sparkles, Trash2 } from 'lucide-react';
+import { BookOpenCheck, CheckCheck, Clock3, FileImage, Megaphone, MessageSquareReply, Plus, RefreshCw, Send, Sparkles, Trash2 } from 'lucide-react';
 import { useEffect, useState, type FormEvent } from 'react';
+import { useSearchParams } from 'react-router-dom';
 import { SOURCES, STAGES } from '../../../shared/domain.ts';
 import { DatePill, FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
+import { StackBar } from '../components/Charts.tsx';
 import { Page } from '../components/Layout.tsx';
 import {
-  Badge, Button, Card, Empty, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Select, SelectField, Spinner, TextField, TextareaField, cx, useAction, useToast,
+  Badge, Button, Card, Empty, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Select, SelectField, Spinner, Stat, Tabs, TextField, TextareaField, cx, useAction, useToast,
 } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, inr, localToUtc } from '../lib/format.ts';
 import { useLabels } from '../components/Labels.tsx';
 import { MediaPicker } from './Media.tsx';
+
+const TEMPLATE_STATUS: Record<string, { label: string; tone: 'neutral' | 'brand' | 'green' | 'amber' | 'red' }> = {
+  draft: { label: 'Draft', tone: 'neutral' },
+  pending: { label: 'Waiting for Meta', tone: 'amber' },
+  approved: { label: 'Approved', tone: 'green' },
+  rejected: { label: 'Rejected', tone: 'red' },
+};
+
+function parseButtons(raw: unknown): { type: string; text: string; value?: string }[] {
+  try {
+    const v = typeof raw === 'string' ? JSON.parse(raw) : raw;
+    return Array.isArray(v) ? v : [];
+  } catch { return []; }
+}
 
 const STATUS: Record<string, { label: string; tone: 'neutral' | 'brand' | 'green' | 'amber' | 'red' }> = {
   draft: { label: 'Draft', tone: 'neutral' },
@@ -31,7 +47,7 @@ function Chips({ label, options, value, onChange }: { label: string; options: re
           const on = value.includes(o);
           return (
             <button key={o} type="button" aria-pressed={on} onClick={() => onChange(on ? value.filter((v) => v !== o) : [...value, o])}
-              className={cx('rounded-full border px-2.5 py-1 text-[13px]', on ? 'border-brand bg-brand-soft font-medium text-brand-ink' : 'border-line text-body hover:bg-surface-2')}>{o}</button>
+              className={cx('press min-h-8 rounded-full border px-3 py-1 text-[13px] transition-colors', on ? 'border-brand bg-brand-soft font-medium text-brand-ink' : 'border-line text-body hover:bg-surface-2')}>{o}</button>
           );
         })}
       </div>
@@ -105,14 +121,14 @@ function CampaignBuilder({ onClose }: { onClose: () => void }) {
         <Chips label="Lead score" options={['Hot', 'Warm', 'Cold']} value={seg.temperature} onChange={(v) => setSeg({ ...seg, temperature: v })} />
         <Chips label="Labels" options={catalog.map((l) => l.name)} value={seg.labels} onChange={(v) => setSeg({ ...seg, labels: v })} />
         <Chips label="Source" options={SOURCES} value={seg.sources} onChange={(v) => setSeg({ ...seg, sources: v })} />
-        <div className="grid grid-cols-3 gap-3">
+        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
           <TextField label="Budget from (₹L)" type="number" value={seg.budget_min} onChange={(e) => setSeg({ ...seg, budget_min: e.target.value })} />
           <TextField label="Budget to (₹L)" type="number" value={seg.budget_max} onChange={(e) => setSeg({ ...seg, budget_max: e.target.value })} />
           <TextField label="Inactive days" type="number" value={seg.inactive_days} onChange={(e) => setSeg({ ...seg, inactive_days: e.target.value })} />
         </div>
         <TextField label="Send later (optional)" type="datetime-local" value={f.when} onChange={(e) => setF({ ...f, when: e.target.value })} />
         {preview && (
-          <div className="rounded-lg border border-line px-3 py-2 text-sm">
+          <div className="card-accent rounded-lg border border-brand/30 bg-brand-soft/50 px-3 py-2.5 text-sm">
             <p className="text-ink"><b className="tabular-nums">{preview.eligible}</b> people will receive this, from {preview.matched} matched.{preview.estimated_cost !== null ? ` Estimated cost ${inr(preview.estimated_cost)}.` : ''}</p>
             {Object.entries(preview.excluded).map(([reason, n]) => <p key={reason} className="text-[13px] text-muted">{String(n)} left out: {reason}</p>)}
           </div>
@@ -128,7 +144,7 @@ function TemplateModal({ template, variables, onClose }: { template: any | null;
   const [f, setF] = useState({
     name: template?.name ?? '', category: template?.category ?? 'MARKETING', language: template?.language ?? 'en', body: template?.body ?? '',
     header_type: template?.header_type ?? 'NONE', header_url: template?.header_url ?? '',
-    buttons: (template ? JSON.parse(template.buttons) : []) as { type: string; text: string; value?: string }[],
+    buttons: (template ? parseButtons(template.buttons) : []) as { type: string; text: string; value?: string }[],
   });
   const [picking, setPicking] = useState(false);
   const [goal, setGoal] = useState('');
@@ -177,7 +193,7 @@ function TemplateModal({ template, variables, onClose }: { template: any | null;
         <fieldset>
           <legend className="mb-1 text-[13px] font-medium">Buttons (up to 3)</legend>
           <div className="space-y-2">{f.buttons.map((b, i) => (
-            <div key={i} className="grid grid-cols-[7.5rem_1fr_1fr_auto] gap-1.5">
+            <div key={i} className="grid grid-cols-2 gap-1.5 sm:grid-cols-[7.5rem_1fr_1fr_auto]">
               <Select aria-label="Button type" value={b.type} onChange={(e) => setButton(i, { type: e.target.value })}><option value="QUICK_REPLY">Quick reply</option><option value="URL">Website</option><option value="PHONE_NUMBER">Call</option></Select>
               <Input aria-label="Button text" placeholder="Text" maxLength={25} value={b.text} onChange={(e) => setButton(i, { text: e.target.value })} />
               <Input aria-label="Button link or number" disabled={b.type === 'QUICK_REPLY'} placeholder={b.type === 'URL' ? 'https://' : b.type === 'PHONE_NUMBER' ? '+91...' : ''} value={b.value ?? ''} onChange={(e) => setButton(i, { value: e.target.value })} />
@@ -206,7 +222,7 @@ function TemplateModal({ template, variables, onClose }: { template: any | null;
 
 function Templates() {
   const { can, whatsappLive } = useAuth();
-  const { data, reload } = useApi('/templates', ['templates']);
+  const { data, error, reload } = useApi('/templates', ['templates']);
   const [editing, setEditing] = useState<any | 'new' | null>(null);
   const { busy, run } = useAction();
   const toast = useToast();
@@ -220,6 +236,7 @@ function Templates() {
     const r = await run(() => api.post('/templates/sync'));
     if (r) { toast(r.simulated ? 'Demo mode: nothing to check' : r.changed ? `${r.changed} template${r.changed > 1 ? 's' : ''} updated from Meta` : 'Already up to date with Meta'); void reload(); }
   };
+  if (error && !data) return <ErrorNote>{error}</ErrorNote>;
   if (!data) return <Spinner />;
   const rows = filterRows<any>(data.templates, f, {
     search: (t) => [t.name, t.body],
@@ -238,18 +255,23 @@ function Templates() {
         <FilterPill label="Category" value={f.category} options={optionsFrom<any>(data.templates, (t) => t.category)} onChange={(category) => set({ category })} />
         <FilterPill label="Language" value={f.language} options={optionsFrom<any>(data.templates, (t) => t.language)} onChange={(language) => set({ language })} />
       </FilterBar>
-      {!!data.templates.length && !rows.length && <Card><Empty title="No templates match">Try clearing a filter.</Empty></Card>}
+      {error && <ErrorNote>{error}</ErrorNote>}
+      {!data.templates.length && <Card><Empty art="chat" title="No templates yet">{manage ? 'Write your first message template. Meta must approve it before you can send it.' : 'Templates are the ready-made messages you send in a broadcast.'}</Empty></Card>}
+      {!!data.templates.length && !rows.length && <Card><Empty art="search" title="No templates match">Try clearing a filter.</Empty></Card>}
       <div className="grid gap-3 md:grid-cols-2">
-        {rows.map((t: any) => (
-          <Card key={t.id} className="p-4">
+        {rows.map((t: any) => {
+          const ts = TEMPLATE_STATUS[t.status] ?? { label: t.status, tone: 'neutral' as const };
+          const buttons = parseButtons(t.buttons);
+          return (
+          <Card key={t.id} className="p-4" tone={ts.tone === 'green' ? 'ok' : ts.tone === 'red' ? 'danger' : ts.tone === 'amber' ? 'warn' : 'muted'}>
             <div className="flex items-center justify-between gap-2">
               <p className="truncate font-medium text-ink">{t.name}</p>
-              <Badge tone={t.status === 'approved' ? 'green' : t.status === 'rejected' ? 'red' : t.status === 'pending' ? 'amber' : 'neutral'}>{t.status}</Badge>
+              <Badge tone={ts.tone}>{ts.label}</Badge>
             </div>
             <p className="text-xs text-muted capitalize">{t.category.toLowerCase()} · {t.language}</p>
             {t.header_type !== 'NONE' && <p className="mt-1 text-xs text-brand-ink">With {t.header_type.toLowerCase()}</p>}
             <p className="mt-2 text-sm whitespace-pre-line">{t.body}</p>
-            {JSON.parse(t.buttons).length > 0 && <p className="mt-1 text-xs text-muted">Buttons: {JSON.parse(t.buttons).map((b: any) => b.text).join(', ')}</p>}
+            {buttons.length > 0 && <p className="mt-1 text-xs text-muted">Buttons: {buttons.map((b) => b.text).join(', ')}</p>}
             {t.reject_reason && <p className="mt-1 text-[13px] text-red-700">{t.reject_reason}</p>}
             {manage && (
               <div className="mt-3 flex gap-2">
@@ -258,7 +280,8 @@ function Templates() {
               </div>
             )}
           </Card>
-        ))}
+          );
+        })}
       </div>
       {editing && <TemplateModal template={editing === 'new' ? null : editing} variables={data.variables} onClose={() => { setEditing(null); void reload(); }} />}
     </>
@@ -271,7 +294,11 @@ function pct(part: number, total: number) {
 
 export default function Campaigns() {
   const { can } = useAuth();
-  const [tab, setTab] = useState<'campaigns' | 'templates'>('campaigns');
+  const [params, setParams] = useSearchParams();
+  const rawTab = params.get('tab');
+  const hasTemplateKey = [...params.keys()].some((k) => k.startsWith('t_'));
+  const tab: 'campaigns' | 'templates' = rawTab === 'campaigns' || rawTab === 'templates' ? rawTab : hasTemplateKey ? 'templates' : 'campaigns';
+  const setTab = (t: 'campaigns' | 'templates') => setParams((cur) => { const n = new URLSearchParams(cur); n.set('tab', t); return n; }, { replace: true });
   const [building, setBuilding] = useState(false);
   const { data, error, loading, reload } = useApi('/campaigns', ['campaigns', 'inbox']);
   const { run } = useAction();
@@ -289,6 +316,11 @@ export default function Campaigns() {
   });
   const statusOptions = optionsFrom<any>(data?.campaigns, (c) => c.status).map((o) => ({ ...o, label: STATUS[o.value]?.label ?? o.label }));
 
+  const all: any[] = data?.campaigns ?? [];
+  const sum = (k: string) => all.reduce((t, c) => t + (Number(c[k]) || 0), 0);
+  const totalPeople = sum('total');
+  const pending = all.filter((c) => c.status === 'pending_approval').length;
+
   const decide = async (id: number, approve: boolean) => {
     await run(() => api.post(`/campaigns/${id}/approve`, { approve }), approve ? 'Campaign approved' : 'Campaign rejected');
     void reload();
@@ -296,19 +328,31 @@ export default function Campaigns() {
 
   return (
     <Page>
-      <PageHeader title="Broadcasts" subtitle="Bulk WhatsApp messages, sent only to people who agreed to hear from you"
+      <PageHeader band icon={<Megaphone size={22} />} title="Broadcasts" subtitle="Bulk WhatsApp messages, sent only to people who agreed to hear from you"
         actions={tab === 'campaigns' && <Button variant="primary" onClick={() => setBuilding(true)}><Send size={16} />New broadcast</Button>} />
-      <div className="mb-4 flex gap-1 border-b border-line" role="tablist">
-        {(['campaigns', 'templates'] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-            className={cx('-mb-px border-b-2 px-3 py-2 text-sm', tab === t ? 'border-brand font-medium text-brand-ink' : 'border-transparent text-muted')}>{t === 'campaigns' ? 'Broadcasts' : 'Templates'}</button>
-        ))}
+      <div className="mb-4">
+        <Tabs label="Broadcasts and templates" value={tab} onChange={setTab} tabs={[{ value: 'campaigns', label: 'Broadcasts' }, { value: 'templates', label: 'Templates' }]} />
       </div>
       {tab === 'templates' ? <Templates /> : (
         <>
           {error && <ErrorNote>{error}</ErrorNote>}
           {loading && !data && <Spinner />}
-          {data && !data.campaigns.length && <Card><Empty title="No broadcasts yet">Create one to reach a chosen group of leads.</Empty></Card>}
+          {data && !data.campaigns.length && <Card><Empty art="chat" title="No broadcasts yet" action={{ label: 'New broadcast', onClick: () => setBuilding(true) }}>Create one to reach a chosen group of leads.</Empty></Card>}
+          {totalPeople > 0 && (
+            <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+              <Stat label="Sent" value={sum('sent')} icon={<Send size={18} />} tone="brand" hint={`${all.length} broadcast${all.length === 1 ? '' : 's'}`} />
+              <Stat label="Read" value={pct(sum('read'), totalPeople)} icon={<BookOpenCheck size={18} />} tone="info" hint={`${sum('read')} people`} />
+              <Stat label="Replied" value={pct(sum('replied'), totalPeople)} icon={<MessageSquareReply size={18} />} tone="violet" hint={`${sum('replied')} people`} />
+              <Stat label="Bookings" value={sum('bookings')} icon={<CheckCheck size={18} />} tone="ok" hint="from broadcasts" />
+            </div>
+          )}
+          {pending > 0 && can('campaign.approve') && (
+            <button type="button" onClick={() => set({ status: 'pending_approval' })}
+              className="press mb-4 flex min-h-11 w-full items-center gap-3 rounded-xl border border-warn/40 bg-warn-soft px-4 py-2.5 text-left text-sm text-warn-ink">
+              <Clock3 size={18} className="shrink-0" />
+              <span><b>{pending}</b> broadcast{pending === 1 ? ' is' : 's are'} waiting for your approval. Tap to see {pending === 1 ? 'it' : 'them'}.</span>
+            </button>
+          )}
           {!!data?.campaigns.length && (
             <FilterBar search={<SearchBox placeholder="Search broadcasts" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={rows.length} total={data.campaigns.length} noun="broadcasts">
               <DatePill preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => set({ date, from, to })} />
@@ -318,12 +362,13 @@ export default function Campaigns() {
               <FilterPill label="Sort" value={f.sort} options={[{ value: '', label: 'Newest first' }, { value: 'sent', label: 'Most sent' }, { value: 'read', label: 'Best read rate' }, { value: 'replied', label: 'Most replies' }, { value: 'bookings', label: 'Most bookings' }]} onChange={(sort) => set({ sort })} clearable={false} />
             </FilterBar>
           )}
-          {!!data?.campaigns.length && !rows.length && <Card><Empty title="No broadcasts match">Try clearing a filter.</Empty></Card>}
+          {!!data?.campaigns.length && !rows.length && <Card><Empty art="search" title="No broadcasts match">Try clearing a filter.</Empty></Card>}
           <div className="space-y-3">
             {rows.map((c: any) => {
               const s = STATUS[c.status] ?? STATUS.draft;
+              const cardTone = s.tone === 'green' ? 'ok' : s.tone === 'red' ? 'danger' : s.tone === 'amber' ? 'warn' : s.tone === 'brand' ? 'brand' : 'muted';
               return (
-                <Card key={c.id} className="p-4">
+                <Card key={c.id} className="p-4" tone={cardTone}>
                   <div className="flex flex-wrap items-start justify-between gap-2">
                     <div className="min-w-0">
                       <p className="font-medium text-ink">{c.name}</p>
@@ -335,14 +380,24 @@ export default function Campaigns() {
                     </div>
                   </div>
                   {c.total > 0 && (
-                    <dl className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-7">
-                      {[['Sent', c.sent, ''], ['Delivered', c.delivered, pct(c.delivered, c.total)], ['Read', c.read, pct(c.read, c.total)], ['Replied', c.replied, pct(c.replied, c.total)], ['Visits', c.visits, ''], ['Bookings', c.bookings, ''], ['Failed', c.failed, '']].map(([label, value, share]) => (
-                        <div key={String(label)}>
-                          <dt className="text-[13px] text-muted">{label}</dt>
-                          <dd className="text-lg font-semibold text-ink tabular-nums">{value} <span className="text-[13px] font-normal text-muted">{share}</span></dd>
-                        </div>
-                      ))}
-                    </dl>
+                    <>
+                      <div className="mt-3">
+                        <StackBar label={`Results for ${c.name}`} legend={false} parts={[
+                          { label: 'Replied', value: c.replied, tone: 'brand' },
+                          { label: 'Read', value: Math.max(0, c.read - c.replied), tone: 'ok' },
+                          { label: 'Delivered', value: Math.max(0, c.delivered - c.read), tone: 'muted' },
+                          { label: 'Failed', value: c.failed, tone: 'danger' },
+                        ]} />
+                      </div>
+                      <dl className="mt-3 grid grid-cols-3 gap-3 sm:grid-cols-7">
+                        {[['Sent', c.sent, ''], ['Delivered', c.delivered, pct(c.delivered, c.total)], ['Read', c.read, pct(c.read, c.total)], ['Replied', c.replied, pct(c.replied, c.total)], ['Visits', c.visits, ''], ['Bookings', c.bookings, ''], ['Failed', c.failed, '']].map(([label, value, share]) => (
+                          <div key={String(label)}>
+                            <dt className="text-[13px] text-muted">{label}</dt>
+                            <dd className={cx('text-lg font-semibold tabular-nums', label === 'Failed' && Number(value) > 0 ? 'text-danger' : 'text-ink')}>{value} <span className="text-[13px] font-normal text-muted">{share}</span></dd>
+                          </div>
+                        ))}
+                      </dl>
+                    </>
                   )}
                   {c.status === 'pending_approval' && can('campaign.approve') && (
                     <div className="mt-3 flex gap-2">

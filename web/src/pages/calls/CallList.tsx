@@ -1,6 +1,6 @@
 // The Calls tab: every synced call, with all the filters. Overview cards open this list already filtered.
-import { Ban, Link2, Trash2, Undo2, Unlink } from 'lucide-react';
-import { useState, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, Ban, ChevronsUpDown, Link2, Trash2, Undo2, Unlink } from 'lucide-react';
+import { useMemo, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ActionBar, Badge, Button, Card, Chip, Empty, Menu, Modal, cx, useAction } from '../../components/ui.tsx';
 import { api, useApi } from '../../lib/api.ts';
@@ -119,6 +119,21 @@ function CallDetail({ id, onClose }: { id: number; onClose: () => void }) {
   );
 }
 
+type SortKey = 'who' | 'when' | 'length' | 'employee';
+
+/** A column title that reorders the calls on this page. */
+function SortHead({ label, k, sort, onSort }: { label: string; k: SortKey; sort: { k: SortKey; dir: 1 | -1 } | null; onSort: (k: SortKey) => void }) {
+  const on = sort?.k === k;
+  return (
+    <th className="px-2 py-2 font-medium" aria-sort={on ? (sort.dir === 1 ? 'ascending' : 'descending') : 'none'}>
+      <button type="button" onClick={() => onSort(k)} title="Sorts the calls on this page" className={cx('-ml-1 inline-flex min-h-8 items-center gap-1 rounded-md px-1 uppercase hover:text-ink', on && 'text-ink')}>
+        {label}
+        {on ? (sort.dir === 1 ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <ChevronsUpDown size={12} className="opacity-50" />}
+      </button>
+    </th>
+  );
+}
+
 export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
   const { can } = useAuth();
   const showDismissed = p.get('dismissed') === '1';
@@ -139,6 +154,38 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
   const filtered = ['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match', 'device', 'q'].some((k) => p.get(k));
   const when = dateWords(dateChoice(p, true));
 
+  const [sort, setSort] = useState<{ k: SortKey; dir: 1 | -1 } | null>(null);
+  const sortBy = (k: SortKey) => setSort((s) => (s?.k === k ? (s.dir === 1 ? { k, dir: -1 } : null) : { k, dir: 1 }));
+  const rows = useMemo(() => {
+    const list = data?.rows ?? [];
+    if (!sort) return list;
+    const val = (c: CallRow): string | number => sort.k === 'who' ? (c.lead?.name ?? c.number ?? '').toLowerCase()
+      : sort.k === 'when' ? c.started_at : sort.k === 'length' ? (c.duration_seconds ?? 0) : c.employee.name.toLowerCase();
+    return [...list].sort((x, y) => (val(x) < val(y) ? -1 : val(x) > val(y) ? 1 : 0) * sort.dir);
+  }, [data, sort]);
+  const badges = (c: CallRow) => (
+    <>
+      <MatchBadge call={c} />
+      {c.recording_status !== 'none' && <RecordingBadge status={c.recording_status} />}
+      {c.recording?.flagged && <Badge tone="red">Flagged</Badge>}
+    </>
+  );
+  const actions = (c: CallRow) => (
+    <>
+      <PlayButton item={playFromCall(c)} canListen={listen} />
+      {manage && !c.lead && !c.lead_hidden && !c.dismissed && c.match_status !== 'matched' && (
+        <Button size="sm" onClick={() => setLinking(targetOf(c))}><Link2 size={14} />Link</Button>
+      )}
+      <Button size="sm" variant="ghost" onClick={() => setOpen(c.phone_call_id)}>Details</Button>
+      {canDelete && (
+        <Menu label="More actions for this call" items={[
+          { label: 'Delete this call…', icon: <Trash2 size={16} />, danger: true, onClick: () => void del.calls([c.phone_call_id], c.lead?.name ?? '') },
+          ...(c.recording ? [{ label: 'Delete only the recording…', icon: <Trash2 size={16} />, danger: true, onClick: () => void del.recordings([c.recording!.ref], c.lead?.name ?? '') }] : []),
+        ]} />
+      )}
+    </>
+  );
+
   return (
     <>
       <CallFilterBar p={p} lookups={lookups} todayDefault show={['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match']}
@@ -156,9 +203,9 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
         )}
         {loading && !data ? <ListLoading /> : error || !data ? <LoadError error={error} onRetry={() => void reload()} /> : !data.rows.length ? (
           filtered
-            ? <Empty title={`No calls ${when} match these filters`}><Button size="sm" className="mt-2" onClick={() => p.reset('calls', { date: p.get('date'), from: p.get('from'), to: p.get('to'), dismissed: p.get('dismissed') })}>Clear the filters</Button></Empty>
+            ? <Empty art="search" title={`No calls ${when} match these filters`}><Button size="sm" className="mt-2" onClick={() => p.reset('calls', { date: p.get('date'), from: p.get('from'), to: p.get('to'), dismissed: p.get('dismissed') })}>Clear the filters</Button></Empty>
             : (
-              <Empty title={`No calls were synced ${when}`}>
+              <Empty art="phone" title={`No calls were synced ${when}`}>
                 Calls appear here after a company phone syncs.
                 <SetupSteps steps={[
                   <>Open the <button type="button" className="font-medium text-brand-ink hover:underline" onClick={() => p.go('phones')}>Phones tab</button> and check each phone is signed in and online.</>,
@@ -168,45 +215,75 @@ export function CallsTab({ p, lookups }: { p: CallParams; lookups: Lookups }) {
               </Empty>
             )
         ) : (
-          <ul className="divide-y divide-line">
-            {data.rows.map((c) => (
-              <li key={c.key} className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-sm hover:bg-surface-2/60', c.dismissed && 'opacity-70')}>
-                {canDelete && <RowCheck label={`Select the call at ${dateTime(c.started_at)}`} checked={picked.has(String(c.phone_call_id))} onChange={(on) => toggle(String(c.phone_call_id), on)} />}
-                <div className="min-w-0 flex-1 basis-64">
-                  <p className="flex items-center gap-1.5 font-medium text-ink">
-                    <CallIcon type={c.type} status={c.status} />
-                    {c.lead
-                      ? <Link className="truncate hover:underline" to={`/leads/${c.lead.id}`}>{c.lead.name}</Link>
-                      : <span className="truncate">{c.lead_hidden ? 'A lead you cannot see' : numberText(c.number)}</span>}
-                    {c.lead && c.number && <span className="truncate font-normal text-muted">{numberText(c.number)}</span>}
-                  </p>
-                  <p className="truncate text-[13px] text-muted">
-                    {[callLabel(c.type, c.status), c.status === 'answered' ? callLength(c.duration_seconds) : '', dateTime(c.started_at), c.employee.name, c.device?.name].filter(Boolean).join(' · ')}
-                  </p>
-                  {!c.lead && c.contact_kind && c.contact_kind !== 'hidden' && <p className="truncate text-[13px] text-body">{contactWords(c.contact_kind, c.contact_label)}</p>}
-                  {c.ai?.summary && <p className="line-clamp-1 text-[13px] text-body">{c.ai.summary}</p>}
-                </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <MatchBadge call={c} />
-                  {c.recording_status !== 'none' && <RecordingBadge status={c.recording_status} />}
-                  {c.recording?.flagged && <Badge tone="red">Flagged</Badge>}
-                </div>
-                <div className="flex items-center gap-1.5">
-                  <PlayButton item={playFromCall(c)} canListen={listen} />
-                  {manage && !c.lead && !c.lead_hidden && !c.dismissed && c.match_status !== 'matched' && (
-                    <Button size="sm" onClick={() => setLinking(targetOf(c))}><Link2 size={14} />Link</Button>
-                  )}
-                  <Button size="sm" variant="ghost" onClick={() => setOpen(c.phone_call_id)}>Details</Button>
-                  {canDelete && (
-                    <Menu label="More actions for this call" items={[
-                      { label: 'Delete this call…', icon: <Trash2 size={16} />, danger: true, onClick: () => void del.calls([c.phone_call_id], c.lead?.name ?? '') },
-                      ...(c.recording ? [{ label: 'Delete only the recording…', icon: <Trash2 size={16} />, danger: true, onClick: () => void del.recordings([c.recording!.ref], c.lead?.name ?? '') }] : []),
-                    ]} />
-                  )}
-                </div>
-              </li>
-            ))}
-          </ul>
+          <>
+            {/* Desktop: a proper table. Sorting only reorders the calls on this page. */}
+            <div className="scroll-thin hidden overflow-x-auto md:block">
+              <table className="w-full text-sm">
+                <thead>
+                  <tr className="text-left">
+                    {canDelete && <th className="w-10 px-4 py-2"><span className="sr-only">Select</span></th>}
+                    <SortHead label="Call" k="who" sort={sort} onSort={sortBy} />
+                    <SortHead label="When" k="when" sort={sort} onSort={sortBy} />
+                    <SortHead label="Length" k="length" sort={sort} onSort={sortBy} />
+                    <SortHead label="Employee" k="employee" sort={sort} onSort={sortBy} />
+                    <th className="px-2 py-2 font-medium">Status</th>
+                    <th className="px-4 py-2 text-right font-medium"><span className="sr-only">Actions</span></th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map((c) => (
+                    <tr key={c.key} className={cx('align-middle', c.dismissed && 'opacity-70')}>
+                      {canDelete && <td className="px-4 py-2"><RowCheck label={`Select the call at ${dateTime(c.started_at)}`} checked={picked.has(String(c.phone_call_id))} onChange={(on) => toggle(String(c.phone_call_id), on)} /></td>}
+                      <td className="px-2 py-2">
+                        <div className="max-w-[20rem] min-w-40">
+                        <p className="flex items-center gap-1.5 font-medium text-ink">
+                          <CallIcon type={c.type} status={c.status} />
+                          {c.lead
+                            ? <Link className="truncate hover:underline" to={`/leads/${c.lead.id}`}>{c.lead.name}</Link>
+                            : <span className="truncate">{c.lead_hidden ? 'A lead you cannot see' : numberText(c.number)}</span>}
+                        </p>
+                        <p className="truncate text-[13px] text-muted">
+                          {[callLabel(c.type, c.status), c.lead && c.number ? numberText(c.number) : '', c.device?.name].filter(Boolean).join(' · ')}
+                        </p>
+                        {!c.lead && c.contact_kind && c.contact_kind !== 'hidden' && <p className="truncate text-[13px] text-body">{contactWords(c.contact_kind, c.contact_label)}</p>}
+                        {c.ai?.summary && <p className="line-clamp-1 text-[13px] text-body">{c.ai.summary}</p>}
+                        </div>
+                      </td>
+                      <td className="px-2 py-2 whitespace-nowrap text-body">{dateTime(c.started_at)}</td>
+                      <td className="px-2 py-2 whitespace-nowrap text-body">{c.status === 'answered' ? callLength(c.duration_seconds) : <span className="text-muted">None</span>}</td>
+                      <td className="px-2 py-2 whitespace-nowrap text-body">{c.employee.name}</td>
+                      <td className="px-2 py-2"><div className="flex flex-wrap items-center gap-1.5">{badges(c)}</div></td>
+                      <td className="px-4 py-2"><div className="flex items-center justify-end gap-1.5">{actions(c)}</div></td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+            {/* Phones: the card list. */}
+            <ul className="divide-y divide-line md:hidden">
+              {rows.map((c) => (
+                <li key={c.key} className={cx('flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-2.5 text-sm', c.dismissed && 'opacity-70')}>
+                  {canDelete && <RowCheck label={`Select the call at ${dateTime(c.started_at)}`} checked={picked.has(String(c.phone_call_id))} onChange={(on) => toggle(String(c.phone_call_id), on)} />}
+                  <div className="min-w-0 flex-1 basis-64">
+                    <p className="flex items-center gap-1.5 font-medium text-ink">
+                      <CallIcon type={c.type} status={c.status} />
+                      {c.lead
+                        ? <Link className="truncate hover:underline" to={`/leads/${c.lead.id}`}>{c.lead.name}</Link>
+                        : <span className="truncate">{c.lead_hidden ? 'A lead you cannot see' : numberText(c.number)}</span>}
+                      {c.lead && c.number && <span className="truncate font-normal text-muted">{numberText(c.number)}</span>}
+                    </p>
+                    <p className="truncate text-[13px] text-muted">
+                      {[callLabel(c.type, c.status), c.status === 'answered' ? callLength(c.duration_seconds) : '', dateTime(c.started_at), c.employee.name, c.device?.name].filter(Boolean).join(' · ')}
+                    </p>
+                    {!c.lead && c.contact_kind && c.contact_kind !== 'hidden' && <p className="truncate text-[13px] text-body">{contactWords(c.contact_kind, c.contact_label)}</p>}
+                    {c.ai?.summary && <p className="line-clamp-1 text-[13px] text-body">{c.ai.summary}</p>}
+                  </div>
+                  <div className="flex flex-wrap items-center gap-1.5">{badges(c)}</div>
+                  <div className="flex items-center gap-1.5">{actions(c)}</div>
+                </li>
+              ))}
+            </ul>
+          </>
         )}
         {data && <Pager p={p} total={data.total} />}
       </Card>

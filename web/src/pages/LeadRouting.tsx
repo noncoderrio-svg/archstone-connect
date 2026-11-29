@@ -1,9 +1,10 @@
-import { Plus, RefreshCw, Shuffle, Trash2 } from 'lucide-react';
+import { Copy, Plus, RefreshCw, Shuffle, Trash2 } from 'lucide-react';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { SOURCES, isLeadRole } from '../../../shared/domain.ts';
 import { CountTabs, FilterBar, FilterPill, SearchBox, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Modal, Notice, PageHeader, SelectField, Spinner, TextField, cx, useAction, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Modal, Notice, PageHeader, Progress, SelectField, Spinner, TextField, cx, useAction, useTabParam, useToast } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { dateTime, timeAgo } from '../lib/format.ts';
 
@@ -74,7 +75,7 @@ function Campaigns({ data, onMap }: { data: any; onMap: (name: string) => void }
         <FilterPill label="Source" value={f.source} options={[...new Set<string>(data.campaigns.map((c: any) => c.source))].map((value) => ({ value, label: value }))} onChange={(source) => set({ source })} />
       </FilterBar>
       <Card>
-        {!rows.length && <Empty title="No campaigns in the last 30 days">They appear here as soon as leads arrive.</Empty>}
+        {!rows.length && <Empty art="chart" title="No campaigns in the last 30 days">They appear here as soon as leads arrive.</Empty>}
         <ul className="divide-y divide-line">
           {rows.map((c: any) => (
             <li key={c.campaign + c.source} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
@@ -85,9 +86,19 @@ function Campaigns({ data, onMap }: { data: any; onMap: (name: string) => void }
               </div>
               <dl className="flex gap-4 text-sm">
                 {[['Leads', c.leads], ['Waiting', c.unassigned], ['Visits', c.visits], ['Booked', c.booked]].map(([k, v]) => (
-                  <div key={String(k)}><dt className="text-xs text-muted">{k}</dt><dd className="font-medium text-ink tabular-nums">{v}</dd></div>
+                  <div key={String(k)}><dt className="text-xs text-muted">{k}</dt><dd className="font-medium text-ink tabular-nums">
+                    {k === 'Waiting' && Number(v) > 0
+                      ? <Link to={`/leads?owner=none&campaign=${encodeURIComponent(c.campaign)}`} className="inline-flex min-h-8 items-center font-semibold text-warn-ink underline-offset-2 hover:underline">{v}</Link>
+                      : v}
+                  </dd></div>
                 ))}
               </dl>
+              {c.leads > 0 && (
+                <div className="w-full basis-full">
+                  <div className="mb-1 flex justify-between text-xs text-muted"><span>Turned into bookings</span><span className="tabular-nums">{Math.round((c.booked / c.leads) * 100)}%</span></div>
+                  <Progress label={`${c.campaign} bookings out of leads`} value={c.booked} max={c.leads} tone="ok" size="sm" />
+                </div>
+              )}
               {c.rule ? <Badge tone="green">{c.rule}</Badge> : <Button size="sm" variant="primary" onClick={() => onMap(c.campaign)}>Map campaign</Button>}
             </li>
           ))}
@@ -101,7 +112,7 @@ function Rules({ data, onEdit, reload }: { data: any; onEdit: (r: any) => void; 
   const { busy, run } = useAction();
   const toast = useToast();
   const remove = async (r: any) => { if (confirm(`Delete the mapping "${r.name}"?`)) { await run(() => api.del(`/routing/rules/${r.id}`), 'Mapping deleted'); reload(); } };
-  const flip = async (r: any) => { await run(() => api.put(`/routing/rules/${r.id}`, { ...r, enabled: !r.enabled })); reload(); };
+  const flip = async (r: any) => { await run(() => api.put(`/routing/rules/${r.id}`, { ...r, enabled: !r.enabled }), r.enabled ? `${r.name} turned off` : `${r.name} turned on`); reload(); };
   const apply = async () => {
     const r = await run(() => api.post('/routing/apply'));
     if (r) { toast(`${r.assigned} leads assigned${r.waiting ? `, ${r.waiting} have no matching rule` : ''}`); reload(); }
@@ -109,13 +120,13 @@ function Rules({ data, onEdit, reload }: { data: any; onEdit: (r: any) => void; 
   return (
     <>
       {!!data.unassigned && (
-        <Card className="mb-3 flex flex-wrap items-center gap-3 p-4">
+        <Card className="mb-3 flex flex-wrap items-center gap-3 p-4" tone="warn">
           <p className="min-w-48 flex-1 text-sm text-ink">{data.unassigned} {data.unassigned === 1 ? 'lead is' : 'leads are'} waiting without anyone assigned.</p>
           <Button busy={busy} onClick={apply}><Shuffle size={15} />Apply mappings now</Button>
         </Card>
       )}
       <Card>
-        {!data.rules.length && <Empty title="No mappings yet">Map a campaign to the people who should work its leads.</Empty>}
+        {!data.rules.length && <Empty art="people" title="No mappings yet">Map a campaign to the people who should work its leads.</Empty>}
         <ul className="divide-y divide-line">
           {data.rules.map((r: any) => (
             <li key={r.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
@@ -139,6 +150,7 @@ function Rules({ data, onEdit, reload }: { data: any; onEdit: (r: any) => void; 
 }
 
 function MetaPages({ data, reload }: { data: any; reload: () => void }) {
+  const toast = useToast();
   const [f, setF] = useState({ page_id: '', token: '' });
   const { busy, run } = useAction();
   const add = async () => {
@@ -154,7 +166,7 @@ function MetaPages({ data, reload }: { data: any; reload: () => void }) {
       {!data.webhook_ready && <Notice>Instant delivery is off until the verify token and Meta app secret are added under Settings, Integrations, WhatsApp replies webhook. The 15-minute pull still works once a page is connected.</Notice>}
       <Card>
         <CardHeader title="Connected Facebook pages" hint="Leads arrive instantly. A pull every 15 minutes catches anything missed." />
-        {!data.pages.length && <Empty title="No pages connected" />}
+        {!data.pages.length && <Empty art="phone" title="No pages connected">Connect a Facebook page below and new leads arrive here by themselves.</Empty>}
         <ul className="divide-y divide-line">
           {data.pages.map((p: any) => (
             <li key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
@@ -179,18 +191,22 @@ function MetaPages({ data, reload }: { data: any; reload: () => void }) {
           <TextField label="Page access token" type="password" autoComplete="off" value={f.token} onChange={(e) => setF({ ...f, token: e.target.value })} />
         </div>
         <Button className="mt-3" variant="primary" busy={busy} disabled={!f.page_id || f.token.length < 20} onClick={add}>Connect page</Button>
-        <p className="mt-3 text-[13px] break-all text-muted">Webhook address for Meta: {data.webhook_url}</p>
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-[13px] text-muted">
+          <span className="min-w-0 break-all">Webhook address for Meta: {data.webhook_url}</span>
+          {data.webhook_url && <Button size="sm" onClick={async () => { try { await navigator.clipboard.writeText(data.webhook_url); toast('Webhook address copied'); } catch { toast('Could not copy. Select the address and copy it.', true); } }}><Copy size={14} />Copy</Button>}
+        </div>
       </Card>
     </div>
   );
 }
 
 function Feedback() {
-  const { data, reload } = useApi('/routing/feedback', ['leads']);
+  const { data, error, reload } = useApi('/routing/feedback', ['leads']);
   const [f, setF] = useState<any>(null);
   const [token, setToken] = useState('');
   const { busy, run } = useAction();
   const toast = useToast();
+  if (error && !data) return <ErrorNote>{error}</ErrorNote>;
   if (!data) return <Spinner />;
   const s = f ?? data.settings;
   const set = (patch: object) => setF({ ...s, ...patch });
@@ -203,10 +219,10 @@ function Feedback() {
     const r = await run(() => api.post('/routing/feedback/send'));
     if (r) { toast(`${r.sent} sent${r.failed ? `, ${r.failed} failed` : ''}`, Boolean(r.failed)); void reload(); }
   };
-  const checks: [string, string, boolean | null][] = [
-    ['Meta leads, last 30 days', `${stats.leads_30_days} (Meta asks for 200 or more)`, stats.leads_30_days ? stats.leads_30_days >= 200 : null],
-    ['Leads with outcomes sent', `${stats.coverage ?? 0}% (Meta suggests 60% or more)`, stats.coverage == null ? null : stats.coverage >= 60],
-    [`Leads reaching ${s.target}`, `${stats.target_rate ?? 0}% (Meta asks for 1% to 40%)`, stats.target_rate == null ? null : stats.target_rate >= 1 && stats.target_rate <= 40],
+  const checks: [string, string, boolean | null, number, number][] = [
+    ['Meta leads, last 30 days', `${stats.leads_30_days} (Meta asks for 200 or more)`, stats.leads_30_days ? stats.leads_30_days >= 200 : null, Number(stats.leads_30_days) || 0, 200],
+    ['Leads with outcomes sent', `${stats.coverage ?? 0}% (Meta suggests 60% or more)`, stats.coverage == null ? null : stats.coverage >= 60, Number(stats.coverage) || 0, 60],
+    [`Leads reaching ${s.target}`, `${stats.target_rate ?? 0}% (Meta asks for 1% to 40%)`, stats.target_rate == null ? null : stats.target_rate >= 1 && stats.target_rate <= 40, Number(stats.target_rate) || 0, 40],
   ];
   return (
     <div className="max-w-3xl space-y-3">
@@ -214,10 +230,13 @@ function Feedback() {
       <Card>
         <CardHeader title="Health" hint={stats.last_sent_at ? `Last sent ${dateTime(stats.last_sent_at)}` : 'Nothing sent yet'} action={<Badge tone={data.settings.enabled ? 'green' : 'neutral'}>{data.settings.enabled ? 'On' : 'Off'}</Badge>} />
         <ul className="divide-y divide-line">
-          {checks.map(([label, value, ok]) => (
-            <li key={label} className="flex flex-wrap items-center justify-between gap-2 px-4 py-2 text-sm">
-              <span className="text-ink">{label}</span>
-              <span className="flex items-center gap-2 text-muted">{value}{ok !== null && <Badge tone={ok ? 'green' : 'amber'}>{ok ? 'Good' : 'Below'}</Badge>}</span>
+          {checks.map(([label, value, ok, now, goal]) => (
+            <li key={label} className="px-4 py-2.5 text-sm">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-ink">{label}</span>
+                <span className="flex items-center gap-2 text-muted">{value}{ok !== null && <Badge tone={ok ? 'green' : 'amber'}>{ok ? 'Good' : 'Below'}</Badge>}</span>
+              </div>
+              <div className="mt-1.5"><Progress label={label} value={now} max={goal} size="sm" tone={ok === null ? 'muted' : ok ? 'ok' : 'warn'} /></div>
             </li>
           ))}
           <li className="px-4 py-2 text-[13px] text-muted">{stats.sent} sent · {stats.pending} waiting · {stats.failed} failed · {stats.expired} too old</li>
@@ -251,7 +270,7 @@ function Feedback() {
 
 export default function LeadRouting() {
   const { data, error, loading, reload } = useApi('/routing', ['leads']);
-  const [tab, setTab] = useState('campaigns');
+  const [tab, setTab] = useTabParam(['campaigns', 'rules', 'meta', 'feedback'] as const, 'campaigns');
   const [editing, setEditing] = useState<any>(null);
   if (error) return <Page><ErrorNote>{error}</ErrorNote></Page>;
   if (loading && !data) return <Spinner />;
@@ -259,9 +278,9 @@ export default function LeadRouting() {
   const close = () => { setEditing(null); void reload(); };
   return (
     <Page>
-      <PageHeader title="Lead Routing" subtitle="Which campaign goes to which people, automatically"
+      <PageHeader band icon={<Shuffle size={22} />} title="Lead Routing" subtitle="Which campaign goes to which people, automatically"
         actions={<Button variant="primary" onClick={() => setEditing(BLANK)}><Plus size={16} />New mapping</Button>} />
-      <CountTabs label="Lead routing section" value={tab} onChange={setTab} tabs={[
+      <CountTabs label="Lead routing section" value={tab} onChange={(v) => setTab(v as typeof tab)} tabs={[
         { value: 'campaigns', label: 'Campaigns', count: data.campaigns.length },
         { value: 'rules', label: 'Mappings', count: data.rules.length },
         { value: 'meta', label: 'Meta pages', count: data.pages.length },

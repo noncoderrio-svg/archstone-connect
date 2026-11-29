@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
@@ -11,8 +13,8 @@ android {
         applicationId = "com.archstone.callsync"
         minSdk = 26
         targetSdk = 36
-        versionCode = 2
-        versionName = "2.0"
+        versionCode = 3
+        versionName = "2.1"
         // The CRM address staff sign in to. They can change it on the sign-in screen.
         buildConfigField("String", "DEFAULT_SERVER", "\"https://crm.pyunoraomkar.com\"")
     }
@@ -22,11 +24,31 @@ android {
         buildConfig = true
     }
 
+    signingConfigs {
+        // Release key: read from a properties file kept OUTSIDE the repo (see README, "Signing key").
+        // Path comes from CALLSYNC_KEYSTORE_PROPS, else D:/AndroidDev/keys/keystore.properties.
+        // If that file is missing the build falls back to the debug key and says so loudly.
+        create("release") {
+            val propsPath = System.getenv("CALLSYNC_KEYSTORE_PROPS") ?: "D:/AndroidDev/keys/keystore.properties"
+            val propsFile = file(propsPath)
+            if (propsFile.exists()) {
+                val props = Properties()
+                propsFile.inputStream().use { props.load(it) }
+                storeFile = file(props.getProperty("storeFile"))
+                storePassword = props.getProperty("storePassword")
+                keyAlias = props.getProperty("keyAlias")
+                keyPassword = props.getProperty("keyPassword")
+            } else {
+                logger.warn("WARNING: release key file not found at $propsPath. Signing with the DEBUG key. Phones with a properly signed app will not accept this APK as an update.")
+                initWith(getByName("debug"))
+            }
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = false
-            // Signed with the debug key until you create your own release key. See callsync/README.md.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 

@@ -1,9 +1,9 @@
-import { Copy, Plus } from 'lucide-react';
+import { Copy, Crosshair, Gauge, KeyRound, ListChecks, Pause, Pencil, Play, Plus, ShieldCheck, ShieldOff, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { LANGUAGES, ROLES, ROLE_LABELS, MANAGER_ROLES, type Role } from '../../../shared/domain.ts';
 import { CountTabs, FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, CardHeader, Empty, ErrorNote, Modal, Notice, PageHeader, SelectField, Spinner, TextField, useAction, useToast } from '../components/ui.tsx';
+import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorNote, Menu, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, Tabs, TextField, useAction, useToast } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime } from '../lib/format.ts';
@@ -29,7 +29,8 @@ function TreeNode({ person, all, depth, onEdit, onMove }: { person: any; all: an
   const below = (id: number): number => all.filter((u) => u.manager_id === id).reduce((sum, u) => sum + 1 + below(u.id), 0);
   return (
     <li>
-      <div className="flex flex-wrap items-center gap-2 py-2">
+      <div className="flex flex-wrap items-center gap-2.5 py-2">
+        <Avatar name={person.name} size="sm" />
         <div className="min-w-0 flex-1">
           <p className="truncate font-medium text-ink">{person.name}{person.status === 'paused' && <span className="ml-2"><Badge tone="red">Paused</Badge></span>}</p>
           <p className="text-[13px] text-muted">{ROLE_LABELS[person.role as keyof typeof ROLE_LABELS]}{reports.length ? ` · ${below(person.id)} in team` : ''}</p>
@@ -40,7 +41,7 @@ function TreeNode({ person, all, depth, onEdit, onMove }: { person: any; all: an
         </span>
       </div>
       {!!reports.length && (
-        <ul className={depth < 3 ? 'ml-3 border-l-2 border-line pl-3 sm:ml-5 sm:pl-4' : 'border-l-2 border-line pl-2'}>
+        <ul className={depth < 3 ? 'ml-3 border-l-2 border-brand/25 pl-3 sm:ml-5 sm:pl-4' : 'border-l-2 border-line pl-2'}>
           {reports.map((u) => <TreeNode key={u.id} person={u} all={all} depth={depth + 1} onEdit={onEdit} onMove={onMove} />)}
         </ul>
       )}
@@ -61,7 +62,7 @@ function Structure({ users, onEdit, reload }: { users: any[]; onEdit: (u: any) =
     if (r) { setMoving(null); setTarget(''); reload(); }
   };
   return (
-    <Card className="p-4">
+    <Card tone="info" className="p-4">
       {!linked && <div className="mb-3"><Notice>No reporting lines yet, so access works by role. Edit each person and choose who they report to. Managers then see only their own team.</Notice></div>}
       <ul className="divide-y divide-line">
         {roots.map((u) => <TreeNode key={u.id} person={u} all={users} depth={0} onEdit={onEdit} onMove={(p) => { setTarget(''); setMoving(p); }} />)}
@@ -128,23 +129,28 @@ function UserModal({ user, people, onClose, onPassword }: { user: any | null; pe
 
 const goalText = (g: any, v: number) => (g.unit === 'lakhs' ? `₹${v} L` : String(v));
 
-function Targets({ onEdit }: { onEdit: (p: any) => void }) {
-  const { data } = useApi('/targets');
+function Targets() {
+  const { data, reload } = useApi('/targets');
+  const [onEdit, setOnEdit] = useState<any>(null);
   if (!data) return <Spinner />;
   return (
-    <Card>
-      <CardHeader title="Monthly targets" hint={data.can_edit ? 'Each role is measured on its own work. Target met averages each goal, capped at 100%.' : 'Only an admin can set targets.'} />
-      {!data.people.length && <Empty title="Nobody to show" />}
+    <Card tone="gold">
+      <CardHeader icon={<Crosshair size={16} />} tone="gold" title="Monthly targets" hint={data.can_edit ? 'Each role is measured on its own work. Target met averages each goal, capped at 100%.' : 'Only an admin can set targets.'} />
+      {!data.people.length && <Empty art="people" title="Nobody to show" />}
       <ul className="divide-y divide-line">
         {data.people.map((p: any) => (
-          <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-2.5 text-sm">
-            <span className="min-w-40 flex-1"><span className="font-medium text-ink">{p.name}</span><span className="block text-xs text-muted">{ROLE_LABELS[p.role as Role]}</span></span>
+          <li key={p.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 text-sm">
+            <Avatar name={p.name} size="sm" />
+            <span className="min-w-40 flex-1"><span className="font-medium text-ink">{p.name}</span><span className="block text-xs text-muted">{ROLE_LABELS[p.role as Role]}</span>
+              {p.score != null && <span className="mt-1.5 block max-w-56"><Progress size="sm" label={`${p.name} target met`} value={Math.min(100, p.score)} tone={p.score >= 100 ? 'ok' : p.score >= 60 ? 'brand' : 'danger'} /></span>}
+            </span>
             {p.goals.map((g: any) => <span key={g.key} className="tabular-nums">{g.label} {goalText(g, g.actual)}/{g.target ? goalText(g, g.target) : '—'}</span>)}
             <Badge tone={p.score == null ? 'neutral' : p.score >= 100 ? 'green' : p.score >= 60 ? 'brand' : 'red'}>{p.score == null ? 'No target' : `${p.score}% met`}</Badge>
-            {data.can_edit && <Button size="sm" onClick={() => onEdit(p)}>Set target</Button>}
+            {data.can_edit && <Button size="sm" onClick={() => setOnEdit(p)}>Set target</Button>}
           </li>
         ))}
       </ul>
+      {onEdit && <TargetModal person={onEdit} onClose={() => { setOnEdit(null); void reload(); }} />}
     </Card>
   );
 }
@@ -177,7 +183,6 @@ export default function Team() {
   const [password, setPassword] = useState('');
   const [tab, setTab] = useState<'People' | 'Structure' | 'Permissions' | 'Targets'>('People');
   const [permsFor, setPermsFor] = useState<any>(null);
-  const [target, setTarget] = useState<any>(null);
   const { run } = useAction();
   const { f, set, clear, activeCount } = useFilters(['q', 'role', 'status', 'team'] as const);
   if (loading) return <Spinner />;
@@ -187,6 +192,8 @@ export default function Team() {
     match: { role: (u) => u.role, status: (u) => u.status, team: (u) => u.team },
   });
   const inStatus = (s: string) => data.users.filter((u: any) => u.status === s).length;
+  const neverSignedIn = data.users.filter((u: any) => !u.last_login_at).length;
+  const noManager = data.users.filter((u: any) => u.role !== 'admin' && !u.manager_id).length;
 
   const setStatus = async (u: any, status: string) => {
     await run(() => api.post(`/users/${u.id}/status`, { status }), status === 'paused' ? `${u.name} can no longer sign in` : `${u.name} restored`);
@@ -205,16 +212,18 @@ export default function Team() {
 
   return (
     <Page>
-      <PageHeader title="Team" subtitle="Each person has a separate login. Pausing someone signs them out at once."
+      <PageHeader band icon={<Users size={22} />} title="Team" subtitle="Each person has a separate login. Pausing someone signs them out at once."
         actions={<Button variant="primary" onClick={() => setEditing('new')}><Plus size={16} />Add team member</Button>} />
-      <div className="mb-4 flex gap-1 border-b border-line" role="tablist">
-        {(['People', 'Structure', 'Permissions', 'Targets'] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)} className={`-mb-px border-b-2 px-3 py-2 text-sm ${tab === t ? 'border-brand font-medium text-brand-ink' : 'border-transparent text-muted'}`}>{t}</button>
-        ))}
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Active" value={inStatus('active')} tone="ok" icon={<Users size={16} />} active={tab === 'People' && f.status === 'active'} onClick={() => { setTab('People'); set({ status: f.status === 'active' ? '' : 'active' }); }} />
+        <Stat label="Paused" value={inStatus('paused')} tone={inStatus('paused') ? 'warn' : 'muted'} icon={<Pause size={16} />} active={tab === 'People' && f.status === 'paused'} onClick={() => { setTab('People'); set({ status: f.status === 'paused' ? '' : 'paused' }); }} />
+        <Stat label="Never signed in" value={neverSignedIn} tone="info" icon={<KeyRound size={16} />} hint={neverSignedIn ? 'Share their temporary password' : undefined} />
+        <Stat label="No manager" value={noManager} tone={noManager ? 'violet' : 'muted'} icon={<ListChecks size={16} />} hint={noManager ? 'Set who they report to' : undefined} />
       </div>
+      <div className="mb-4"><Tabs label="Team sections" value={tab} onChange={setTab} tabs={(['People', 'Structure', 'Permissions', 'Targets'] as const).map((t) => ({ value: t, label: t }))} /></div>
       {tab === 'Structure' && <Structure users={data.users} onEdit={setEditing} reload={reload} />}
       {tab === 'Permissions' && <RolePermissions />}
-      {tab === 'Targets' && <Targets onEdit={setTarget} />}
+      {tab === 'Targets' && <Targets />}
       {tab === 'People' && <CountTabs label="Status" value={f.status} onChange={(status) => set({ status })} tabs={[{ value: '', label: 'All', count: data.users.length }, { value: 'active', label: 'Active', count: inStatus('active') }, { value: 'paused', label: 'Paused', count: inStatus('paused') }]} />}
       {tab === 'People' && (
         <FilterBar search={<SearchBox placeholder="Search name, email or phone" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={people.length} total={data.users.length} noun="people">
@@ -223,29 +232,35 @@ export default function Team() {
         </FilterBar>
       )}
       {tab === 'People' && <Card>
-        {!people.length && <p className="p-6 text-center text-muted">Nobody matches these filters.</p>}
+        {!people.length && <Empty art="people" title="Nobody matches these filters">Change or clear the filters.</Empty>}
         <ul className="divide-y divide-line">
           {people.map((u: any) => (
-            <li key={u.id} className="flex flex-wrap items-center gap-x-3 gap-y-2 px-4 py-3">
-              <div className="min-w-48 flex-1">
-                <p className="font-medium text-ink">{u.name}{u.id === me!.id && <span className="ml-1.5 text-xs font-normal text-muted">you</span>}</p>
-                <p className="truncate text-[13px] text-muted">{u.manager_name ? `Reports to ${u.manager_name}` : u.email} · last login {dateTime(u.last_login_at)}</p>
-              </div>
-              <Badge tone="brand">{ROLE_LABELS[u.role as keyof typeof ROLE_LABELS]}</Badge>
+            <li key={u.id} className="flex items-center gap-x-3 gap-y-2 px-4 py-2.5 max-sm:flex-wrap">
+              <button type="button" onClick={() => setEditing(u)} aria-label={`Edit ${u.name}`} className="press flex min-h-11 min-w-0 flex-1 items-center gap-3 rounded-xl text-left max-sm:basis-full">
+                <Avatar name={u.name} />
+                <span className="min-w-0 flex-1">
+                  <span className="block font-medium text-ink">{u.name}{u.id === me!.id && <span className="ml-1.5 text-xs font-normal text-muted">you</span>}</span>
+                  <span className="block truncate text-[13px] text-muted">{u.manager_name ? `Reports to ${u.manager_name}` : u.email} · last login {u.last_login_at ? dateTime(u.last_login_at) : 'never'}</span>
+                </span>
+              </button>
+              <Badge tone={u.role === 'admin' ? 'violet' : 'info'}>{ROLE_LABELS[u.role as keyof typeof ROLE_LABELS]}</Badge>
               {u.status === 'paused' && <Badge tone="red">Paused</Badge>}
-              <span className="flex gap-1.5">
-                <Button size="sm" onClick={() => setEditing(u)}>Edit</Button>
-                <Button size="sm" onClick={() => reset(u)}>Reset password</Button>
-                {u.id !== me!.id && <Button size="sm" onClick={() => reset2fa(u)}>Reset 2FA</Button>}
-                {u.role !== 'admin' && <Button size="sm" onClick={() => setPermsFor(u)}>Permissions</Button>}
-                {u.id !== me!.id && <Button size="sm" onClick={() => setStatus(u, u.status === 'active' ? 'paused' : 'active')}>{u.status === 'active' ? 'Pause' : 'Restore'}</Button>}
+              <span className="ml-auto flex items-center gap-1.5">
+                <Button size="sm" onClick={() => setEditing(u)}><Pencil size={13} />Edit</Button>
+                <Menu label={`More for ${u.name}`} items={[
+                  { label: 'Reset password', icon: <KeyRound size={15} />, onClick: () => reset(u) },
+                  ...(u.id !== me!.id ? [{ label: 'Reset 2FA', icon: <ShieldOff size={15} />, onClick: () => reset2fa(u) }] : []),
+                  ...(u.role !== 'admin' ? [{ label: 'Permissions', icon: <ShieldCheck size={15} />, onClick: () => setPermsFor(u) }] : []),
+                  { label: 'Follow-ups', icon: <ListChecks size={15} />, to: `/followups?owner=${u.id}` },
+                  { label: 'Performance', icon: <Gauge size={15} />, to: `/performance?owner=${u.id}` },
+                  ...(u.id !== me!.id ? [{ label: u.status === 'active' ? 'Pause' : 'Restore', icon: u.status === 'active' ? <Pause size={15} /> : <Play size={15} />, danger: u.status === 'active', onClick: () => setStatus(u, u.status === 'active' ? 'paused' : 'active') }] : []),
+                ]} />
               </span>
             </li>
           ))}
         </ul>
       </Card>}
       {permsFor && <UserPermissions user={permsFor} onClose={() => setPermsFor(null)} />}
-      {target && <TargetModal person={target} onClose={() => setTarget(null)} />}
       {editing && <UserModal user={editing === 'new' ? null : editing} people={data.users} onClose={() => { setEditing(null); void reload(); }} onPassword={setPassword} />}
       {password && <PasswordModal value={password} onClose={() => setPassword('')} />}
     </Page>

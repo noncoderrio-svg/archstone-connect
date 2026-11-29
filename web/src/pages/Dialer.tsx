@@ -1,11 +1,15 @@
-import { ArrowLeft, CalendarClock, Mail, MessageCircle, MessageSquareText, Phone, PhoneForwarded, Shuffle, Upload } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import {
+  ArrowLeft, Ban, CalendarClock, Clock, Flame, Mail, MessageCircle, MessageSquareText, Phone, PhoneCall, PhoneForwarded, PhoneMissed, Shuffle, ThumbsDown, ThumbsUp, Upload, UserRoundX, Wallet,
+} from 'lucide-react';
+import { useEffect, useState, type ReactNode } from 'react';
+import { Link, useSearchParams } from 'react-router-dom';
 import { DISPOSITIONS, isLeadRole } from '../../../shared/domain.ts';
 import { FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { EraseButton } from '../components/Erase.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, Input, Modal, Notice, PageHeader, Select, Spinner, TempBadge, TextField, Textarea, cx, useAction } from '../components/ui.tsx';
+import {
+  type Accent, Badge, Button, Card, Empty, ErrorNote, IconChip, InlineLoader, Input, Modal, Notice, PageHeader, Progress, Ring, Select, Spinner, SuccessTick, TempBadge, TextField, Textarea, cx, useAction,
+} from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { callSeconds, emailLink, placeCall, smsLink } from '../lib/calling.ts';
@@ -117,7 +121,7 @@ function DeleteListModal({ list, onClose }: { list: any; onClose: () => void }) 
   const go = async () => { if (await run(() => api.post(`/erase/call-lists/${list.id}`, { mode }), 'List deleted')) onClose(); };
   return (
     <Modal title={`Delete list: ${list.name}`} onClose={onClose}>
-      {!data ? <Spinner /> : (
+      {!data ? <InlineLoader label="Loading list" /> : (
         <div className="space-y-3 text-sm">
           <p className="text-ink">{data.numbers} numbers, {data.uncalled} not called yet.</p>
           <label className="flex items-start gap-2"><input type="radio" name="mode" className="mt-1 accent-[var(--brand)]" checked={mode === 'keep'} onChange={() => setMode('keep')} />
@@ -163,7 +167,7 @@ function ResplitModal({ list, onClose }: { list: any; onClose: () => void }) {
   }
   return (
     <Modal title={`Re-split: ${list.name}`} onClose={onClose} wide>
-      {!data ? <Spinner /> : (
+      {!data ? <InlineLoader label="Loading people" /> : (
         <div className="space-y-4">
           <p className="text-[13px] text-muted">Only numbers nobody has called yet are moved. Numbers already called stay with their caller.</p>
           <fieldset>
@@ -226,6 +230,21 @@ const FOLLOW_UPS = [
 const FOLLOW_UP_TYPES = ['Call back', 'WhatsApp', 'Meeting', 'Site visit reminder', 'Send documents'];
 /** "2026-11-16T14:30" for a datetime-local box, in the phone's own time. */
 const localInput = (d: Date) => new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
+/** Each call result gets a colour and an icon, so the choice is quick to see. */
+const OUTCOME: Record<string, { tone: Accent; icon: ReactNode }> = {
+  Connected: { tone: 'ok', icon: <PhoneCall size={15} /> },
+  Interested: { tone: 'ok', icon: <ThumbsUp size={15} /> },
+  Qualified: { tone: 'gold', icon: <Flame size={15} /> },
+  'Call Back': { tone: 'info', icon: <Clock size={15} /> },
+  Tentative: { tone: 'info', icon: <Clock size={15} /> },
+  Busy: { tone: 'warn', icon: <PhoneMissed size={15} /> },
+  'Not Reachable': { tone: 'warn', icon: <PhoneMissed size={15} /> },
+  'Low Budget': { tone: 'violet', icon: <Wallet size={15} /> },
+  Broker: { tone: 'violet', icon: <UserRoundX size={15} /> },
+  'Not To Pitch': { tone: 'muted', icon: <Ban size={15} /> },
+  'Not Interested': { tone: 'danger', icon: <ThumbsDown size={15} /> },
+  'Wrong Number': { tone: 'danger', icon: <Ban size={15} /> },
+};
 /** Results that mean the customer must be called again, so a follow-up is required. */
 const NEEDS_FOLLOW_UP = ['Call Back', 'Busy', 'Tentative'];
 
@@ -243,14 +262,34 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
   // A reopened app must finish the open call before anything else.
   useEffect(() => { if (data?.pending) setCalling(true); }, [data?.pending, data?.lead?.id]);
 
+  // On a computer, keys 1 to 9 pick the first nine results. They do nothing while typing or while a window is open.
+  useEffect(() => {
+    if (!calling) return;
+    const pick = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey || !/^[1-9]$/.test(e.key)) return;
+      if (!window.matchMedia('(min-width: 768px)').matches) return;
+      const el = document.activeElement as HTMLElement | null;
+      if (el && (/^(INPUT|TEXTAREA|SELECT)$/.test(el.tagName) || el.isContentEditable)) return;
+      if (document.querySelector('[role="dialog"]')) return;
+      const choice = DISPOSITIONS[Number(e.key) - 1];
+      if (choice) setOutcome(choice);
+    };
+    window.addEventListener('keydown', pick);
+    return () => window.removeEventListener('keydown', pick);
+  }, [calling]);
+
   if (loading) return <Spinner />;
   if (error) return <ErrorNote>{error}</ErrorNote>;
   const lead = data?.lead;
   if (!lead) {
     return (
-      <Card>
-        <Empty title="Your queue is clear">{data?.calls_today ?? 0} calls made today.</Empty>
-        <div className="pb-5 text-center"><Button onClick={onExit}>Back to lists</Button></div>
+      <Card tone="ok" className="mx-auto max-w-lg">
+        <div className="page-in flex flex-col items-center px-4 pt-8 text-center">
+          <SuccessTick size={64} />
+          <p className="mt-3 text-lg font-semibold text-ink">Your queue is clear</p>
+          <p className="mt-1 text-muted">{data?.calls_today ?? 0} calls made today. Nice work.</p>
+        </div>
+        <div className="pt-4 pb-6 text-center"><Button variant="primary" onClick={onExit}>Back to lists</Button></div>
       </Card>
     );
   }
@@ -258,6 +297,7 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
   const call = async () => {
     if (await run(async () => { await placeCall(lead.id, lead.phone); return true; })) setCalling(true);
   };
+  const sessionTotal = data.calls_today + data.remaining;
   const touch = (channel: string) => run(() => api.post(`/leads/${lead.id}/touch`, { channel }));
   const dueDate = followUp === -2 ? (custom.when ? new Date(custom.when) : null) : followUp >= 0 ? FOLLOW_UPS[followUp].at() : null;
   const followUpProblem =
@@ -283,15 +323,22 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
 
   return (
     <div className="mx-auto max-w-lg">
-      <div className="mb-3 flex items-center justify-between">
+      <div className="mb-3 flex items-center justify-between gap-2">
         <Button size="sm" variant="ghost" disabled={calling} onClick={onExit}><ArrowLeft size={15} />Lists</Button>
-        <span className="text-[13px] text-muted">{data.calls_today} calls today · {data.remaining} left</span>
+        <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-3 py-1.5" role="status">
+          <Ring size={44} value={sessionTotal ? (data.calls_today / sessionTotal) * 100 : 0} label="Calls done today out of today's total" tone="brand" />
+          <span className="text-[13px] leading-tight text-muted"><b className="num block text-[15px] text-ink">{data.calls_today} calls today</b>{data.remaining} left in the queue</span>
+        </div>
       </div>
-      <Card className="p-4">
+      <div key={lead.id} className="page-in">
+      <Card tone="brand" className="p-4">
         <div className="flex items-start justify-between gap-2">
-          <div className="min-w-0">
-            <Link to={`/leads/${lead.id}`} className="block truncate font-display text-xl font-semibold text-ink">{lead.name}</Link>
-            <p className="text-muted tabular-nums">{prettyPhone(lead.phone)}</p>
+          <div className="flex min-w-0 items-center gap-3">
+            <IconChip icon={<Phone size={18} />} tone="brand" solid />
+            <div className="min-w-0">
+              <Link to={`/leads/${lead.id}`} className="block truncate text-xl font-bold text-ink hover:text-brand-ink">{lead.name}</Link>
+              <p className="text-muted tabular-nums">{prettyPhone(lead.phone)}</p>
+            </div>
           </div>
           <TempBadge value={lead.temperature} />
         </div>
@@ -306,6 +353,7 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
         {!calling ? (
           <>
             <Button variant="primary" className="mt-4 h-12 w-full text-base" disabled={lead.phone_masked} onClick={call}><Phone size={18} />Call now</Button>
+            {lead.phone_masked && <p className="mt-1.5 text-center text-[13px] text-muted">Call is off because this number is hidden for you.</p>}
             <div className="mt-2 grid grid-cols-3 gap-2">
               <Link to={`/inbox/${lead.id}`}><Button variant="whatsapp" className="w-full"><MessageCircle size={16} />Chat</Button></Link>
               <a href={smsLink(lead.phone, lead.name)} onClick={() => touch('sms')}><Button className="w-full"><MessageSquareText size={16} />SMS</Button></a>
@@ -319,7 +367,16 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
           <div className="mt-4 border-t border-line pt-3">
             <Notice>Save the result of this call to move to the next lead.</Notice>
             <div className="mt-3 grid grid-cols-2 gap-2">
-              {DISPOSITIONS.map((d) => <Button key={d} variant={d === outcome ? 'primary' : 'secondary'} onClick={() => setOutcome(d)}>{d}</Button>)}
+              {DISPOSITIONS.map((d, i) => {
+                const look = OUTCOME[d] ?? { tone: 'muted' as Accent, icon: null };
+                return (
+                  <Button key={d} variant={d === outcome ? 'primary' : 'secondary'} aria-pressed={d === outcome} onClick={() => setOutcome(d)} className="justify-start max-sm:min-h-11">
+                    <span className={cx('tone-' + look.tone, 'grid size-6 shrink-0 place-items-center rounded-lg', d === outcome ? 'bg-white/25 text-current' : 'bg-[var(--t-soft)] text-[var(--t-ink)]')} aria-hidden="true">{look.icon}</span>
+                    <span className="min-w-0 flex-1 truncate text-left">{d}</span>
+                    {i < 9 && <kbd className="max-md:hidden rounded border border-current/20 px-1 text-[10px] font-semibold opacity-60" aria-hidden="true">{i + 1}</kbd>}
+                  </Button>
+                );
+              })}
             </div>
             <Textarea aria-label="Call notes" className="mt-2" rows={2} placeholder="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
             <p className="mt-2 mb-1 text-[13px] font-medium">Follow up</p>
@@ -345,6 +402,7 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
           </div>
         )}
       </Card>
+      </div>
     </div>
   );
 }
@@ -352,7 +410,13 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
 export default function Dialer() {
   const { can } = useAuth();
   const { data, error, loading, reload } = useApi('/dialer/lists', ['leads']);
-  const [active, setActive] = useState<{ list: number | null } | null>(null);
+  const [params, setParams] = useSearchParams();
+  // /dial?start=1 opens the session on the first render (with list=<id> for one list). The keys are then removed from the address.
+  const [active, setActive] = useState<{ list: number | null } | null>(() => (params.get('start') === '1' ? { list: Number(params.get('list')) || null } : null));
+  useEffect(() => {
+    if (!params.has('start') && !params.has('list')) return;
+    setParams((cur) => { const next = new URLSearchParams(cur); next.delete('start'); next.delete('list'); return next; }, { replace: true });
+  }, []);
   const [creating, setCreating] = useState(false);
   const [resplitting, setResplitting] = useState<any>(null);
   const [deleting, setDeleting] = useState<any>(null);
@@ -367,14 +431,14 @@ export default function Dialer() {
   });
   return (
     <Page>
-      <PageHeader title="Calling" subtitle="One lead at a time, with every result saved"
+      <PageHeader band icon={<Phone size={22} />} tone="ok" title="Calling" subtitle="One lead at a time, with every result saved"
         actions={<>
           {can('lead.import') && <Button onClick={() => setCreating(true)}><Upload size={16} />New list</Button>}
           <Button variant="primary" onClick={() => setActive({ list: null })}><Phone size={16} />Start calling</Button>
         </>} />
       {error && <ErrorNote>{error}</ErrorNote>}
       {loading && !data && <Spinner />}
-      {data && !data.lists.length && <Card><Empty title="No calling lists yet">Start calling works through your assigned leads. Create a list to work a cold-calling file.</Empty></Card>}
+      {data && !data.lists.length && <Card><Empty art="phone" title="No calling lists yet">Start calling works through your assigned leads. Create a list to work a cold-calling file.</Empty></Card>}
       {!!data?.lists.length && (
         <FilterBar search={<SearchBox placeholder="Search lists" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={lists.length} total={data.lists.length} noun="lists">
           <FilterPill label="Project" value={f.project} options={optionsFrom<any>(data.lists, (l) => l.project_name)} onChange={(project) => set({ project })} />
@@ -383,19 +447,30 @@ export default function Dialer() {
         </FilterBar>
       )}
       <div className="grid gap-3 md:grid-cols-2">
-        {lists.map((l: any) => (
-          <Card key={l.id} className="p-4">
-            <p className="font-medium text-ink">{l.name}</p>
+        {lists.map((l: any) => {
+          const worked = l.total - l.untouched;
+          const percent = l.total ? Math.round((worked / l.total) * 100) : 0;
+          const finished = l.total > 0 && l.untouched === 0;
+          return (
+          <Card key={l.id} tone={finished ? 'ok' : 'brand'} className="p-4">
+            <div className="flex items-start justify-between gap-2">
+              <button type="button" onClick={() => setActive({ list: l.id })} className="min-w-0 text-left font-semibold text-ink hover:text-brand-ink hover:underline">{l.name}</button>
+              {finished && <Badge tone="green">Finished</Badge>}
+            </div>
             <p className="text-[13px] text-muted">{l.project_name ?? 'No project'} · {l.total} contacts</p>
-            <div className="mt-2 h-2 rounded-full bg-surface-2"><div className="h-full rounded-full bg-brand" style={{ width: `${l.total ? ((l.total - l.untouched) / l.total) * 100 : 0}%` }} /></div>
-            <p className="mt-1 text-[13px]">{l.total - l.untouched} worked · {l.interested} interested</p>
+            <div className="mt-2 flex items-center gap-2">
+              <div className="min-w-0 flex-1"><Progress value={percent} tone={finished ? 'ok' : 'brand'} label={`${l.name}: ${percent} percent worked`} /></div>
+              <span className="num w-10 text-right text-[13px] font-semibold text-ink">{percent}%</span>
+            </div>
+            <p className="mt-1 text-[13px]">{worked} worked · {l.interested} interested</p>
             <div className="mt-2 flex flex-wrap gap-2">
               <Button size="sm" onClick={() => setActive({ list: l.id })}><Phone size={14} />Call this list</Button>
               {can('lead.reassign') && <Button size="sm" onClick={() => setResplitting(l)}><Shuffle size={14} />Re-split</Button>}
               {user!.role === 'admin' && <EraseButton label="Delete list" onClick={() => setDeleting(l)} />}
             </div>
           </Card>
-        ))}
+          );
+        })}
       </div>
       {creating && <NewListModal onClose={() => { setCreating(false); void reload(); }} />}
       {resplitting && <ResplitModal list={resplitting} onClose={() => { setResplitting(null); void reload(); }} />}

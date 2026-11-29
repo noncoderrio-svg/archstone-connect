@@ -9,7 +9,9 @@ import { COMPANY } from '../../../shared/domain.ts';
 export default function CostSheet() {
   const { id } = useParams();
   const [params] = useSearchParams();
-  const { data, error } = useApi(`/leads/${id}/cost-sheet?unit_id=${params.get('unit')}&discount=${params.get('discount') ?? 0}`);
+  const unit = params.get('unit');
+  const { data, error } = useApi(unit ? `/leads/${id}/cost-sheet?unit_id=${unit}&discount=${params.get('discount') ?? 0}` : null);
+  if (!unit) return <div className="mx-auto max-w-md p-8 text-center"><Notice>No flat was picked for this cost sheet. Go back to the customer, pick a flat and open the cost sheet again.</Notice></div>;
   if (error) return <div className="p-6"><ErrorNote>{error}</ErrorNote></div>;
   if (!data) return <Spinner />;
   return (

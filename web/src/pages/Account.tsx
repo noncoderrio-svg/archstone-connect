@@ -1,21 +1,22 @@
-import { Bell, BellRing, CalendarDays, KeyRound, ShieldCheck } from 'lucide-react';
+import { Bell, BellRing, CalendarDays, Check, History, KeyRound, ShieldCheck, UserRound } from 'lucide-react';
+import { useSearchParams } from 'react-router-dom';
 import { ALERT_KINDS } from '../../../shared/domain.ts';
 import { setSound, soundOn } from '../lib/alerts.ts';
-import { useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ROLE_LABELS } from '../../../shared/domain.ts';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, ErrorNote, Modal, Notice, PageHeader, Spinner, TextField, useAction, useToast } from '../components/ui.tsx';
+import { type Accent, Badge, Button, Card, ErrorNote, IconChip, Modal, Notice, PageHeader, Ring, Spinner, TextField, useAction, useToast } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { inAndroidApp, registerDevice } from '../lib/device.ts';
 import { enableWebPush, webPushSupported } from '../lib/install.ts';
 import { dateTime } from '../lib/format.ts';
 
-function Section({ icon, title, hint, status, children }: { icon: ReactNode; title: string; hint: string; status?: ReactNode; children?: ReactNode }) {
+function Section({ id, icon, tone = 'brand', title, hint, status, children }: { id?: string; icon: ReactNode; tone?: Accent; title: string; hint: string; status?: ReactNode; children?: ReactNode }) {
   return (
-    <Card className="p-4">
+    <Card id={id} tone={tone} className="scroll-mt-20 p-4">
       <div className="flex items-start gap-3">
-        <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand-ink">{icon}</span>
+        <IconChip icon={icon} tone={tone} />
         <div className="min-w-0 flex-1">
           <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="text-[15px] font-semibold">{title}</h2>{status}</div>
           <p className="text-sm text-muted">{hint}</p>
@@ -82,7 +83,7 @@ function AlertChoices({ prefs, hasPhone }: { prefs: { push: Record<string, boole
     else toast('Test is in the bell, but notifications are not on for any of your devices. Use "Turn on for this device" under Phone notifications.', true);
   };
   return (
-    <Section icon={<BellRing size={20} />} title="My alerts" hint="Choose how you hear about new leads and follow-ups. Your administrator sets quiet hours and reminder timing.">
+    <Section id="notifications" tone="info" icon={<BellRing size={20} />} title="My alerts" hint="Choose how you hear about new leads and follow-ups. Your administrator sets quiet hours and reminder timing.">
       <table className="w-full text-sm">
         <thead><tr className="text-left text-[13px] text-muted"><th className="py-1 font-medium">Alert</th><th className="px-2 py-1 text-center font-medium">Phone</th><th className="px-2 py-1 text-center font-medium">WhatsApp</th></tr></thead>
         <tbody className="divide-y divide-line">
@@ -125,7 +126,7 @@ function AppPushSection({ ready, devices, reload }: { ready: boolean; devices: n
     reload();
   }, 'This phone is connected');
   return (
-    <Section icon={<Bell size={20} />} title="Phone notifications" hint="Get alerts for new leads and approvals, even when the app is closed. No customer details are shown on the lock screen."
+    <Section id="notifications" tone="violet" icon={<Bell size={20} />} title="Phone notifications" hint="Get alerts for new leads and approvals, even when the app is closed. No customer details are shown on the lock screen."
       status={<Badge tone={on ? 'green' : 'neutral'}>{on ? 'On' : 'Off'}</Badge>}>
       <p className="text-sm text-muted">
         {!ready ? 'Your administrator has not finished setting up app notifications.'
@@ -157,7 +158,7 @@ function PushSection({ enabled, publicKey, onChange }: { enabled: boolean; publi
   }, 'Notifications are off');
 
   return (
-    <Section icon={<Bell size={20} />} title="Phone notifications" hint="Get alerts for new leads and approvals, even when the app is closed. No customer details are shown on the lock screen."
+    <Section id="notifications" tone="violet" icon={<Bell size={20} />} title="Phone notifications" hint="Get alerts for new leads and approvals, even when the app is closed. No customer details are shown on the lock screen."
       status={<Badge tone={enabled ? 'green' : 'neutral'}>{enabled ? 'On' : 'Off'}</Badge>}>
       {supported
         ? <Button busy={busy} onClick={enabled ? turnOff : turnOn}>{enabled ? 'Turn off' : 'Turn on for this device'}</Button>
@@ -175,16 +176,27 @@ export default function Account() {
   const [password, setPassword] = useState('');
   const [change, setChange] = useState({ current: '', next: '' });
   const { busy, run } = useAction();
+  const google = useAction();
+  const pw = useAction();
+  const toast = useToast();
+  const [params, setParams] = useSearchParams();
+
+  // The server sends people back here with ?google=connected after Google sign-in: say so once, then tidy the address.
+  useEffect(() => {
+    if (params.get('google') !== 'connected') return;
+    toast('Google is connected');
+    setParams((p) => { const next = new URLSearchParams(p); next.delete('google'); return next; }, { replace: true });
+  }, [params, setParams, toast]);
 
   if (loading) return <Spinner />;
   if (error || !data) return <Page><ErrorNote>{error}</ErrorNote></Page>;
 
   const connectGoogle = async () => {
-    const r = await run(() => api.get('/google/connect'));
+    const r = await google.run(() => api.get('/google/connect'));
     if (r) location.assign(r.url);
   };
   const disconnectGoogle = async () => {
-    await run(() => api.post('/google/disconnect'), 'Google disconnected');
+    await google.run(() => api.post('/google/disconnect'), 'Google disconnected');
     void reload();
   };
   const disable = async () => {
@@ -195,16 +207,38 @@ export default function Account() {
       void refresh();
     }
   };
+  // Setup progress, from what the server already told us.
+  const notificationsOn = inAndroidApp() ? Boolean(data.app_push_ready && data.app_devices > 0) : Boolean(data.push_enabled);
+  const setupSteps: [string, boolean, string][] = [
+    ['Two-factor login', Boolean(data.two_factor), 'two-factor'],
+    ['Phone notifications', notificationsOn, 'notifications'],
+    ...(data.google_available || data.google_connected ? [['Google account', Boolean(data.google_connected), 'google'] as [string, boolean, string]] : []),
+  ];
+  const setupDone = setupSteps.filter((x) => x[1]).length;
   const savePassword = async (e: FormEvent) => {
     e.preventDefault();
-    if (await run(() => api.post('/auth/password', change), 'Password changed')) setChange({ current: '', next: '' });
+    if (await pw.run(() => api.post('/auth/password', change), 'Password changed')) setChange({ current: '', next: '' });
   };
 
   return (
     <Page>
-      <PageHeader title="My Account" subtitle={`${user!.name} · ${ROLE_LABELS[user!.role]} · ${user!.email}`} />
+      <PageHeader band icon={<UserRound size={22} />} title="My Account" subtitle={`${user!.name} · ${ROLE_LABELS[user!.role]} · ${user!.email}`} />
       <div className="max-w-2xl space-y-3">
-        <Section icon={<ShieldCheck size={20} />} title="Two-factor login" hint="A code from your phone keeps your account safe if your password leaks."
+        <Card tone="brand" className="flex items-center gap-4 p-4">
+          <Ring value={Math.round((setupDone / setupSteps.length) * 100)} size={64} tone={setupDone === setupSteps.length ? 'ok' : 'brand'} label={`Account setup: ${setupDone} of ${setupSteps.length} done`}>
+            <span className="num text-sm font-semibold text-ink">{setupDone}/{setupSteps.length}</span>
+          </Ring>
+          <div className="min-w-0">
+            <h2 className="text-[15px] font-semibold">{setupDone === setupSteps.length ? 'Your account is fully set up' : 'Finish setting up your account'}</h2>
+            <ul className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
+              {setupSteps.map(([label, done, anchor]) => (
+                <li key={label}><a href={`#${anchor}`} className={`inline-flex min-h-8 items-center gap-1 max-sm:min-h-10 ${done ? 'text-ok-ink' : 'text-muted hover:text-ink'}`}>{done ? <Check size={13} /> : <span className="size-1.5 rounded-full bg-muted" />}{label}</a></li>
+              ))}
+            </ul>
+          </div>
+        </Card>
+
+        <Section id="two-factor" tone={data.two_factor ? 'ok' : 'warn'} icon={<ShieldCheck size={20} />} title="Two-factor login" hint="A code from your phone keeps your account safe if your password leaks."
           status={<Badge tone={data.two_factor ? 'green' : 'amber'}>{data.two_factor ? 'On' : 'Off'}</Badge>}>
           {data.two_factor ? (
             <div className="flex flex-wrap items-center gap-3">
@@ -222,25 +256,25 @@ export default function Account() {
           : <PushSection enabled={data.push_enabled} publicKey={data.push_key} onChange={reload} />}
         <QuietNote quiet={data.quiet} />
 
-        <Section icon={<CalendarDays size={20} />} title="Google account" hint="Adds your site visits to Calendar, and lets you save contacts and copy documents to Drive."
+        <Section id="google" tone="info" icon={<CalendarDays size={20} />} title="Google account" hint="Adds your site visits to Calendar, and lets you save contacts and copy documents to Drive."
           status={<Badge tone={data.google_connected ? 'green' : 'neutral'}>{data.google_connected ? 'Connected' : 'Not connected'}</Badge>}>
           {data.google_connected
-            ? <div className="flex items-center gap-3"><span className="text-sm">{data.google_email}</span><Button onClick={disconnectGoogle}>Disconnect</Button></div>
+            ? <div className="flex items-center gap-3"><span className="text-sm">{data.google_email}</span><Button busy={google.busy} onClick={disconnectGoogle}>Disconnect</Button></div>
             : data.google_available
-              ? <Button busy={busy} onClick={connectGoogle}>Connect Google</Button>
+              ? <Button busy={google.busy} onClick={connectGoogle}>Connect Google</Button>
               : <p className="text-sm text-muted">Your administrator needs to add Google keys in Settings first.</p>}
         </Section>
 
-        <Section icon={<KeyRound size={20} />} title="Change password" hint="At least 10 characters.">
+        <Section id="password" tone="gold" icon={<KeyRound size={20} />} title="Change password" hint="At least 10 characters.">
           <form onSubmit={savePassword} className="grid gap-3 sm:grid-cols-2">
             <TextField label="Current password" type="password" autoComplete="current-password" required value={change.current} onChange={(e) => setChange({ ...change, current: e.target.value })} />
             <TextField label="New password" type="password" autoComplete="new-password" required minLength={10} value={change.next} onChange={(e) => setChange({ ...change, next: e.target.value })} />
-            <div><Button type="submit" busy={busy}>Change password</Button></div>
+            <div><Button type="submit" busy={pw.busy}>Change password</Button></div>
           </form>
         </Section>
-        <Card className="p-4">
-          <h2 className="text-[15px] font-semibold">Sign-in history</h2>
-          <p className="text-sm text-muted">{history?.sessions ?? 0} active session{history?.sessions === 1 ? '' : 's'}. Report anything you do not recognise.</p>
+        <Card tone="muted" className="p-4">
+          <h2 className="flex items-center gap-2 text-[15px] font-semibold"><IconChip icon={<History size={16} />} tone="muted" size="sm" />Sign-in history</h2>
+          <p className="mt-1 text-sm text-muted">{history?.sessions ?? 0} active session{history?.sessions === 1 ? '' : 's'}. Report anything you do not recognise.</p>
           <ul className="mt-2 divide-y divide-line text-sm">{history?.logins.map((l: any) => <li key={l.created_at} className="flex justify-between py-1"><span>{dateTime(l.created_at)}</span><span className="text-muted">{l.ip}</span></li>)}</ul>
         </Card>
       </div>

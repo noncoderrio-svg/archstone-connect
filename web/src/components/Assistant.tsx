@@ -4,7 +4,7 @@ import { useLocation } from 'react-router-dom';
 import { api } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { RichText, plainText } from './RichText.tsx';
-import { IconButton, cx } from './ui.tsx';
+import { IconButton, Skyline, cx } from './ui.tsx';
 
 interface Line { role: 'user' | 'assistant'; text: string; failed?: boolean }
 
@@ -87,20 +87,21 @@ export function Assistant() {
     <>
       {!open && (
         <button aria-label="Open AI assistant" onClick={() => setOpen(true)}
-          className="fixed right-4 bottom-5 z-30 hidden size-12 items-center justify-center rounded-full bg-brand text-white shadow-lg hover:bg-brand-strong lg:flex dark:text-slate-950">
+          className="press brand-grad fixed right-4 bottom-5 z-30 hidden size-12 items-center justify-center rounded-full text-white shadow-lg hover:-translate-y-0.5 lg:flex dark:text-slate-950">
           <Sparkles size={21} />
         </button>
       )}
       {open && (
         <aside aria-label="AI assistant" className="fade-in fixed inset-x-0 bottom-0 z-50 flex h-[90dvh] flex-col overflow-hidden rounded-t-3xl border border-line bg-surface shadow-2xl sm:right-4 sm:bottom-4 sm:left-auto sm:h-[78dvh] sm:w-[440px] sm:rounded-3xl">
-          <header className="flex items-center gap-2.5 border-b border-line px-4 py-3">
-            <span className="flex size-8 items-center justify-center rounded-full bg-brand-soft text-brand-ink"><Sparkles size={16} /></span>
-            <div className="min-w-0 flex-1">
-              <p className="text-[15px] font-semibold text-ink">Archstone Assistant</p>
-              <p className="truncate text-xs text-muted">{leadId ? 'Knows this lead' : 'Sales, follow-ups and WhatsApp wording'}</p>
+          <header className="relative flex items-center gap-2.5 overflow-hidden px-4 py-3" style={{ background: 'linear-gradient(135deg, var(--nav-from), var(--nav-to))', color: 'var(--nav-ink)' }}>
+            <Skyline variant="light" className="pointer-events-none absolute inset-x-0 bottom-0 h-10 w-full opacity-30" />
+            <span className="brand-grad relative flex size-9 items-center justify-center rounded-xl text-white shadow-md dark:text-slate-950"><Sparkles size={17} /></span>
+            <div className="relative min-w-0 flex-1">
+              <p className="text-[15px] font-bold">Archstone Assistant</p>
+              <p className="truncate text-xs" style={{ color: 'var(--nav-muted)' }}>{leadId ? 'Knows this lead' : 'Sales, follow-ups and WhatsApp wording'}</p>
             </div>
-            {lines.length > 0 && <IconButton label="New chat" onClick={() => setLines([])} className="text-muted"><RotateCcw size={17} /></IconButton>}
-            <IconButton label="Close assistant" onClick={() => setOpen(false)} className="text-muted"><X size={19} /></IconButton>
+            {lines.length > 0 && <IconButton label="New chat" onClick={() => setLines([])} className="relative !text-[color:var(--nav-ink)]"><RotateCcw size={17} /></IconButton>}
+            <IconButton label="Close assistant" onClick={() => setOpen(false)} className="relative !text-[color:var(--nav-ink)]"><X size={19} /></IconButton>
           </header>
 
           <div className="scroll-thin flex-1 overflow-y-auto px-4 py-4" aria-live="polite">
@@ -108,11 +109,11 @@ export function Assistant() {
 
             {!lines.length && aiEnabled && (
               <div className="flex h-full flex-col justify-end pb-2">
-                <p className="font-display text-2xl font-semibold text-ink">{firstName ? `Hi ${firstName},` : 'Hi,'}</p>
+                <p className="text-2xl font-bold text-grad">{firstName ? `Hi ${firstName},` : 'Hi,'}</p>
                 <p className="mb-4 text-muted">how can I help{leadId ? ' with this lead' : ''}?</p>
                 <div className="space-y-2">
                   {SUGGESTIONS.map((s) => (
-                    <button key={s} onClick={() => void ask(s)} className="block w-full rounded-2xl border border-line px-3.5 py-2.5 text-left text-[13px] text-body hover:border-brand/40 hover:bg-surface-2">{s}</button>
+                    <button key={s} onClick={() => void ask(s)} className="press flex min-h-11 w-full items-center gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-left text-[13px] text-body hover:-translate-y-px hover:border-brand/40 hover:bg-brand-soft hover:shadow-sm"><Sparkles size={14} className="shrink-0 text-brand" />{s}</button>
                   ))}
                 </div>
               </div>

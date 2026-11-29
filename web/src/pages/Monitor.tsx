@@ -1,13 +1,13 @@
-import { ArrowLeft, Bot, Clock, History, Megaphone, Pencil, Plus, Smartphone, StickyNote, TriangleAlert } from 'lucide-react';
+import { ArrowLeft, Bot, Clock, History, Megaphone, MessageCircleWarning, MessageSquareText, MessagesSquare, MonitorSmartphone, Pencil, Plus, Send, Smartphone, StickyNote, TriangleAlert } from 'lucide-react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { ROLE_LABELS, isViewOnly } from '../../../shared/domain.ts';
 import { CountTabs, DatePill, FilterBar, FilterPill, SearchBox, dateBounds, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Modal, Notice, PageHeader, SelectField, Spinner, Stat, TextField, cx, useAction } from '../components/ui.tsx';
+import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, Tabs, TextField, cx, useAction } from '../components/ui.tsx';
 import { useApi, api } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
-import { dateTime, initials, prettyPhone, timeAgo } from '../lib/format.ts';
+import { dateTime, prettyPhone, timeAgo } from '../lib/format.ts';
 import { Attachment, Tick } from './Inbox.tsx';
 
 function NumberModal({ number, onClose }: { number: any | null; onClose: () => void }) {
@@ -61,7 +61,7 @@ const waited = (since: string) => {
 
 function NumberCard({ label, sub, chats, waiting, slow, since, on, onClick }: { label: string; sub: string; chats: number; waiting: number; slow: number; since?: string | null; on: boolean; onClick: () => void }) {
   return (
-    <button type="button" aria-pressed={on} onClick={onClick} className={cx('w-52 shrink-0 rounded-xl border bg-surface p-3 text-left transition-colors', on ? 'border-brand ring-1 ring-brand' : 'border-line hover:bg-surface-2')}>
+    <button type="button" aria-pressed={on} onClick={onClick} className={cx('press w-52 shrink-0 rounded-2xl border bg-surface p-3 text-left shadow-[var(--shadow-raise)] transition-colors', on ? 'border-brand ring-1 ring-brand bg-brand-soft/40' : 'border-line hover:bg-surface-2')}>
       <p className="truncate text-sm font-medium text-ink">{label}</p>
       <p className="truncate text-xs text-muted tabular-nums">{sub}</p>
       <p className="mt-2 flex items-center gap-3 text-[13px] tabular-nums">
@@ -187,7 +187,7 @@ function Conversations() {
       </div>
       <Card className="grid h-[calc(100dvh-13rem)] min-h-[28rem] overflow-hidden lg:grid-cols-[22rem_1fr]">
         <div className={cx('scroll-thin min-h-0 overflow-y-auto lg:border-r lg:border-line', open && 'max-lg:hidden')}>
-          {!conversations.length && <Empty title="No chats here">{activeCount ? 'Try removing a filter.' : 'Chats appear as soon as a connected number sends or receives a message.'}</Empty>}
+          {!conversations.length && <Empty art="chat" title="No chats here">{activeCount ? 'Try removing a filter.' : 'Chats appear as soon as a connected number sends or receives a message.'}</Empty>}
           <ul className="divide-y divide-line">
             {conversations.map((c: any) => {
               const key = `${c.lead_id}-${c.num}`;
@@ -195,7 +195,7 @@ function Conversations() {
               return (
                 <li key={key}>
                   <button type="button" aria-current={on} onClick={() => show(key)} className={cx('flex w-full gap-2.5 px-3 py-2.5 text-left', on ? 'bg-brand-soft' : 'hover:bg-surface-2')}>
-                    <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-surface-2 text-[13px] font-medium text-body">{initials(c.name)}</span>
+                    <Avatar name={c.name} />
                     <span className="min-w-0 flex-1">
                       <span className="flex items-baseline justify-between gap-2">
                         <span className="truncate text-sm font-medium text-ink">{c.name}</span>
@@ -217,7 +217,7 @@ function Conversations() {
           {conversations.length < total && <div className="p-3 text-center"><Button size="sm" onClick={() => setLimit((l) => Math.min(l + 100, 500))} disabled={limit >= 500}>{limit >= 500 ? 'Use filters to see older chats' : 'Show more'}</Button></div>}
         </div>
         <div className={cx('min-h-0 min-w-0', !open && 'max-lg:hidden')}>
-          {open ? <ChatView key={open.join('-')} leadId={open[0]} num={open[1]} onBack={() => show(null)} onSwitch={(num) => show(`${open[0]}-${num}`)} /> : <div className="flex h-full items-center justify-center"><Empty title="Choose a chat">You can read any number's conversation here.</Empty></div>}
+          {open ? <ChatView key={open.join('-')} leadId={open[0]} num={open[1]} onBack={() => show(null)} onSwitch={(num) => show(`${open[0]}-${num}`)} /> : <div className="flex h-full items-center justify-center"><Empty art="chat" title="Choose a chat">You can read any number's conversation here.</Empty></div>}
         </div>
       </Card>
     </>
@@ -240,14 +240,18 @@ function Numbers({ onView }: { onView: (id: number) => void }) {
         <Notice>Only numbers connected through Meta's WhatsApp Business Platform appear here. Chats on the normal WhatsApp app cannot be read. A number can stay on the WhatsApp Business app too, if a Meta partner connects it using coexistence.</Notice>
         {can('settings.manage') && <div className="flex justify-end"><Button variant="primary" onClick={() => setEditing('new')}><Plus size={16} />Add number</Button></div>}
       </div>
-      <Card>
-        {!data.numbers.length && <Empty title="No numbers yet">Add one for each staff member who needs their own inbox.</Empty>}
+      <Card tone="ok">
+        {!data.numbers.length && <Empty art="phone" title="No numbers yet">Add one for each staff member who needs their own inbox.</Empty>}
         <ul className="divide-y divide-line">
           {data.numbers.map((n: any) => (
             <li key={n.id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
               <div className="min-w-44 flex-1">
                 <p className="font-medium text-ink">{n.label}{n.status === 'paused' && <span className="ml-2"><Badge tone="red">Paused</Badge></span>}{n.quality && <span className="ml-2"><Badge tone="amber">{n.quality}</Badge></span>}{!!n.phone_app && <span className="ml-2"><Badge>Also on phone</Badge></span>}</p>
                 <p className="text-[13px] text-muted tabular-nums">{n.display_number} · {n.user_name ?? 'Shared inbox'}{n.history_status ? ` · Past chats: ${n.history_status}` : ''}</p>
+              </div>
+              <div className="w-36 max-sm:w-full" title={`${n.sent_today} of ${n.daily_limit} broadcasts sent today`}>
+                <p className="mb-1 text-xs text-muted tabular-nums">Sent {n.sent_today} of {n.daily_limit}</p>
+                <Progress size="sm" label={`${n.label} broadcasts sent today`} value={Number(n.sent_today) || 0} max={Number(n.daily_limit) || 1} tone={Number(n.sent_today) >= Number(n.daily_limit) ? 'danger' : Number(n.sent_today) >= Number(n.daily_limit) * 0.8 ? 'warn' : 'brand'} />
               </div>
               <dl className="flex gap-5 text-sm">
                 {[['Sent today', `${n.sent_today}`], ['Received', n.received_today], ['Failed', n.failed_today], ['Chats', n.conversations], ['Limit', n.daily_limit]].map(([k, v]) => (
@@ -268,7 +272,7 @@ function Numbers({ onView }: { onView: (id: number) => void }) {
   );
 }
 
-function Live() {
+function Live({ onChats }: { onChats: (params: Record<string, string>) => void }) {
   const { on } = useAuth();
   const { data, error } = useApi('/monitor', ['leads', 'inbox', 'campaigns']);
   const { f, set, clear, activeCount } = useFilters(['q', 'role', 'online'] as const);
@@ -283,10 +287,10 @@ function Live() {
   return (
     <>
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Messages sent today" value={totals.sent} />
-        <Stat label="Messages received" value={totals.received} />
-        <Stat label="Unanswered chats" value={totals.unanswered} tone={totals.unanswered ? 'alert' : undefined} />
-        <Stat label="Failed today" value={totals.failed} tone={totals.failed ? 'alert' : undefined} />
+        <Stat label="Messages sent today" value={totals.sent} tone="ok" icon={<Send size={16} />} />
+        <Stat label="Messages received" value={totals.received} tone="info" icon={<MessageSquareText size={16} />} />
+        <Stat label="Unanswered chats" value={totals.unanswered} tone={totals.unanswered ? 'alert' : 'muted'} icon={<MessageCircleWarning size={16} />} hint={totals.unanswered ? 'Tap to see them' : undefined} onClick={() => onChats({ chat_status: 'awaiting' })} />
+        <Stat label="Failed today" value={totals.failed} tone={totals.failed ? 'alert' : 'muted'} icon={<TriangleAlert size={16} />} hint={totals.failed ? 'Tap to see them' : undefined} onClick={() => onChats({ chat_status: 'failed' })} />
       </div>
       {!!pending_broadcasts.length && on('campaigns') && (
         <div className="mb-4"><Notice>{pending_broadcasts.length} broadcast{pending_broadcasts.length > 1 ? 's' : ''} waiting for approval. <Link to="/campaigns" className="underline">Review</Link></Notice></div>
@@ -296,8 +300,8 @@ function Live() {
         <FilterPill label="Status" value={f.online} options={[{ value: 'in', label: 'Signed in' }, { value: 'out', label: 'Signed out' }]} onChange={(online) => set({ online })} />
       </FilterBar>
       <div className="grid gap-4 lg:grid-cols-3">
-        <Card className="lg:col-span-2">
-          <CardHeader title="Staff activity today" />
+        <Card tone="info" className="lg:col-span-2">
+          <CardHeader icon={<MessagesSquare size={16} />} tone="info" title="Staff activity today" />
           <div className="overflow-x-auto pb-1">
             <table className="w-full min-w-[34rem] text-sm">
               <thead><tr className="border-b border-line text-left text-[13px] text-muted">
@@ -309,7 +313,7 @@ function Live() {
                 {staff.map((u: any) => (
                   <tr key={u.id}>
                     <td className="px-4 py-2">
-                      <span className="flex items-center gap-1.5 font-medium text-ink"><span className={cx('size-2 rounded-full', u.sessions ? 'bg-emerald-500' : 'bg-line')} title={u.sessions ? 'Signed in' : 'Signed out'} />{u.name}</span>
+                      <span className="flex items-center gap-1.5 font-medium text-ink"><span className="dot-halo size-2 shrink-0 rounded-full" style={{ background: u.sessions ? 'var(--ok)' : 'var(--line)', color: u.sessions ? 'var(--ok)' : 'transparent' }} title={u.sessions ? 'Signed in' : 'Signed out'} /><button type="button" className="min-h-6 text-left hover:underline" title="See this person's chats" onClick={() => onChats({ chat_staff: String(u.id) })}>{u.name}</button></span>
                       <span className="text-xs text-muted">{ROLE_LABELS[u.role as keyof typeof ROLE_LABELS]}{u.display_number ? ` · ${u.display_number}` : ''}</span>
                     </td>
                     {[u.messages, u.calls, u.actions, u.broadcasts].map((v, i) => <td key={i} className="px-2 py-2 text-right tabular-nums">{v}</td>)}
@@ -320,9 +324,9 @@ function Live() {
             </table>
           </div>
         </Card>
-        <Card>
-          <CardHeader title="Live activity" />
-          {!feed.length && <Empty title="Nothing yet" />}
+        <Card tone="violet">
+          <CardHeader icon={<MonitorSmartphone size={16} />} tone="violet" title="Live activity" />
+          {!feed.length && <Empty art="inbox" title="Nothing yet" />}
           <ul className="scroll-thin max-h-[28rem] divide-y divide-line overflow-y-auto">
             {feed.map((a: any, i: number) => (
               <li key={a.id} className="page-in" style={{ animationDelay: `${Math.min(i, 8) * 25}ms` }}>
@@ -345,16 +349,12 @@ export default function Monitor() {
   const titles = { Chats: 'All chats', Live: 'Live', Numbers: 'WhatsApp numbers' };
   const [, setParams] = useSearchParams();
   const view = (id: number) => { setParams({ chat_number: String(id) }); setTab('Chats'); };
+  const toChats = (extra: Record<string, string>) => { setParams((cur) => { const next = new URLSearchParams(cur); for (const [k, v] of Object.entries(extra)) next.set(k, v); next.delete('open'); return next; }); setTab('Chats'); };
   return (
     <Page>
-      <PageHeader title="Monitor" subtitle="See every number, inbox and staff action in one place" />
-      <div className="mb-4 flex gap-1 border-b border-line" role="tablist">
-        {(['Chats', 'Live', 'Numbers'] as const).map((t) => (
-          <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-            className={cx('-mb-px border-b-2 px-3 py-2 text-sm', tab === t ? 'border-brand font-medium text-brand-ink' : 'border-transparent text-muted')}>{titles[t]}</button>
-        ))}
-      </div>
-      {tab === 'Chats' ? <Conversations /> : tab === 'Live' ? <Live /> : <Numbers onView={view} />}
+      <PageHeader band icon={<MonitorSmartphone size={22} />} title="Monitor" subtitle="See every number, inbox and staff action in one place" />
+      <div className="mb-4"><Tabs label="Monitor sections" value={tab} onChange={setTab} tabs={(['Chats', 'Live', 'Numbers'] as const).map((t) => ({ value: t, label: titles[t] }))} /></div>
+      {tab === 'Chats' ? <Conversations /> : tab === 'Live' ? <Live onChats={toChats} /> : <Numbers onView={view} />}
     </Page>
   );
 }

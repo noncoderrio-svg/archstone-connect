@@ -1,10 +1,10 @@
-import { CalendarClock, Columns3, List, MapPin, Star } from 'lucide-react';
+import { CalendarClock, CalendarDays, Columns3, List, MapPin, Star } from 'lucide-react';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { CountTabs, DatePill, FUTURE_PRESETS, FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { ConfirmErase, EraseButton } from '../components/Erase.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, Select, SelectField, Spinner, TextField, TextareaField, cx, useAction } from '../components/ui.tsx';
+import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, Select, SelectField, Spinner, Stat, TextField, TextareaField, cx, useAction } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, googleCalendarLink, localToUtc } from '../lib/format.ts';
@@ -141,7 +141,7 @@ function CloseModal({ visit, onClose }: { visit: any; onClose: () => void }) {
   );
 }
 
-function Summary({ rows }: { rows: any[] }) {
+function Summary({ rows, attention, onAttention }: { rows: any[]; attention: string; onAttention: (v: string) => void }) {
   const now = Date.now();
   const istDay = (t: number) => new Date(t + 330 * 60000).toISOString().slice(0, 10);
   const today = istDay(now);
@@ -149,27 +149,26 @@ function Summary({ rows }: { rows: any[] }) {
   const todays = rows.filter((v) => istDay(toTime(v.scheduled_at)) === today && v.status !== 'Cancelled').length;
   const week = rows.filter((v) => OPEN.includes(v.status) && toTime(v.scheduled_at) >= now && toTime(v.scheduled_at) < now + 7 * 86400000).length;
   const toConfirm = rows.filter(needsConfirming).length;
+  const late = rows.filter(isLate).length;
   const thisMonth = rows.filter((v) => istDay(toTime(v.scheduled_at)).startsWith(month));
   const done = thisMonth.filter((v) => ['Checked In', 'Completed'].includes(v.status)).length;
   const noShow = thisMonth.filter((v) => v.status === 'No Show').length;
   const completed = rows.filter((v) => v.status === 'Completed');
   const booked = completed.filter((v) => v.lead_stage === 'Booked').length;
-  const tiles: [string, string | number, string][] = [
-    ['Today', todays, 'visits'],
-    ['Next 7 days', week, 'still open'],
-    ['To confirm', toConfirm, 'within 48 hours'],
-    ['Done this month', done, 'checked in or completed'],
-    ['No-show rate', done + noShow ? `${Math.round((noShow / (done + noShow)) * 100)}%` : '—', 'this month'],
-    ['Visit to booking', completed.length ? `${Math.round((booked / completed.length) * 100)}%` : '—', `${booked} of ${completed.length} completed`],
+  const tiles: { label: string; value: string | number; hint: string; tone: any; icon: any; pick?: string }[] = [
+    { label: 'Today', value: todays, hint: 'visits', tone: 'brand', icon: <CalendarDays size={16} /> },
+    { label: 'Next 7 days', value: week, hint: 'still open', tone: 'info', icon: <CalendarClock size={16} /> },
+    { label: 'To confirm', value: toConfirm, hint: 'within 48 hours', tone: 'gold', icon: <Star size={16} />, pick: 'confirm' },
+    { label: 'Running late', value: late, hint: 'customer not arrived', tone: late ? 'danger' : 'muted', icon: <CalendarClock size={16} />, pick: 'late' },
+    { label: 'Done this month', value: done, hint: 'checked in or completed', tone: 'ok', icon: <MapPin size={16} /> },
+    { label: 'No-show rate', value: done + noShow ? `${Math.round((noShow / (done + noShow)) * 100)}%` : '—', hint: 'this month', tone: 'warn', icon: <List size={16} /> },
+    { label: 'Visit to booking', value: completed.length ? `${Math.round((booked / completed.length) * 100)}%` : '—', hint: `${booked} of ${completed.length} completed`, tone: 'violet', icon: <Columns3 size={16} /> },
   ];
   return (
-    <div className="mb-4 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-      {tiles.map(([label, value, hint]) => (
-        <Card key={label} className="px-3 py-2.5">
-          <p className="text-[12px] text-muted">{label}</p>
-          <p className="font-display text-xl font-semibold text-ink tabular-nums">{value}</p>
-          <p className="truncate text-[11.5px] text-muted">{hint}</p>
-        </Card>
+    <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
+      {tiles.map((t) => (
+        <Stat key={t.label} label={t.label} value={t.value} hint={t.hint} tone={t.tone} icon={t.icon}
+          {...(t.pick ? { onClick: () => onAttention(attention === t.pick ? '' : t.pick!), active: attention === t.pick } : {})} />
       ))}
     </div>
   );
@@ -232,7 +231,7 @@ export default function Visits() {
   );
 
   const card = (v: any) => (
-    <li key={v.id} className="rounded-xl border border-line bg-surface p-3 shadow-sm">
+    <li key={v.id} className={cx('rounded-xl border border-l-[3px] border-line bg-surface p-3 shadow-sm', isLate(v) ? 'border-l-danger' : v.status === 'Completed' ? 'border-l-ok' : v.status === 'Checked In' ? 'border-l-warn' : 'border-l-brand')}>
       <Link to={`/leads/${v.lead_id}`} className="block truncate text-sm font-medium text-ink hover:underline">{v.lead_name}</Link>
       <p className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted"><CalendarClock size={12} aria-hidden />{dateTime(v.scheduled_at)}</p>
       <p className="flex items-center gap-1 truncate text-[12.5px] text-muted"><MapPin size={12} aria-hidden />{v.project_name}{v.host_name ? ` · ${v.host_name}` : ''}</p>
@@ -250,8 +249,8 @@ export default function Visits() {
         return (
           <section key={c.title} className="w-[78vw] max-w-[17rem] shrink-0 snap-start rounded-2xl bg-surface-2 p-2 sm:w-64 2xl:w-auto 2xl:max-w-none" aria-label={c.title}>
             <header className="flex items-baseline justify-between px-1.5 pt-1 pb-1">
-              <h2 className="text-[14px] font-semibold text-ink">{c.title}</h2>
-              <span className="rounded-full bg-surface px-2 text-[12px] text-muted tabular-nums">{items.length}</span>
+              <h2 className="flex items-center gap-1.5 text-[14px] font-semibold text-ink"><span className={cx('size-2 rounded-full', c.title === 'Completed' ? 'bg-ok' : c.title === 'At site' ? 'bg-warn' : c.title.startsWith('No show') ? 'bg-danger' : 'bg-brand')} aria-hidden />{c.title}</h2>
+              <span className={cx('rounded-full px-2 text-[12px] font-medium tabular-nums', items.length ? 'bg-brand-soft text-brand-ink' : 'bg-surface text-muted')}>{items.length}</span>
             </header>
             <p className="px-1.5 pb-2 text-[11.5px] text-muted">{c.hint}</p>
             {shown.length ? <ul className="space-y-2">{shown.slice(0, 60).map(card)}</ul> : <p className="px-1.5 py-6 text-center text-[12.5px] text-muted">Nothing here</p>}
@@ -283,13 +282,13 @@ export default function Visits() {
 
   return (
     <Page>
-      <PageHeader title="Site Visits" subtitle="From booking to the next step: confirm, check in with the customer's code, close with feedback" actions={
+      <PageHeader band icon={<MapPin size={22} />} tone="gold" title="Site Visits" subtitle="From booking to the next step: confirm, check in with the customer's code, close with feedback" actions={
         <div className="flex rounded-lg border border-line p-0.5" role="group" aria-label="View">
           <button type="button" aria-pressed={f.view === 'board'} onClick={() => set({ view: 'board' })} className={cx('flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px]', f.view === 'board' ? 'bg-brand text-white dark:text-slate-950' : 'text-muted')}><Columns3 size={14} aria-hidden />Pipeline</button>
           <button type="button" aria-pressed={f.view === 'list'} onClick={() => set({ view: 'list' })} className={cx('flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px]', f.view === 'list' ? 'bg-brand text-white dark:text-slate-950' : 'text-muted')}><List size={14} aria-hidden />List</button>
         </div>
       } />
-      <Summary rows={all} />
+      <Summary rows={all} attention={f.attention} onAttention={(attention) => set({ attention })} />
       <CountTabs label="Visit stage" value={f.stage} onChange={(stage) => set({ stage })} tabs={[
         { value: '', label: 'All', count: filtered.length },
         ...STAGES.map((s) => ({ value: s, label: s, count: filtered.filter((v) => v.status === s).length })),
@@ -310,7 +309,7 @@ export default function Visits() {
         <div className="space-y-4">
           <Card>
             <h2 className="px-4 pt-3.5 pb-2 text-[15px] font-semibold">Upcoming and at site</h2>
-            {open.length ? list(open) : <Empty title="No upcoming visits">Schedule one from a lead's page.</Empty>}
+            {open.length ? list(open) : <Empty art="building" title="No upcoming visits">Schedule one from a lead's page.</Empty>}
           </Card>
           {!!past.length && <Card><h2 className="px-4 pt-3.5 pb-2 text-[15px] font-semibold">Past visits</h2>{list(past)}</Card>}
         </div>

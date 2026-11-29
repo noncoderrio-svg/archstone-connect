@@ -1,10 +1,10 @@
 import {
-  ArrowLeft, ArrowRightLeft, CalendarPlus, ClipboardList, Contact, Download, FileText, HardDriveUpload, IndianRupee, MessageCircle, Phone,
-  PhoneCall, ShieldAlert, ShieldCheck, Sparkles, Upload,
+  AlarmClock, ArrowRightLeft, CalendarCheck, CalendarPlus, ClipboardList, Clock, Contact, Download, FileText, FolderOpen, HardDriveUpload, Handshake,
+  History, IndianRupee, MapPin, MessageCircle, Phone, PhoneCall, ShieldAlert, ShieldCheck, Sparkles, TriangleAlert, Upload, UserRound, Users,
 } from 'lucide-react';
 import { useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { BUYER_FIELDS, DISPOSITIONS, DOCUMENT_TYPES, LANGUAGES, LOST_REASONS, STAGES, isManager, isViewOnly, CLOSING_ROLES } from '../../../shared/domain.ts';
+import { BOARD_STAGES, BUYER_FIELDS, DISPOSITIONS, DOCUMENT_TYPES, LANGUAGES, LOST_REASONS, STAGES, isManager, isViewOnly, CLOSING_ROLES } from '../../../shared/domain.ts';
 import { ActivityTimeline } from '../components/ActivityTimeline.tsx';
 import { CallHistory } from '../components/CallHistory.tsx';
 import { ConfirmErase, EraseButton } from '../components/Erase.tsx';
@@ -13,11 +13,12 @@ import { RichText } from '../components/RichText.tsx';
 import { LabelButton, LabelChip, useLabels } from '../components/Labels.tsx';
 import { Page } from '../components/Layout.tsx';
 import {
-  Badge, Input, Button, Card, CardHeader, Empty, ErrorNote, Modal, Notice, Select, SelectField, Spinner, TempBadge, TextField, Textarea, TextareaField, useAction, useToast,
+  Badge, Input, Button, Card, CardHeader, Empty, ErrorNote, IconChip, Modal, Notice, PageHeader, Select, SelectField, Spinner, Stat, Stepper, TempBadge, TextField, Textarea,
+  TextareaField, useAction, useConfirm, useToast,
 } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
-import { dateTime, downloadVcard, googleCalendarLink, isOverdue, lakhs, localToUtc, prettyPhone } from '../lib/format.ts';
+import { ago, dateTime, downloadVcard, googleCalendarLink, isOverdue, lakhs, localToUtc, prettyPhone } from '../lib/format.ts';
 import { callSeconds, emailLink, placeCall, smsLink } from '../lib/calling.ts';
 import { postOrQueue } from '../lib/offline.ts';
 
@@ -266,7 +267,7 @@ function KycNumbers({ leadId }: { leadId: number }) {
         ))}
       </dl>
       {data.aadhaar_also_on.length > 0 && (
-        <p className="mt-1 text-[13px] text-amber-800 dark:text-amber-300">The same Aadhaar is on {data.aadhaar_also_on.map((id: number, i: number) => <span key={id}>{i ? ', ' : ''}<Link className="underline" to={`/leads/${id}`}>lead {id}</Link></span>)}.</p>
+        <p className="mt-1 text-[13px] text-warn-ink">The same Aadhaar is on {data.aadhaar_also_on.map((id: number, i: number) => <span key={id}>{i ? ', ' : ''}<Link className="underline" to={`/leads/${id}`}>lead {id}</Link></span>)}.</p>
       )}
       {editing ? (
         <div className="mt-2 space-y-2">
@@ -305,8 +306,8 @@ function Documents({ leadId, documents, onChange }: { leadId: number; documents:
   const numbers = on('kyc') && can('kyc.view');
   if (!files && !numbers) return null;
   return (
-    <Card>
-      <CardHeader title={files ? 'KYC and documents' : 'KYC numbers'} hint={files ? 'Stored encrypted. PDF, JPG or PNG, up to 10 MB.' : undefined} />
+    <Card tone="gold">
+      <CardHeader tone="gold" icon={<FolderOpen size={16} />} title={files ? 'KYC and documents' : 'KYC numbers'} hint={files ? 'Stored encrypted. PDF, JPG or PNG, up to 10 MB.' : undefined} />
       {numbers && <KycNumbers leadId={leadId} />}
       {files && <>
       <div className="flex gap-2 px-4 pb-3">
@@ -360,8 +361,8 @@ function PartnerCard({ lead, onChange }: { lead: any; onChange: () => void }) {
     onChange();
   };
   return (
-    <Card className="px-4 py-3">
-      <h2 className="mb-1 text-[15px] font-semibold">Channel partner</h2>
+    <Card tone="violet" className="px-4 py-3">
+      <h2 className="mb-2 flex items-center gap-2 text-[15px] font-semibold"><IconChip icon={<Handshake size={16} />} tone="violet" size="sm" />Channel partner</h2>
       {allowed
         ? <Select aria-label="Channel partner" value={lead.partner_id ?? ''} onChange={(e) => set(e.target.value)}>
             <option value="">None</option>
@@ -409,8 +410,8 @@ function MatchingHomes({ leadId }: { leadId: number }) {
   const { data } = useApi(on('projects') ? `/leads/${leadId}/matches` : null, ['leads', 'inventory']);
   if (!data?.homes.length) return null;
   return (
-    <Card>
-      <CardHeader title="Matching homes" hint={`${data.total} available ${data.total === 1 ? 'home fits' : 'homes fit'} this requirement`} />
+    <Card tone="ok">
+      <CardHeader tone="ok" icon={<MapPin size={16} />} title="Matching homes" hint={`${data.total} available ${data.total === 1 ? 'home fits' : 'homes fit'} this requirement`} />
       <ul className="divide-y divide-line">
         {data.homes.map((h: any) => (
           <li key={h.id}>
@@ -438,6 +439,7 @@ export default function LeadDetail() {
   const [summary, setSummary] = useState('');
   const { busy, run } = useAction();
   const ai = useAction();
+  const askConfirm = useConfirm();
 
   if (loading) return <Spinner />;
   if (error || !data) return <Page><ErrorNote>{error || 'Lead not found.'}</ErrorNote></Page>;
@@ -453,6 +455,19 @@ export default function LeadDetail() {
   const canHandoff = isManager(user!.role) || (user!.role === 'telecaller' && lead.owner_id === user!.id);
   // Booking needs Bookings switched on; anyone but an admin also needs Approvals, because their booking goes for approval.
   const canBook = can('unit.book') && on('bookings') && (user!.role === 'admin' || on('approvals'));
+
+  // Key facts, all from what is already loaded on this page.
+  const sinceDays = (when?: string | null) => (when ? Math.max(0, Math.floor((Date.now() - new Date(when.includes('T') || when.endsWith('Z') ? when : `${when.replace(' ', 'T')}Z`).getTime()) / 86400000)) : null);
+  const nextTask = [...tasks].filter((t: any) => !t.completed_at).sort((a: any, b: any) => String(a.due_at).localeCompare(String(b.due_at)))[0];
+  const lastActivity = lead.last_activity_at ?? timeline[0]?.created_at;
+  const stageSince = sinceDays((timeline.find((t: any) => t.type === 'stage') ?? lead).created_at);
+  const callCount = timeline.filter((t: any) => ['call', 'phone_call'].includes(t.type)).length;
+  const pickStage = async (i: number) => {
+    const stage = BOARD_STAGES[i];
+    if (stage === lead.stage || stage === 'Booked') return;
+    await run(() => api.post(`/leads/${id}/stage`, { stage }));
+    void reload();
+  };
 
   const addNote = async () => {
     if (await run(() => postOrQueue(`/leads/${id}/note`, { body: note }))) { setNote(''); void reload(); }
@@ -476,35 +491,42 @@ export default function LeadDetail() {
 
   return (
     <Page>
-      <Link to="/leads" className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft size={15} />Leads</Link>
+      <PageHeader band icon={<UserRound size={22} />} back={{ to: '/leads', label: 'Leads' }} title={lead.name}
+        meta={<><TempBadge value={lead.temperature} /><Badge tone="brand">Score {lead.score}</Badge></>}
+        subtitle={`${prettyPhone(lead.phone)}${lead.email ? ` · ${lead.email}` : ''} · ${lead.source}`}
+        actions={!readOnly ? <StageSelect lead={lead} onChange={reload} /> : undefined} />
 
-      <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-2">
-            <h1 className="font-display text-[26px] leading-tight font-semibold">{lead.name}</h1>
-            <TempBadge value={lead.temperature} />
-            <Badge tone="brand">Score {lead.score}</Badge>
-          </div>
-          <p className="mt-0.5 text-muted">
-            <span className="tabular-nums">{prettyPhone(lead.phone)}</span>{lead.email ? ` · ${lead.email}` : ''} · {lead.source}
-          </p>
-          {lead.score_reason && <p className="text-[13px] text-muted">Score reason: {lead.score_reason}</p>}
-          <div className="mt-1 flex flex-wrap gap-1.5">
+      {(lead.score_reason || lead.sentiment || (lead.intent && lead.intent !== 'general') || language || (lead.labels as string[]).length > 0) && (
+        <div className="mb-3">
+          {lead.score_reason && <p className="mb-1 text-[13px] text-muted">Score reason: {lead.score_reason}</p>}
+          <div className="flex flex-wrap gap-1.5">
             {lead.sentiment && <Badge tone={lead.sentiment === 'positive' ? 'green' : lead.sentiment === 'negative' ? 'red' : 'neutral'}>{lead.sentiment}</Badge>}
             {lead.intent && lead.intent !== 'general' && <Badge>Asked about {lead.intent}</Badge>}
             {language && <Badge>{language}</Badge>}
             {(lead.labels as string[]).map((l) => <LabelChip key={l} name={l} catalog={catalog} />)}
           </div>
         </div>
-        {!readOnly && <StageSelect lead={lead} onChange={reload} />}
+      )}
+
+      {BOARD_STAGES.includes(lead.stage) && (
+        <Card tone="brand" className="mb-3 px-3 py-1.5">
+          <Stepper steps={BOARD_STAGES} current={BOARD_STAGES.indexOf(lead.stage)} onPick={readOnly ? undefined : (i) => void pickStage(i)} disabled={(i) => BOARD_STAGES[i] === 'Booked' || busy} />
+        </Card>
+      )}
+
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        <Stat label="Last activity" icon={<History size={16} />} tone="info" value={lastActivity ? ago(lastActivity) : '—'} />
+        <Stat label="Next follow-up" icon={<AlarmClock size={16} />} tone={nextTask && isOverdue(nextTask.due_at) ? 'alert' : 'warn'} value={nextTask ? dateTime(nextTask.due_at) : 'None set'} hint={nextTask?.type} />
+        <Stat label="Site visits" icon={<CalendarCheck size={16} />} tone="violet" value={visits.length} />
+        <Stat label="In this stage" icon={<Clock size={16} />} tone="gold" value={stageSince == null ? '—' : stageSince === 0 ? 'Today' : `${stageSince} ${stageSince === 1 ? 'day' : 'days'}`} hint={callCount ? `${callCount} ${callCount === 1 ? 'call' : 'calls'} so far` : undefined} />
       </div>
 
       {!!lead.do_not_contact && <div className="mb-3"><Notice>Do not contact: calls and messages are blocked for this person.</Notice></div>}
       {lead.wa_opted_out_at && <div className="mb-3"><Notice>This person opted out of WhatsApp. No messages can be sent.</Notice></div>}
 
       {next && (
-        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-brand/30 bg-brand-soft/50 px-4 py-2.5">
-          <Sparkles size={16} className="text-brand-ink" />
+        <div className="tone-brand mb-3 flex flex-wrap items-center gap-2.5 rounded-2xl border border-brand/30 bg-[linear-gradient(120deg,var(--brand-soft),transparent_85%)] px-4 py-2.5">
+          <IconChip icon={<Sparkles size={16} />} tone="brand" size="sm" solid />
           <p className="min-w-0 flex-1 text-sm"><b className="text-ink">Next: {next.action}.</b> {next.reason}</p>
           {on('ai') && <Button size="sm" onClick={() => openAssistant('What should I say to this customer next?')}>Ask AI</Button>}
         </div>
@@ -534,8 +556,8 @@ export default function LeadDetail() {
 
       <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
-          {on('ai') && <Card>
-            <CardHeader title="AI assistant" hint="A short summary from this lead's own history" action={
+          {on('ai') && <Card tone="violet">
+            <CardHeader tone="violet" icon={<Sparkles size={16} />} title="AI assistant" hint="A short summary from this lead's own history" action={
               <Button size="sm" busy={ai.busy} disabled={!aiEnabled} onClick={summarize} title={aiEnabled ? undefined : 'Add a Claude or Gemini key in Settings, Integrations'}><Sparkles size={15} />Summarise</Button>
             } />
             {summary ? <RichText text={summary} className="px-4 pb-3.5 text-sm text-ink" /> : (
@@ -543,8 +565,8 @@ export default function LeadDetail() {
             )}
           </Card>}
 
-          <Card>
-            <CardHeader title="Activity" hint="Calls, messages, notes, visits and changes, newest first" />
+          <Card tone="info">
+            <CardHeader tone="info" icon={<History size={16} />} title="Activity" hint="Calls, messages, notes, visits and changes, newest first" />
             {!readOnly && (
               <div className="flex gap-2 px-4 pb-3">
                 <Textarea aria-label="Add a note" rows={1} placeholder="Add a note" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -567,8 +589,8 @@ export default function LeadDetail() {
         </div>
 
         <div className="space-y-4">
-          <Card className="px-4 py-3">
-            <h2 className="text-[15px] font-semibold">Requirement</h2>
+          <Card tone="brand" className="px-4 py-3">
+            <h2 className="flex items-center gap-2 text-[15px] font-semibold"><IconChip icon={<Users size={16} />} tone="brand" size="sm" />Requirement</h2>
             <dl className="mt-1 divide-y divide-line">
               <Info label="Project">{project?.name}</Info>
               <Info label="Configuration">{lead.configuration}</Info>
@@ -589,20 +611,20 @@ export default function LeadDetail() {
                 </dl>
               </>
             )}
-            {project && !project.rera_number && <p className="mt-2 text-[13px] text-amber-800 dark:text-amber-300">This project's MahaRERA number is missing.</p>}
+            {project && !project.rera_number && <p className="mt-2 text-[13px] text-warn-ink">This project's MahaRERA number is missing.</p>}
           </Card>
 
           <MatchingHomes leadId={id} />
 
-          <Card>
-            <CardHeader title="Follow-ups" />
-            {!tasks.length && <Empty title="No follow-ups" />}
+          <Card tone="warn">
+            <CardHeader tone="warn" icon={<AlarmClock size={16} />} title="Follow-ups" />
+            {!tasks.length && <Empty title="No follow-ups" art="calendar" />}
             <ul className="divide-y divide-line">
               {tasks.map((t: any) => (
                 <li key={t.id} className="flex items-center gap-2 px-4 py-2">
                   <div className="min-w-0 flex-1">
                     <p className={t.completed_at ? 'truncate text-sm text-muted line-through' : 'truncate text-sm font-medium text-ink'}>{t.type}</p>
-                    <p className={!t.completed_at && isOverdue(t.due_at) ? 'text-xs text-red-700 dark:text-red-400' : 'text-xs text-muted'}>{dateTime(t.due_at)} · {t.owner_name}</p>
+                    <p className={!t.completed_at && isOverdue(t.due_at) ? 'text-xs font-medium text-danger-ink' : 'text-xs text-muted'}>{dateTime(t.due_at)} · {t.owner_name}</p>
                   </div>
                   {!t.completed_at && !readOnly && <Button size="sm" onClick={() => finishTask(t.id)}>Done</Button>}
                 </li>
@@ -611,8 +633,8 @@ export default function LeadDetail() {
           </Card>
 
           {!!visits.length && (
-            <Card>
-              <CardHeader title="Site visits" />
+            <Card tone="violet">
+              <CardHeader tone="violet" icon={<CalendarCheck size={16} />} title="Site visits" />
               <ul className="divide-y divide-line">
                 {visits.map((v: any) => (
                   <li key={v.id} className="px-4 py-2 text-sm">
@@ -634,8 +656,8 @@ export default function LeadDetail() {
           <PartnerCard lead={lead} onChange={reload} />
 
           {!!approvals.length && (
-            <Card>
-              <CardHeader title="Requests" />
+            <Card tone="gold">
+              <CardHeader tone="gold" icon={<IndianRupee size={16} />} title="Requests" />
               <ul className="divide-y divide-line">
                 {approvals.map((a: any) => (
                   <li key={a.id} className="flex items-center justify-between gap-2 px-4 py-2 text-sm">
@@ -647,10 +669,10 @@ export default function LeadDetail() {
             </Card>
           )}
 
-          <Card className="px-4 py-3">
-            <h2 className="text-[15px] font-semibold">Consent</h2>
+          <Card tone="ok" className="px-4 py-3">
+            <h2 className="flex items-center gap-2 text-[15px] font-semibold"><IconChip icon={<ShieldCheck size={16} />} tone="ok" size="sm" />Consent</h2>
             <p className="mt-1 flex items-start gap-1.5 text-sm">
-              {lead.wa_opt_in ? <ShieldCheck size={16} className="mt-0.5 shrink-0 text-emerald-700 dark:text-emerald-400" /> : <ShieldAlert size={16} className="mt-0.5 shrink-0 text-muted" />}
+              {lead.wa_opt_in ? <ShieldCheck size={16} className="mt-0.5 shrink-0 text-ok" /> : <ShieldAlert size={16} className="mt-0.5 shrink-0 text-muted" />}
               <span>{lead.wa_opt_in ? `WhatsApp consent: ${lead.wa_opt_in_source}` : 'No marketing consent recorded'}</span>
             </p>
             {!readOnly && <Button size="sm" className="mt-2" onClick={toggleDnc}>{lead.do_not_contact ? 'Remove do not contact' : 'Mark do not contact'}</Button>}
@@ -660,15 +682,20 @@ export default function LeadDetail() {
                 <Button size="sm" variant="ghost" onClick={saveToGoogle}>To Google</Button>
               </div>
             )}
-            {can('lead.delete') && (
-              <Button size="sm" variant="ghost" className="mt-2 ml-1 text-red-700 dark:text-red-400" onClick={async () => {
-                if (confirm('Erase this person\'s personal data? This cannot be undone.')) {
+          </Card>
+
+          {can('lead.delete') && (
+            <Card tone="danger" className="px-4 py-3">
+              <h2 className="flex items-center gap-2 text-[15px] font-semibold"><IconChip icon={<TriangleAlert size={16} />} tone="danger" size="sm" />Danger zone</h2>
+              <p className="mt-1 text-[13px] text-muted">Erasing removes this person's personal data for good.</p>
+              <Button size="sm" variant="ghost" className="mt-2 text-danger-ink" onClick={async () => {
+                if (await askConfirm({ title: 'Erase this person\'s personal data? This cannot be undone.', confirmLabel: 'Erase data', danger: true })) {
                   await run(() => api.post(`/leads/${id}/erase`), 'Personal data erased');
                   location.assign('/leads');
                 }
               }}>Erase data</Button>
-            )}
-          </Card>
+            </Card>
+          )}
         </div>
       </div>
 

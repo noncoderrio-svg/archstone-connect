@@ -131,8 +131,12 @@ The CRM page for step 1 and the download route were built by other engineers in 
 3. To make it required, set the lowest app version code allowed in the CRM's call settings (the `min_app_version_code` rule). Phones below it show **Update this app** on the dashboard and a notification. The button opens the download in the browser. Call lists keep syncing meanwhile.
 4. The employee installs the file over the old app. Sign-in, the queue and the chosen folder are kept.
 
-**Signing key.** Android only updates an app with a file signed by the same key. Version 1.0 and 2.0 are both signed with this laptop's standard test key (`C:\Users\Lenovo\.android\debug.keystore`), so 1.0 phones can update in place **only when the APK is built on this laptop**. Before buying more phones, create a proper signing key, keep it safe, and reinstall the app once on each phone.
+**Signing key.** Android only updates an app with a file signed by the same key. From version 2.1 the app is signed with its own release key, not the laptop's test key.
 
+- **Where it lives:** `D:\AndroidDev\keys\` holds `archstone-callsync-release.jks` (the key), `keystore.properties` (its password and name) and `README-KEEP-SAFE.txt`. None of this is in the repo and none of it must ever be added to it.
+- **Back it up:** copy the whole `keys` folder to two safe places, for example an encrypted USB drive and the owner's password manager. If the key or its password is lost, updates are impossible: every phone must uninstall the app and install a new one.
+- **How builds pick it up:** `app/build.gradle.kts` reads the properties file named in the environment variable `CALLSYNC_KEYSTORE_PROPS`, or else `D:/AndroidDev/keys/keystore.properties`. If the file is missing the build still works but signs with the test key and prints a WARNING in the Gradle output. Do not hand that APK to staff.
+- **One-time step for phones that have the 2.0 pilot app:** that app was signed with the old test key, so Android will not install 2.1 over it. On each such phone, uninstall CRM Call Sync once, then install 2.1 and sign in again. From 2.1 onward, updates install over the top as normal.
 After updating from 1.0, the app keeps the sign-in and the list of files it already handled. The dashboard shows the notice with an **I understand** button, and the phone shows as "Not tested yet" until the set-up test is run.
 
 ## How sync works
@@ -172,7 +176,7 @@ Set-Content D:\cs\local.properties 'sdk.dir=D:/AndroidDev/sdk'
 $env:JAVA_HOME='D:\AndroidDev\jdk'; $env:GRADLE_USER_HOME='D:\AndroidDev\gradle'; cd D:\cs; .\gradlew.bat assembleRelease
 ```
 
-The APK appears at `D:\cs\app\build\outputs\apk\release\app-release.apk`. Copy it to `callsync\CRM-Call-Sync-2.0-pilot.apk` (APK files are not kept in git).
+The APK appears at `D:\cs\app\build\outputs\apk\release\app-release.apk`. Copy it to `callsync\CRM-Call-Sync-2.1.apk` (APK files are not kept in git).
 
 Checks that run on the laptop (file-name times, pairing a file with a call, retry timing, upload hours):
 

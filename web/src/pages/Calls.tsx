@@ -1,7 +1,7 @@
 // Calls and Recordings: the admin and manager view of every call synced from the company phones.
 // The tab and all filters live in the address, so Back, refresh and shared links keep them.
 // Contract: docs/CALL-MODULE-PLAN.md sections 5.3 and 9.3.
-import { RefreshCw } from 'lucide-react';
+import { PhoneCall, RefreshCw } from 'lucide-react';
 import { useCallback, useMemo, useState } from 'react';
 import { Page } from '../components/Layout.tsx';
 import { Button, Card, Empty, PageHeader, Tabs } from '../components/ui.tsx';
@@ -63,8 +63,8 @@ export default function Calls() {
   if (!tab) {
     return (
       <Page>
-        <PageHeader title="Calls and Recordings" />
-        <Card><Empty title="You do not have access to this section">Ask an admin to switch it on for your role.</Empty></Card>
+        <PageHeader band icon={<PhoneCall size={22} />} title="Calls and Recordings" />
+        <Card><Empty art="phone" title="You do not have access to this section">Ask an admin to switch it on for your role.</Empty></Card>
       </Page>
     );
   }
@@ -72,7 +72,7 @@ export default function Calls() {
   return (
     <PlayerCtx.Provider value={player}>
       <Page>
-        <PageHeader title="Calls and Recordings" subtitle="Calls, recordings and phone health from the company phones"
+        <PageHeader band icon={<PhoneCall size={22} />} title="Calls and Recordings" subtitle="Calls, recordings and phone health from the company phones"
           actions={<Button onClick={() => changed()}><RefreshCw size={16} />Refresh</Button>} />
         <div className="mb-4">
           <Tabs<TabKey> label="Calls and Recordings" value={tab} onChange={(k) => { if (tab !== k) p.go(k); }} tabs={tabs.map((t) => ({ value: t.key, label: t.label }))} />

@@ -3,7 +3,7 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { STAGES, isLeadRole, isViewOnly } from '../../../shared/domain.ts';
 import { DatePill, FilterPill, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
-import { Badge, Button, Empty, ErrorNote, Input, Modal, Notice, Select, Spinner, Textarea, cx, useAction } from '../components/ui.tsx';
+import { Badge, Button, Empty, IconChip, ErrorNote, Input, Modal, Notice, Select, Spinner, Textarea, cx, useAction } from '../components/ui.tsx';
 import { plainText } from '../components/RichText.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -126,7 +126,7 @@ function Thread({ leadId }: { leadId: number }) {
             {directory?.users.filter((u: any) => isLeadRole(u.role)).map((u: any) => <option key={u.id} value={u.id}>{u.name}</option>)}
           </Select>
         )}
-        <span className="max-sm:hidden"><Badge tone={data.window_open ? 'green' : 'neutral'}>{data.window_open ? 'Window open' : 'Window closed'}</Badge></span>
+        <span><Badge tone={data.window_open ? 'green' : 'neutral'}>{data.window_open ? 'Window open' : 'Window closed'}</Badge></span>
       </div>
 
       <div className="scroll-thin min-h-0 flex-1 space-y-2 overflow-y-auto bg-bg px-3 py-3">
@@ -245,7 +245,7 @@ export default function Inbox() {
     <div className="grid h-full min-h-0 grid-cols-[minmax(0,1fr)] lg:grid-cols-[22rem_minmax(0,1fr)]">
       <aside className={cx('min-h-0 flex-col border-r border-line bg-surface', activeId ? 'hidden lg:flex' : 'flex')}>
         <div className="space-y-2 border-b border-line p-3">
-          <h1 className="font-display text-xl font-semibold">WhatsApp Inbox</h1>
+          <h1 className="flex items-center gap-2 text-xl font-bold text-ink"><IconChip icon={<Send size={16} />} tone="ok" size="sm" />WhatsApp Inbox</h1>
           {numbers?.monitor ? (
             <Select aria-label="Choose an inbox" className="h-9" value={number} onChange={(e) => setNumber(e.target.value)}>
               <option value="">All inboxes</option>
@@ -282,12 +282,12 @@ export default function Inbox() {
         <div className="scroll-thin min-h-0 flex-1 overflow-y-auto">
           {error && <div className="p-3"><ErrorNote>{error}</ErrorNote></div>}
           {loading && !data && <Spinner />}
-          {data && !data.conversations.length && <Empty title="No conversations">Replies from customers will appear here.</Empty>}
+          {data && !data.conversations.length && <Empty art="chat" title="No conversations">Replies from customers will appear here.</Empty>}
           <ul>
             {data?.conversations.map((c: any) => (
               <li key={c.id}>
-                <button onClick={() => nav(`/inbox/${c.id}${location.search}`)} className={cx('flex w-full items-center gap-3 border-b border-line px-3 py-2.5 text-left', activeId === c.id ? 'bg-brand-soft' : 'hover:bg-surface-2')}>
-                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full bg-brand-soft text-[13px] font-medium text-brand-ink">{initials(c.name)}</span>
+                <button onClick={() => nav(`/inbox/${c.id}${location.search}`)} className={cx('flex w-full items-center gap-3 border-b border-line px-3 py-2.5 text-left', activeId === c.id ? 'bg-brand-soft shadow-[inset_3px_0_0_var(--brand)]' : 'hover:bg-surface-2')}>
+                  <span className="flex size-10 shrink-0 items-center justify-center rounded-full brand-grad text-[13px] font-semibold text-white dark:text-slate-950">{initials(c.name)}</span>
                   <span className="min-w-0 flex-1">
                     <span className="flex justify-between gap-2"><span className="truncate font-medium text-ink">{c.name}</span><span className="shrink-0 text-xs text-muted">{timeAgo(c.last_message_at)}</span></span>
                     <span className="flex items-center justify-between gap-2">
@@ -303,7 +303,7 @@ export default function Inbox() {
         </div>
       </aside>
       <section className={cx('min-h-0 min-w-0', activeId ? 'block' : 'hidden lg:block')}>
-        {activeId ? <Thread key={activeId} leadId={activeId} /> : <div className="flex h-full items-center justify-center bg-bg"><Empty title="Choose a conversation">Every message stays linked to its lead.</Empty></div>}
+        {activeId ? <Thread key={activeId} leadId={activeId} /> : <div className="flex h-full items-center justify-center bg-bg"><Empty art="chat" title="Choose a conversation">Every message stays linked to its lead.</Empty></div>}
       </section>
     </div>
   );

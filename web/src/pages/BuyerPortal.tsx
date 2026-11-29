@@ -1,7 +1,7 @@
 import { CheckCircle2, Circle, CircleDot } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Logo } from '../components/ui.tsx';
-import { lakhs } from '../lib/format.ts';
+import { Badge, Logo, Progress, Skeleton, Skyline } from '../components/ui.tsx';
+import { lakhs, prettyDate } from '../lib/format.ts';
 
 /** The buyer's own page. It opens from a private link, with no login. */
 export default function BuyerPortal({ token }: { token: string }) {
@@ -26,8 +26,17 @@ export default function BuyerPortal({ token }: { token: string }) {
       </main>
     );
   }
-  if (!data) return <p className="p-10 text-center text-muted" role="status">Loading your home details…</p>;
+  if (!data) {
+    return (
+      <main className="mx-auto max-w-2xl space-y-4 px-4 py-6" role="status" aria-label="Loading your home details">
+        <Skeleton kind="line" /><Skeleton kind="card" /><Skeleton kind="card" />
+      </main>
+    );
+  }
 
+  const today = new Date().toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
+  const next = data.payments.find((p: any) => !p.paid_at);
+  const nextOverdue = !!next && !!next.due_date && next.due_date < today;
   const paidShare = data.amount_lakhs ? Math.min(100, Math.round((data.collected_lakhs / data.amount_lakhs) * 100)) : 0;
   const stageIndex = data.handover_stages.indexOf(data.handover_status);
 
@@ -38,11 +47,23 @@ export default function BuyerPortal({ token }: { token: string }) {
         <div><p className="text-sm text-muted">Welcome, {data.buyer}</p><h1 className="font-display text-2xl leading-tight font-semibold">{data.project}</h1></div>
       </header>
 
+      {next && (
+        <section className={`relative overflow-hidden rounded-2xl p-5 text-white shadow-[var(--shadow-raise)] ${nextOverdue ? 'bg-danger-solid' : 'brand-grad'}`}>
+          <Skyline variant="light" className="hero-skyline" />
+          <div className="relative">
+            <p className="text-sm font-medium text-white/85">{nextOverdue ? 'Payment overdue' : 'Your next payment'}</p>
+            <p className="mt-1 text-3xl font-bold tabular-nums">{lakhs(next.amount_lakhs)}</p>
+            <p className="mt-0.5 text-sm text-white/90">{next.label}{next.due_date ? ` · due ${prettyDate(next.due_date)}` : ''}</p>
+          </div>
+        </section>
+      )}
+
       <section className="card rounded-xl border border-line bg-surface p-4">
         <p className="text-ink">Tower {data.tower}, Unit {data.unit}{data.configuration ? ` · ${data.configuration}` : ''}</p>
         <p className="text-sm text-muted">{data.location}{data.rera ? ` · MahaRERA ${data.rera}` : ''}</p>
         <div className="mt-3 flex justify-between text-sm"><span>Paid {lakhs(data.collected_lakhs)}</span><span className="text-muted">of {lakhs(data.amount_lakhs)}</span></div>
-        <div className="mt-1 h-2 rounded-full bg-surface-2" role="img" aria-label={`${paidShare}% paid`}><div className="h-full rounded-full bg-brand" style={{ width: `${paidShare}%` }} /></div>
+        <div className="mt-1.5"><Progress value={paidShare} tone="ok" label={`${paidShare}% paid`} /></div>
+        <p className="mt-1 text-xs text-muted">{paidShare}% paid</p>
       </section>
 
       <section className="card rounded-xl border border-line bg-surface p-4">
@@ -63,7 +84,7 @@ export default function BuyerPortal({ token }: { token: string }) {
         <ul className="mt-1 divide-y divide-line">
           {data.payments.map((p: any) => (
             <li key={p.label + p.due_date} className="flex items-center justify-between gap-3 py-2 text-sm">
-              <span><span className="block text-ink">{p.label}</span><span className="text-xs text-muted">{p.paid_at ? `Paid · Receipt ${p.receipt_number}` : `Due ${p.due_date}`}</span></span>
+              <span><span className="block text-ink">{p.label}</span><span className="text-xs text-muted">{p.paid_at ? `Paid · Receipt ${p.receipt_number}` : `Due ${prettyDate(p.due_date) || p.due_date}`}</span></span>
               <span className={p.paid_at ? 'font-medium text-emerald-700' : 'font-medium text-ink'}>{lakhs(p.amount_lakhs)}</span>
             </li>
           ))}

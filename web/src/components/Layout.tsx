@@ -1,6 +1,6 @@
 import {
   Check, Palette, Activity, AlarmClock, Award, BadgeCheck, Bell, Building2, CalendarCheck, CalendarDays, ChartColumn, FolderOpen, Handshake, Landmark, LayoutDashboard, LogOut, Megaphone, Menu, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, ReceiptIndianRupee, Route, Search, Settings, Sparkles, Sun, Users, UserCog, Wallet, WifiOff, X,
-  CalendarClock, Ellipsis, UserPlus, ArrowDown, ArrowUp, Pin, PinOff,
+  CalendarClock, Ellipsis, UserPlus, ArrowDown, ArrowUp, GripVertical, Pin, PinOff,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -17,7 +17,7 @@ import { Assistant, openAssistant } from './Assistant.tsx';
 import { BulletinBar } from './Bulletin.tsx';
 import { CommandPalette } from './Palette.tsx';
 import { MAX_PINS } from '../../../shared/pins.ts';
-import { Button, Card, ContextMenu, Empty, IconButton, Input, Logo, cx, useToast } from './ui.tsx';
+import { Button, Card, ContextMenu, Empty, IconButton, Input, Logo, Skyline, cx, useToast } from './ui.tsx';
 
 type NavGroup = 'Daily work' | 'Sales' | 'Growth' | 'Admin';
 /** `feature`: the Settings → Features switch this page belongs to. While it is off the page is hidden everywhere. */
@@ -250,29 +250,48 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
     '/followups': { n: overdue, cls: 'bg-danger-solid text-white', what: 'overdue' },
     '/inbox': { n: counts?.unread ?? 0, cls: 'bg-wa text-white', what: 'unread' },
     '/approvals': { n: can('approval.review') ? counts?.approvals ?? 0 : 0, cls: 'bg-warn-soft text-warn-ink', what: 'waiting' },
-    '/visits': { n: counts?.visits_today ?? 0, cls: 'bg-white/15 text-white', activeCls: 'bg-slate-900/10 text-slate-900', what: 'today' },
+    '/visits': { n: counts?.visits_today ?? 0, cls: 'bg-white/15 text-white', what: 'today' },
   };
   const groups = GROUPS.map((g) => [g, items.filter((i) => i.group === g)] as const).filter(([, list]) => list.length);
   const { pathname } = useLocation();
   const [menu, setMenu] = useState<{ item: NavItem; anchor: HTMLElement } | null>(null);
-  const [drag, setDrag] = useState<{ from: string; over: string } | null>(null);
+  // Touch-friendly reordering of the Pinned section: `dy` is how far the grabbed row has moved, `step` is the distance between two rows.
+  const [drag, setDrag] = useState<{ id: string; from: number; dy: number; step: number } | null>(null);
+  const dragStart = useRef<{ y: number; pointer: number } | null>(null);
+  const dragTarget = (d: { from: number; dy: number; step: number }) => Math.max(0, Math.min(pins.pinned.length - 1, d.from + Math.round(d.dy / d.step)));
+  const endDrag = (commitIt: boolean) => {
+    const d = drag;
+    dragStart.current = null;
+    setDrag(null);
+    if (!commitIt || !d) return;
+    const to = dragTarget(d);
+    if (to !== d.from) pins.reorder(pins.pinned[d.from], pins.pinned[to]);
+  };
   const hold = useRef<{ timer?: number; fired: boolean }>({ fired: false });
   const stopHold = () => { window.clearTimeout(hold.current.timer); };
-  /** One menu entry. In the Pinned section it can be dragged to a new place; everywhere it has a pin button, a right-click menu and a long-press menu. */
+  /** One menu entry. In the Pinned section it has a drag handle (mouse, pen or finger) and keyboard arrows to move it; everywhere it has a pin button, a right-click menu and a long-press menu. */
   const row = (item: NavItem, inPinned: boolean) => {
     const badge = badges[item.to]?.n ? badges[item.to] : null;
     const pinned = pins.ids.has(item.to);
     const current = item.to === '/' ? pathname === '/' : pathname === item.to || pathname.startsWith(`${item.to}/`);
     const openMenu = (anchor: HTMLElement) => setMenu({ item, anchor });
+    const at = inPinned ? pins.pinned.findIndex((p) => p.to === item.to) : -1;
+    const canDrag = inPinned && !collapsed && pins.pinned.length > 1;
+    // Only transform moves: the grabbed row follows the pointer, the rows it passes slide one step out of the way.
+    let shift = 0;
+    if (drag && at >= 0) {
+      const to = dragTarget(drag);
+      if (at === drag.from) shift = drag.dy;
+      else if (drag.from < to && at > drag.from && at <= to) shift = -drag.step;
+      else if (to < drag.from && at >= to && at < drag.from) shift = drag.step;
+    }
+    const grabbed = drag?.id === item.to;
     return (
       <div
         key={item.to}
-        className={cx('group/row relative select-none [-webkit-touch-callout:none]', inPinned && pins.fresh === item.to && 'pin-in', drag?.over === item.to && drag.from !== item.to && 'rounded-xl ring-2 ring-white/50')}
-        draggable={inPinned && !collapsed}
-        onDragStart={inPinned ? (e) => { e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', item.to); setDrag({ from: item.to, over: item.to }); } : undefined}
-        onDragOver={inPinned && drag ? (e) => { e.preventDefault(); if (drag.over !== item.to) setDrag({ ...drag, over: item.to }); } : undefined}
-        onDrop={inPinned && drag ? (e) => { e.preventDefault(); const from = pins.pinned.find((p) => p.to === drag.from); setDrag(null); if (from) pins.reorder(from, item); } : undefined}
-        onDragEnd={() => setDrag(null)}
+        data-pin-row={inPinned ? '' : undefined}
+        className={cx('group/row relative select-none [-webkit-touch-callout:none]', inPinned && pins.fresh === item.to && 'pin-in', drag && inPinned && !grabbed && 'transition-transform duration-150 motion-reduce:transition-none', grabbed && 'relative z-10 rounded-xl bg-[var(--nav-ring)] shadow-lg ring-1 ring-white/30')}
+        style={shift ? { transform: `translate3d(0, ${shift}px, 0)` } : undefined}
         onContextMenu={(e) => { e.preventDefault(); openMenu(e.currentTarget); }}
         onTouchStart={(e) => {
           if (e.touches.length !== 1) return;
@@ -298,13 +317,15 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
             cx(
               'group relative flex h-10 items-center rounded-xl text-sm transition-colors duration-150',
               collapsed ? 'justify-center' : 'gap-3 px-3',
-              isActive ? 'bg-white font-semibold text-slate-900 shadow-[0_6px_16px_-8px_rgb(0_0_0/0.6)]' : 'hover:bg-white/8 hover:text-white',
+              canDrag && 'pr-10 lg:pr-20',
+              isActive ? 'nav-active font-semibold' : 'hover:bg-white/8 hover:text-white',
             )
           }
         >
           {({ isActive }) => (
             <>
-              <span className={cx('relative shrink-0 transition-transform duration-150 group-hover:translate-x-0.5', isActive && 'text-[var(--brand-strong)] dark:text-[var(--banner-from)]')}>
+              {isActive && <span className="nav-bar" aria-hidden="true" />}
+              <span className="nav-icon relative shrink-0">
                 {item.icon}
                 {collapsed && badge && (item.to === '/followups' || item.to === '/inbox') && (
                   <span className={cx('absolute -top-1 -right-1.5 size-2.5 rounded-full ring-2 ring-[var(--nav-ring)]', item.to === '/inbox' ? 'bg-wa' : 'bg-danger-solid')} aria-hidden="true" />
@@ -317,6 +338,54 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
             </>
           )}
         </NavLink>
+        {canDrag && (
+          <button
+            type="button"
+            aria-label={`Move ${item.label}. Drag, or press the up and down arrow keys.`}
+            title="Drag to reorder"
+            // The handle owns the touch, so the menu does not scroll or open a long-press menu while it is held.
+            style={{ touchAction: 'none' }}
+            onTouchStart={(e) => e.stopPropagation()}
+            onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
+            onClick={(e) => e.preventDefault()}
+            onPointerDown={(e) => {
+              if (e.button !== 0 && e.pointerType === 'mouse') return;
+              const rows = e.currentTarget.closest('[data-pin-row]')?.parentElement?.querySelectorAll<HTMLElement>('[data-pin-row]');
+              if (!rows || rows.length < 2) return;
+              const step = rows[1].getBoundingClientRect().top - rows[0].getBoundingClientRect().top;
+              if (step <= 0) return;
+              e.preventDefault();
+              e.currentTarget.setPointerCapture(e.pointerId);
+              dragStart.current = { y: e.clientY, pointer: e.pointerId };
+              setDrag({ id: item.to, from: at, dy: 0, step });
+            }}
+            onPointerMove={(e) => {
+              const s = dragStart.current;
+              if (!s || s.pointer !== e.pointerId || !drag) return;
+              const last = pins.pinned.length - 1;
+              // Keep the row inside the Pinned list.
+              const dy = Math.max(-drag.from * drag.step, Math.min((last - drag.from) * drag.step, e.clientY - s.y));
+              setDrag({ ...drag, dy });
+            }}
+            onPointerUp={(e) => { if (dragStart.current?.pointer === e.pointerId) endDrag(true); }}
+            onPointerCancel={() => endDrag(false)}
+            onLostPointerCapture={() => { if (dragStart.current) endDrag(false); }}
+            onKeyDown={(e) => {
+              if (e.key !== 'ArrowUp' && e.key !== 'ArrowDown') return;
+              e.preventDefault();
+              pins.move(item, e.key === 'ArrowUp' ? -1 : 1);
+              // The row is redrawn in its new place; give the handle back its focus.
+              window.setTimeout(() => (document.querySelector(`[data-pin-handle="${CSS.escape(item.to)}"]`) as HTMLElement | null)?.focus(), 0);
+            }}
+            data-pin-handle={item.to}
+            className={cx(
+              'absolute top-0 right-0 flex size-10 touch-none items-center justify-center rounded-xl text-nav-muted hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none lg:right-10 lg:opacity-0 lg:group-hover/row:opacity-100 lg:focus-visible:opacity-100',
+              grabbed ? 'cursor-grabbing lg:opacity-100' : 'cursor-grab',
+            )}
+          >
+            <GripVertical size={16} aria-hidden="true" />
+          </button>
+        )}
         {!collapsed && (
           <button
             type="button"
@@ -325,7 +394,7 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
             title={pinned ? 'Unpin' : 'Pin to top'}
             className={cx(
               'absolute top-0 right-0 flex size-10 items-center justify-center rounded-xl opacity-0 transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none max-lg:hidden group-hover/row:opacity-100',
-              current ? 'text-slate-500 hover:bg-slate-900/10 hover:text-slate-900' : 'text-nav-muted hover:bg-white/10 hover:text-white',
+              current ? 'text-nav-ink hover:bg-white/10 hover:text-white' : 'text-nav-muted hover:bg-white/10 hover:text-white',
             )}
           >
             {pinned ? <PinOff size={15} /> : <Pin size={15} />}
@@ -368,8 +437,8 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
           </div>
         )}
         {pins.pinned.length > 0 && (
-          <div className="mb-3">
-            {!collapsed && <p className="px-3 pb-1.5 text-[10.5px] font-semibold tracking-[0.18em] text-nav-muted uppercase">Pinned</p>}
+          <div className={cx('mb-3', !collapsed && 'nav-tray p-1')}>
+            {!collapsed && <p className="flex items-center gap-1.5 px-2.5 pt-1 pb-1.5 text-[10.5px] font-semibold tracking-[0.18em] text-nav-muted uppercase"><Pin size={11} className="text-nav-accent" aria-hidden="true" />Pinned</p>}
             <div className="space-y-0.5">{pins.pinned.map((item) => row(item, true))}</div>
             {collapsed && <div className="mx-auto mt-3 h-px w-8 bg-white/10" aria-hidden="true" />}
           </div>
@@ -378,7 +447,7 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
           <div key={group} className={cx(gi > 0 && 'mt-3')}>
             {collapsed
               ? gi > 0 && <div className="mx-auto mb-3 h-px w-8 bg-white/10" aria-hidden="true" />
-              : <p className="px-3 pb-1.5 text-[10.5px] font-semibold tracking-[0.18em] text-nav-muted uppercase">{group}</p>}
+              : <p className="nav-sec px-3 pb-1.5 text-[10.5px] font-semibold tracking-[0.18em] text-nav-muted uppercase">{group}</p>}
             <div className="space-y-0.5">{list.map((item) => row(item, false))}</div>
           </div>
         ))}
@@ -395,9 +464,10 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
             ];
           })()} />
       )}
+      {!collapsed && <Skyline variant="light" sun={false} className="nav-skyline" />}
       <div className={cx('flex items-center border-t border-white/10 py-3', collapsed ? 'flex-col gap-2 px-2' : 'gap-2.5 px-3.5')}>
         <Link to="/account" onClick={onNavigate} className={cx('flex min-w-0 items-center gap-2.5 rounded-lg hover:opacity-85', !collapsed && 'flex-1')} aria-label="My Account" {...bind(`${user?.name ?? 'My Account'}${user ? ` · ${ROLE_LABELS[user.role]}` : ''}`)}>
-          <span className="flex size-9 shrink-0 items-center justify-center rounded-full bg-[var(--banner-from)] text-[13px] font-semibold text-white ring-2 ring-white/15">{initials(user?.name ?? '')}</span>
+          <span className="brand-grad flex size-9 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold text-white ring-2 ring-white/15 shadow-[0_6px_16px_-8px_var(--nav-glow)] dark:text-slate-950">{initials(user?.name ?? '')}</span>
           {!collapsed && (
             <span className="min-w-0">
               <span className="block truncate text-sm font-medium text-white">{user?.name}</span>
@@ -622,9 +692,9 @@ export function Layout() {
               : `You are offline. Showing saved data.${pending ? ` ${pending} update${pending > 1 ? 's' : ''} will send when you reconnect.` : ''}`}
           </p>
         )}
-        <header className="frost relative z-40 flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b border-line/70 px-2 pt-[env(safe-area-inset-top)] sm:gap-2 sm:px-3 lg:px-5">
+        <header className="frost topbar relative z-40 flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b border-line/70 px-2 pt-[env(safe-area-inset-top)] sm:gap-2 sm:px-3 lg:px-5">
           <IconButton label="Open menu" className="shrink-0 lg:hidden" onClick={() => setMenuOpen(true)}><Menu size={20} /></IconButton>
-          <span className="min-w-0 truncate font-display text-[17px] font-semibold whitespace-nowrap text-ink sm:hidden">{pageTitle(location.pathname)}</span>
+          <span className="min-w-0 truncate text-[17px] font-bold tracking-[-0.01em] whitespace-nowrap text-ink sm:hidden">{pageTitle(location.pathname)}</span>
           <form onSubmit={search} role="search" className="relative hidden max-w-md flex-1 sm:block">
             <Search size={16} className="absolute top-2.5 left-3 text-muted" />
             <Input aria-label="Search all leads" placeholder="Search leads  (Ctrl+K for everything)" className="h-9 bg-surface-2 pl-9" value={query} onChange={(e) => setQuery(e.target.value)} />
@@ -644,7 +714,7 @@ export function Layout() {
             <nav className="frost rounded-[1.4rem] p-1.5 shadow-[0_10px_30px_-12px_rgb(0_0_0/0.35)] ring-1 ring-line" aria-label="Quick">
               <div className="relative grid auto-cols-fr grid-flow-col">
                 {/* One pill slides between the tabs. It fades out on a page that is not a tab. */}
-                <span aria-hidden="true" className="seg-thumb absolute inset-y-0 left-0 rounded-2xl bg-brand shadow-sm"
+                <span aria-hidden="true" className="seg-thumb brand-grad absolute inset-y-0 left-0 rounded-2xl shadow-[0_8px_18px_-8px_var(--brand)]"
                   style={{ width: `${100 / (tabs.length + 1)}%`, transform: `translateX(${Math.max(0, tabIndex) * 100}%)`, opacity: tabIndex < 0 ? 0 : 1 }} />
                 {tabs.map((i, n) => (
                   <NavLink key={i.to} to={i.to} end={i.to === '/'} className={cx(

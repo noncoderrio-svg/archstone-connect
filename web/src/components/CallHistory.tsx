@@ -342,7 +342,7 @@ export function CallHistory({ leadId, numbersHidden }: { leadId: number; numbers
   if (!data) {
     return (
       <Card>
-        <CardHeader title="Call history" hint="Calls and recordings from the company phones" />
+        <CardHeader icon={<Phone size={16} />} tone="ok" title="Call history" hint="Calls and recordings from the company phones" />
         {error ? <div className="px-4 pb-4"><ErrorNote>{error}</ErrorNote></div> : <div className="px-4 pb-4"><Skeleton kind="list" rows={3} /></div>}
       </Card>
     );
@@ -373,7 +373,7 @@ export function CallHistory({ leadId, numbersHidden }: { leadId: number; numbers
   let lastDay = '';
   return (
     <Card>
-      <CardHeader title="Call history" hint={summary} action={counts.total ? (
+      <CardHeader icon={<Phone size={16} />} tone="ok" title="Call history" hint={summary} action={counts.total ? (
         <IconButton label={showFilters ? 'Hide filters' : 'Filter and search calls'} aria-expanded={showFilters} className={cx('relative size-9 shrink-0', (showFilters || activeFilters > 0) && 'bg-surface-2 text-ink')} onClick={() => setShowFilters(!showFilters)}>
           <SlidersHorizontal size={16} />
           {activeFilters > 0 && <span className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-brand text-[10px] font-semibold text-white dark:text-slate-950">{activeFilters}</span>}
@@ -420,7 +420,7 @@ export function CallHistory({ leadId, numbersHidden }: { leadId: number; numbers
       {error && <div className="px-4 pb-3"><ErrorNote>The call list could not be refreshed, so it may be out of date. {error}</ErrorNote></div>}
 
       {!counts.total ? (
-        <Empty title="No calls yet">Calls with this lead on a company phone appear here by themselves. If the phone records calls, the recording is added after the call.</Empty>
+        <Empty art="phone" title="No calls yet">Calls with this lead on a company phone appear here by themselves. If the phone records calls, the recording is added after the call.</Empty>
       ) : !rows.length ? (
         <div className="border-t border-line px-4 py-6 text-center">
           <p className="text-sm text-muted">No calls match {q.trim() ? 'this search' : 'these filters'}.</p>

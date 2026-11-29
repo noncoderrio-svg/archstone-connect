@@ -1,7 +1,7 @@
 import { CalendarDays, Check, ChevronDown, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { cx } from './ui.tsx';
+import { Button, cx } from './ui.tsx';
 
 // ---------- Dates ----------
 export const DATE_PRESETS: [string, string][] = [
@@ -134,12 +134,38 @@ function useDropdown() {
     setAlignRight((box.current?.getBoundingClientRect().left ?? 0) + 256 > window.innerWidth);
     setOpen((v) => !v);
   };
-  return { open, setOpen, toggle, box, alignRight };
+  // Arrow keys walk through the choices; Enter and Space pick the one in focus (they are real buttons and boxes).
+  const keys = (e: ReactKeyboardEvent) => {
+    if (!open || (e.key !== 'ArrowDown' && e.key !== 'ArrowUp')) return;
+    if ((e.target as HTMLElement).matches('input[type="date"], input[type="range"]')) return;
+    const items = Array.from(box.current?.querySelectorAll<HTMLElement>('[role="option"], label input[type="checkbox"]') ?? []);
+    if (!items.length) return;
+    e.preventDefault();
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === 'ArrowDown' ? (at + 1) % items.length : (at <= 0 ? items.length - 1 : at - 1);
+    items[next].focus();
+  };
+  return { open, setOpen, toggle, box, alignRight, keys };
+}
+
+/** Behind a phone sheet: a tap outside closes it. Not shown on wide screens, where the list floats. */
+function Scrim({ onClose }: { onClose: () => void }) {
+  return <div aria-hidden="true" onMouseDown={onClose} className="fade-in fixed inset-0 z-40 bg-black/40 sm:hidden" />;
+}
+
+/** The title and close button at the top of a phone sheet. */
+function SheetHead({ label, onClose }: { label: string; onClose: () => void }) {
+  return (
+    <div className="mb-1 flex items-center justify-between px-2 sm:hidden">
+      <span className="text-sm font-semibold text-ink">{label}</span>
+      <button type="button" aria-label={`Close ${label}`} onClick={onClose} className="grid size-10 place-items-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"><X size={18} /></button>
+    </div>
+  );
 }
 
 function PillButton({ label, value, active, open, onClick, onClear, icon }: { label: string; value?: string; active: boolean; open: boolean; onClick: () => void; onClear?: () => void; icon?: ReactNode }) {
   return (
-    <span className={cx('filter-pill inline-flex h-9 items-center rounded-lg border text-[13px] transition-colors', active ? 'border-accent bg-accent-soft text-accent-ink' : 'border-line bg-surface text-body hover:bg-surface-2')}>
+    <span className={cx('filter-pill inline-flex h-9 items-center rounded-lg border text-[13px] transition-colors max-sm:h-10', active ? 'border-accent bg-accent-soft text-accent-ink shadow-[0_6px_14px_-10px_var(--accent)]' : 'border-line bg-surface text-body hover:border-brand/40 hover:bg-surface-2')}>
       <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={onClick} className="flex h-full items-center gap-1.5 rounded-lg pr-1 pl-2.5 whitespace-nowrap">
         {icon}
         <span className={active ? 'opacity-80' : 'text-muted'}>{label}{value ? ':' : ''}</span>
@@ -147,14 +173,14 @@ function PillButton({ label, value, active, open, onClick, onClear, icon }: { la
         {!(active && onClear) && <ChevronDown size={14} className={cx('transition-transform', open && 'rotate-180')} />}
       </button>
       {active && onClear && (
-        <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="mr-1 flex size-6 items-center justify-center rounded-md hover:bg-black/8 dark:hover:bg-white/10"><X size={13} /></button>
+        <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="mr-1 flex size-6 items-center justify-center rounded-md hover:bg-black/8 max-sm:size-8 dark:hover:bg-white/10"><X size={13} /></button>
       )}
     </span>
   );
 }
 
 // On a phone, menus rise from the bottom like a sheet, within reach of the thumb and never cut off.
-const PANEL = 'fade-in absolute top-full z-30 mt-1.5 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-surface p-1.5 shadow-xl max-sm:fixed max-sm:inset-x-3 max-sm:top-auto max-sm:bottom-20 max-sm:z-50 max-sm:mt-0 max-sm:w-auto max-sm:max-w-none max-sm:rounded-2xl max-sm:p-2 max-sm:shadow-2xl';
+const PANEL = 'fade-in absolute top-full z-30 mt-1.5 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-surface p-1.5 shadow-xl max-sm:fixed max-sm:inset-x-3 max-sm:top-auto max-sm:bottom-[calc(var(--tabbar-h)+0.75rem)] max-sm:z-50 max-sm:mt-0 max-sm:w-auto max-sm:max-w-none max-sm:rounded-2xl max-sm:p-2 max-sm:shadow-2xl';
 
 /** One choice from a list. */
 export function FilterPill({ label, value, options, onChange, all = 'All', clearable = true }: { label: string; value: string; options: Option[]; onChange: (value: string) => void; all?: string; clearable?: boolean }) {
@@ -164,10 +190,12 @@ export function FilterPill({ label, value, options, onChange, all = 'All', clear
   const shown = options.filter((o) => o.label.toLowerCase().includes(find.toLowerCase()));
   const pick = (v: string) => { onChange(v); d.setOpen(false); setFind(''); };
   return (
-    <div ref={d.box} className="relative">
+    <div ref={d.box} onKeyDown={d.keys} className="relative">
       <PillButton label={label} value={chosen?.label ?? (clearable ? all : undefined)} active={clearable && Boolean(value)} open={d.open} onClick={d.toggle} onClear={clearable ? () => onChange('') : undefined} />
+      {d.open && <Scrim onClose={() => d.setOpen(false)} />}
       {d.open && (
         <div role="listbox" aria-label={label} className={cx(PANEL, d.alignRight ? 'right-0' : 'left-0')}>
+          <SheetHead label={label} onClose={() => d.setOpen(false)} />
           {options.length > 8 && <input autoFocus aria-label={`Find ${label}`} placeholder="Find…" value={find} onChange={(e) => setFind(e.target.value)} className="mb-1 h-8 w-full rounded-md border border-line bg-surface px-2 text-[13px] text-ink focus:border-brand focus:outline-none" />}
           <div className="scroll-thin max-h-64 overflow-y-auto">
             {clearable && <Choice selected={!value} onClick={() => pick('')}>{all}</Choice>}
@@ -199,18 +227,20 @@ export function MultiPill({ label, value, options, onChange, all = 'All' }: { la
   const flip = (v: string) => setDraft((x) => (x.includes(v) ? x.filter((i) => i !== v) : [...x, v]));
   const text = applied.length === 1 ? options.find((o) => o.value === applied[0])?.label : applied.length ? `${applied.length} selected` : all;
   return (
-    <div ref={d.box} className="relative">
+    <div ref={d.box} onKeyDown={d.keys} className="relative">
       <PillButton label={label} value={text} active={applied.length > 0} open={d.open} onClick={d.toggle} onClear={() => onChange('')} />
+      {d.open && <Scrim onClose={() => d.setOpen(false)} />}
       {d.open && (
         <div aria-label={label} className={cx(PANEL, d.alignRight ? 'right-0' : 'left-0')}>
+          <SheetHead label={label} onClose={() => d.setOpen(false)} />
           {options.map((o) => (
             <label key={o.value} className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-[13px] text-body hover:bg-surface-2 max-sm:min-h-11 max-sm:text-sm">
               <input type="checkbox" className="accent-[var(--brand)]" checked={draft.includes(o.value)} onChange={() => flip(o.value)} />{o.label}
             </label>
           ))}
           <div className="mt-1 flex justify-between border-t border-line px-1 pt-1.5">
-            <button type="button" className="h-7 px-2 text-[13px] text-muted hover:text-ink" onClick={() => setDraft([])}>Clear</button>
-            <button type="button" className="h-7 rounded-md bg-brand px-3 text-[13px] font-medium text-white dark:text-slate-950" onClick={() => { onChange(draft.join(',')); d.setOpen(false); }}>Apply</button>
+            <Button size="sm" variant="ghost" onClick={() => setDraft([])}>Clear</Button>
+            <Button size="sm" variant="primary" onClick={() => { onChange(draft.join(',')); d.setOpen(false); }}>Apply</Button>
           </div>
         </div>
       )}
@@ -228,19 +258,21 @@ export function DatePill({ label = 'Date', preset, from, to, onChange, extra = [
   const value = preset === 'custom' ? `${short(from)} to ${short(to)}` : presets.find(([k]) => k === preset)?.[1] ?? 'All time';
   const pick = (k: string) => { onChange(k, '', ''); d.setOpen(false); };
   return (
-    <div ref={d.box} className="relative">
+    <div ref={d.box} onKeyDown={d.keys} className="relative">
       <PillButton label={label} value={value} active={Boolean(preset)} open={d.open} onClick={d.toggle} onClear={() => onChange('', '', '')} icon={<CalendarDays size={14} />} />
+      {d.open && <Scrim onClose={() => d.setOpen(false)} />}
       {d.open && (
         <div role="listbox" aria-label={label} className={cx(PANEL, d.alignRight ? 'right-0' : 'left-0')}>
+          <SheetHead label={label} onClose={() => d.setOpen(false)} />
           <Choice selected={!preset} onClick={() => pick('')}>All time</Choice>
           {presets.map(([k, text]) => <Choice key={k} selected={preset === k} onClick={() => pick(k)}>{text}</Choice>)}
           <div className="mt-1 space-y-1.5 border-t border-line px-1 pt-2">
             <p className="text-xs font-medium text-muted">Custom range</p>
             <div className="grid grid-cols-2 gap-1.5">
-              <input type="date" aria-label="From date" value={range.from} max={range.to || undefined} onChange={(e) => setRange({ ...range, from: e.target.value })} className="h-8 min-w-0 rounded-md border border-line bg-surface px-1 text-xs text-ink" />
-              <input type="date" aria-label="To date" value={range.to} min={range.from || undefined} onChange={(e) => setRange({ ...range, to: e.target.value })} className="h-8 min-w-0 rounded-md border border-line bg-surface px-1 text-xs text-ink" />
+              <input type="date" aria-label="From date" value={range.from} max={range.to || undefined} onChange={(e) => setRange({ ...range, from: e.target.value })} className="h-8 min-w-0 rounded-md border border-line bg-surface px-1 text-xs text-ink max-sm:h-10" />
+              <input type="date" aria-label="To date" value={range.to} min={range.from || undefined} onChange={(e) => setRange({ ...range, to: e.target.value })} className="h-8 min-w-0 rounded-md border border-line bg-surface px-1 text-xs text-ink max-sm:h-10" />
             </div>
-            <button type="button" disabled={!range.from && !range.to} onClick={() => { onChange('custom', range.from, range.to); d.setOpen(false); }} className="h-7 w-full rounded-md bg-brand text-[13px] font-medium text-white disabled:opacity-50 dark:text-slate-950">Apply range</button>
+            <Button size="sm" variant="primary" className="w-full" disabled={!range.from && !range.to} onClick={() => { onChange('custom', range.from, range.to); d.setOpen(false); }}>Apply range</Button>
           </div>
         </div>
       )}
@@ -254,14 +286,16 @@ export function RangePill({ label, value, min, max, step, format, onChange }: { 
   const [draft, setDraft] = useState(Number(value) || max);
   useEffect(() => { if (d.open) setDraft(Number(value) || max); }, [d.open]);
   return (
-    <div ref={d.box} className="relative">
+    <div ref={d.box} onKeyDown={d.keys} className="relative">
       <PillButton label={label} value={value ? format(Number(value)) : 'Any'} active={Boolean(value)} open={d.open} onClick={d.toggle} onClear={() => onChange('')} />
+      {d.open && <Scrim onClose={() => d.setOpen(false)} />}
       {d.open && (
         <div className={cx(PANEL, 'p-3', d.alignRight ? 'right-0' : 'left-0')}>
+          <SheetHead label={label} onClose={() => d.setOpen(false)} />
           <p className="text-center text-sm font-semibold text-ink tabular-nums">Up to {format(draft)}</p>
           <input type="range" aria-label={label} min={min} max={max} step={step} value={draft} onChange={(e) => setDraft(Number(e.target.value))} className="mt-2 w-full accent-[var(--accent)]" />
           <div className="flex justify-between text-xs text-muted tabular-nums"><span>{format(min)}</span><span>{format(max)}</span></div>
-          <button type="button" className="mt-2 h-8 w-full rounded-md bg-brand text-[13px] font-medium text-white dark:text-slate-950" onClick={() => { onChange(draft >= max ? '' : String(draft)); d.setOpen(false); }}>Apply</button>
+          <Button size="sm" variant="primary" className="mt-2 w-full" onClick={() => { onChange(draft >= max ? '' : String(draft)); d.setOpen(false); }}>Apply</Button>
         </div>
       )}
     </div>
@@ -278,9 +312,9 @@ export function SearchBox({ value, onChange, placeholder = 'Search', label }: { 
   }, [text]);
   return (
     <div className="relative min-w-0 flex-1 max-sm:basis-40 sm:min-w-44 sm:max-w-64">
-      <Search size={15} className="absolute top-2.5 left-2.5 text-muted" />
-      <input aria-label={label ?? placeholder} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} className="h-9 w-full rounded-lg border border-line bg-surface pr-8 pl-8 text-[13px] text-ink placeholder:truncate placeholder:text-muted focus:border-brand focus:outline-none" />
-      {text && <button type="button" aria-label="Clear search" onClick={() => { setText(''); onChange(''); }} className="absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-md text-muted hover:text-ink"><X size={13} /></button>}
+      <Search size={15} className="absolute top-2.5 left-2.5 text-muted max-sm:top-3" />
+      <input aria-label={label ?? placeholder} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} className="h-9 w-full rounded-lg border border-line bg-surface pr-8 pl-8 text-[13px] text-ink placeholder:truncate placeholder:text-muted focus:border-brand focus:ring-2 focus:ring-brand/15 focus:outline-none max-sm:h-10" />
+      {text && <button type="button" aria-label="Clear search" onClick={() => { setText(''); onChange(''); }} className="absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-md text-muted hover:text-ink max-sm:top-1 max-sm:size-8"><X size={13} /></button>}
     </div>
   );
 }
@@ -294,16 +328,16 @@ export function FilterBar({ search, children, activeCount = 0, onClear, shown, t
       {children && (
         <>
           {/* On a phone the pills stay folded away, so the list is still visible. */}
-          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cx('flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[13px] sm:hidden', activeCount ? 'border-accent bg-accent-soft font-medium text-accent-ink' : 'border-line text-body')}>
+          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cx('flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[13px] max-sm:h-10 sm:hidden', activeCount ? 'border-accent bg-accent-soft font-medium text-accent-ink' : 'border-line text-body')}>
             <SlidersHorizontal size={14} />Filters{activeCount ? ` (${activeCount})` : ''}
           </button>
           <div className={cx('contents', !open && 'max-sm:hidden')}>{children}</div>
         </>
       )}
       <span className="ml-auto flex items-center gap-2 empty:hidden">
-        {shown != null && <span className="text-[13px] whitespace-nowrap text-muted tabular-nums max-sm:hidden" aria-live="polite">{total != null && total !== shown ? `${shown} of ${total}` : shown}{noun ? ` ${noun}` : ''}</span>}
+        {shown != null && <span className="text-[13px] whitespace-nowrap text-muted tabular-nums" aria-live="polite">{total != null && total !== shown ? `${shown} of ${total}` : shown}{noun ? ` ${noun}` : ''}</span>}
         {activeCount > 0 && onClear && (
-          <button type="button" onClick={onClear} className="flex h-9 items-center gap-1 rounded-lg px-2 text-[13px] font-medium text-accent-ink hover:bg-accent-soft"><RotateCcw size={13} />Reset</button>
+          <button type="button" onClick={onClear} className="press flex h-9 items-center gap-1 rounded-lg px-2 text-[13px] font-medium text-accent-ink hover:bg-accent-soft max-sm:h-10"><RotateCcw size={13} />Reset</button>
         )}
         {trailing}
       </span>
@@ -313,13 +347,24 @@ export function FilterBar({ search, children, activeCount = 0, onClear, shown, t
 
 /** Stage or status tabs with counts. */
 export function CountTabs({ tabs, value, onChange, label }: { tabs: Option[]; value: string; onChange: (value: string) => void; label: string }) {
+  const anyOn = tabs.some((t) => t.value === value);
+  // One tab is in the Tab order; the arrow keys, Home and End move between the others.
+  const keys = (e: ReactKeyboardEvent<HTMLDivElement>) => {
+    if (!['ArrowRight', 'ArrowLeft', 'Home', 'End'].includes(e.key)) return;
+    const all = Array.from(e.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]'));
+    if (!all.length) return;
+    const at = all.indexOf(document.activeElement as HTMLElement);
+    const next = e.key === 'Home' ? 0 : e.key === 'End' ? all.length - 1 : e.key === 'ArrowRight' ? (at + 1) % all.length : (at <= 0 ? all.length - 1 : at - 1);
+    e.preventDefault();
+    all[next].focus();
+  };
   return (
-    <div role="tablist" aria-label={label} className="scroll-thin mb-3 flex gap-1.5 overflow-x-auto pb-1">
-      {tabs.map((t) => {
+    <div role="tablist" aria-label={label} onKeyDown={keys} className="scroll-thin mb-3 flex gap-1.5 overflow-x-auto pb-1">
+      {tabs.map((t, i) => {
         const on = t.value === value;
         return (
-          <button key={t.value} type="button" role="tab" aria-selected={on} onClick={() => onChange(t.value)}
-            className={cx('flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[13px] whitespace-nowrap transition-colors max-sm:h-9', on ? 'border-brand bg-brand font-medium text-white dark:text-slate-950' : 'border-line bg-surface text-body hover:bg-surface-2')}>
+          <button key={t.value} type="button" role="tab" aria-selected={on} tabIndex={on || (!anyOn && i === 0) ? 0 : -1} onClick={() => onChange(t.value)}
+            className={cx('press flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[13px] whitespace-nowrap transition-colors max-sm:h-10', on ? 'brand-grad border-transparent font-semibold text-white shadow-[0_6px_14px_-8px_var(--brand)] dark:text-slate-950' : 'border-line bg-surface text-body hover:border-brand/40 hover:bg-surface-2')}>
             {t.label}
             {t.count != null && <span className={cx('rounded-full px-1.5 text-[11px] tabular-nums', on ? 'bg-white/25' : 'bg-surface-2 text-muted')}>{t.count}</span>}
           </button>

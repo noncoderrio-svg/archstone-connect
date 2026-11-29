@@ -1,8 +1,8 @@
-import { Bot, Check, CircleAlert, Play, Plus, RefreshCw, Send, ShieldCheck, Trash2, X } from 'lucide-react';
+import { Bot, Check, CircleAlert, Eye, IndianRupee, Play, Plus, RefreshCw, Send, ShieldCheck, Sparkles, Target, Trash2, UserCheck, Users, Wallet, X } from 'lucide-react';
 import { useState, type FormEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, CardHeader, Empty, ErrorNote, Input, Modal, Notice, PageHeader, SelectField, Spinner, Stat, TextField, TextareaField, cx, useAction } from '../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconChip, Input, Modal, Notice, PageHeader, SelectField, Spinner, Stat, Tabs, TextField, TextareaField, useAction } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { ago, dateTime, inr } from '../lib/format.ts';
 
@@ -14,6 +14,8 @@ const BRAIN: Record<string, string> = { claude: 'Claude', gemini: 'Gemini', simu
 const KIND: Record<string, string> = { create_paused: 'Create in Meta, paused', activate: 'Switch campaign on', pause: 'Pause campaign', budget: 'Change budget', advice: 'Suggestion' };
 const STATUS_TONE: Record<string, 'green' | 'amber' | 'red' | 'neutral' | 'brand'> = { planned: 'green', planning: 'brand', blocked: 'red', failed: 'red', draft: 'neutral', pending: 'amber', done: 'green', rejected: 'neutral', running: 'brand', live: 'green', paused: 'amber', in_meta_paused: 'amber' };
 const label = (s: string) => ({ in_meta_paused: 'In Meta, paused' } as Record<string, string>)[s] ?? s[0].toUpperCase() + s.slice(1).replace(/_/g, ' ');
+
+const AGENT_TONES = ['brand', 'info', 'violet', 'gold'] as const;
 
 const Bullets = ({ items }: { items?: string[] }) => (items?.length ? <ul className="list-disc space-y-0.5 pl-5">{items.map((x, i) => <li key={i}>{x}</li>)}</ul> : <p className="text-muted">None.</p>);
 const Block = ({ title, children }: { title: string; children: ReactNode }) => <div><p className="mb-0.5 text-[13px] font-medium text-muted">{title}</p><div className="text-sm">{children}</div></div>;
@@ -29,23 +31,23 @@ function Team() {
   if (error) return <ErrorNote>{error}</ErrorNote>;
   if (!data) return <Spinner />;
   const c = data.connections;
-  const line = (ok: boolean, name: string, off: string) => <li className="flex items-center gap-2">{ok ? <Check size={15} className="text-emerald-600" /> : <CircleAlert size={15} className="text-amber-600" />}<span className="font-medium text-ink">{name}</span><span className="text-muted">{ok ? 'Connected' : off}</span></li>;
+  const line = (ok: boolean, name: string, off: string) => <li className="flex items-center gap-2">{ok ? <Check size={15} className="text-ok" /> : <CircleAlert size={15} className="text-warn" />}<span className="font-medium text-ink">{name}</span><span className="text-muted">{ok ? 'Connected' : off}</span></li>;
   return (
     <div className="space-y-4">
       {!c.claude && !c.gemini && <Notice>No AI key is connected, so the team shows sample answers marked “Simulated”. Add a Claude or Gemini key in Settings, Integrations to get real work.</Notice>}
       <Card className="p-4">
         <form className="flex gap-2" onSubmit={async (e: FormEvent) => { e.preventDefault(); const r = await askAction.run(() => api.post('/marketing/ask', { question })); if (r) setAnswer(r); }}>
           <Input aria-label="Ask the Marketing Director" placeholder="Ask the Marketing Director, e.g. Which campaign is wasting money?" value={question} onChange={(e) => setQuestion(e.target.value)} />
-          <Button type="submit" variant="primary" busy={askAction.busy} disabled={question.trim().length < 5}><Send size={15} />Ask</Button>
+          <Button type="submit" variant="primary" busy={askAction.busy} disabled={question.trim().length < 5}><Sparkles size={15} />Ask</Button>
         </form>
         {answer && <div className="mt-3 text-sm"><p className="whitespace-pre-line">{answer.answer}</p>{!!answer.missing.length && <p className="mt-1 text-muted">Missing: {answer.missing.join('; ')}</p>}</div>}
       </Card>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
         {data.agents.map((a: any, i: number) => (
-          <Card key={a.key} className="p-4">
+          <Card key={a.key} className="p-4" tone={a.uses === 'none' ? 'danger' : a.uses === 'simulated' ? 'warn' : AGENT_TONES[i % AGENT_TONES.length]}>
             <div className="flex items-start justify-between gap-2">
               <p className="font-medium text-ink"><span className="mr-1.5 text-muted">{i + 1}.</span>{a.name}</p>
-              <Bot size={17} className="shrink-0 text-muted" />
+              <IconChip icon={<Bot size={16} />} tone={a.uses === 'none' ? 'danger' : a.uses === 'simulated' ? 'warn' : AGENT_TONES[i % AGENT_TONES.length]} size="sm" />
             </div>
             <p className="mt-1 min-h-[3.75rem] text-[13px] text-body">{a.job}</p>
             <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -57,7 +59,7 @@ function Team() {
         ))}
       </div>
       <Card>
-        <CardHeader title="What is connected" hint="Set these up in Settings, Integrations" action={c.meta_ads ? <Button size="sm" busy={checkAction.busy} onClick={async () => { const r = await checkAction.run(() => api.post('/marketing/check-meta')); if (r) setCheck(r); void reload(); }}><ShieldCheck size={15} />Test Meta safely</Button> : undefined} />
+        <CardHeader tone="info" icon={<ShieldCheck size={16} />} title="What is connected" hint="Set these up in Settings, Integrations" action={c.meta_ads ? <Button size="sm" busy={checkAction.busy} onClick={async () => { const r = await checkAction.run(() => api.post('/marketing/check-meta')); if (r) setCheck(r); void reload(); }}><ShieldCheck size={15} />Test Meta safely</Button> : undefined} />
         <ul className="space-y-1.5 px-4 pb-4 text-sm">
           {line(c.claude, 'Claude', 'Optional. Plans and writes.')}
           {line(c.gemini, 'Gemini', 'Researches and analyses.')}
@@ -206,15 +208,15 @@ function Briefs() {
   return (
     <Card>
       <CardHeader title="Campaign briefs" hint="Give the team a project, a goal and a budget" action={<Button variant="primary" size="sm" onClick={() => setAdding(true)}><Plus size={15} />New brief</Button>} />
-      {!data.briefs.length ? <Empty title="No briefs yet">Write one, and the team returns a strategy, audience, campaign structure and ads for your review.</Empty> : (
+      {!data.briefs.length ? <Empty art="files" title="No briefs yet" action={{ label: 'New brief', onClick: () => setAdding(true) }}>Write one, and the team returns a strategy, audience, campaign structure and ads for your review.</Empty> : (
         <ul className="divide-y divide-line">{data.briefs.map((b: any) => (
           <li key={b.id} className="flex items-center gap-3 px-4 py-3">
-            <button className="min-w-0 flex-1 text-left" onClick={() => show(b.id)}>
+            <button className="press min-h-11 min-w-0 flex-1 text-left" onClick={() => show(b.id)}>
               <p className="truncate font-medium text-ink">{b.title}</p>
               <p className="truncate text-[13px] text-muted">{b.project} · {inr(b.budget_inr)} over {b.days} days · {ago(b.created_at)}</p>
             </button>
             <Badge tone={STATUS_TONE[b.status]}>{b.status === 'planning' ? b.stage || 'Working' : label(b.status)}</Badge>
-            <button aria-label={`Delete ${b.title}`} className="text-muted hover:text-red-700" onClick={async () => { if (confirm(`Delete the brief “${b.title}”?`)) { await run(() => api.del(`/marketing/briefs/${b.id}`), 'Brief deleted'); void reload(); } }}><Trash2 size={16} /></button>
+            <button aria-label={`Delete ${b.title}`} className="grid size-10 shrink-0 place-items-center rounded-xl text-muted hover:bg-surface-2 hover:text-danger" onClick={async () => { if (confirm(`Delete the brief “${b.title}”?`)) { await run(() => api.del(`/marketing/briefs/${b.id}`), 'Brief deleted'); void reload(); } }}><Trash2 size={16} /></button>
           </li>
         ))}</ul>
       )}
@@ -239,8 +241,8 @@ function Approvals() {
   return (
     <div className="space-y-4">
       <Card>
-        <CardHeader title="Waiting for you" hint="The team cannot spend money or change a campaign without an approval here" />
-        {!waiting.length ? <Empty title="Nothing is waiting" /> : <ul className="divide-y divide-line">{waiting.map((a: any) => (
+        <CardHeader tone="warn" icon={<UserCheck size={16} />} title="Waiting for you" hint="The team cannot spend money or change a campaign without an approval here" />
+        {!waiting.length ? <Empty art="done" title="Nothing is waiting" /> : <ul className="divide-y divide-line">{waiting.map((a: any) => (
           <li key={a.id} className="space-y-1 px-4 py-3 text-sm">
             <div className="flex flex-wrap items-center gap-2"><Badge tone={a.kind === 'activate' || a.kind === 'budget' ? 'red' : 'amber'}>{KIND[a.kind]}</Badge><span className="font-medium text-ink">{a.campaign}</span><span className="text-xs text-muted">from {a.source === 'person' ? 'a team member' : `the ${a.source} agent`} · {ago(a.created_at)}</span></div>
             {row('Action', a.reason)}{row('Data', a.payload.data)}{row('Expected result', a.payload.expected)}{row('Risk', a.payload.risk)}{row('Cost', a.payload.cost)}
@@ -286,8 +288,8 @@ function Results() {
         <Button variant="primary" busy={reviewing.busy} disabled={!data.campaigns.length} onClick={async () => { const r = await reviewing.run(() => api.post('/marketing/review', { days: Number(days) })); if (r) setFound(r); }}><Bot size={15} />Ask the team to review</Button>
       </div>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
-        <Stat label="Spend" value={inr(t.spend)} /><Stat label="Leads" value={t.leads} /><Stat label="Cost per lead" value={inr(t.cpl)} />
-        <Stat label="Qualified leads" value={t.qualified} hint="From your CRM" /><Stat label="Cost per qualified lead" value={inr(t.cost_per_qualified)} />
+        <Stat label="Spend" value={inr(t.spend)} icon={<Wallet size={18} />} tone="gold" /><Stat label="Leads" value={t.leads} icon={<Users size={18} />} tone="brand" /><Stat label="Cost per lead" value={inr(t.cpl)} icon={<IndianRupee size={18} />} tone="info" />
+        <Stat label="Qualified leads" value={t.qualified} icon={<UserCheck size={18} />} tone="ok" hint="From your CRM" /><Stat label="Cost per qualified lead" value={inr(t.cost_per_qualified)} icon={<Target size={18} />} tone="violet" />
       </div>
       {found && <Card><CardHeader title="Performance Analyst" hint={`${found.proposed} suggestion${found.proposed === 1 ? '' : 's'} added to Approvals`} action={found.simulated ? <Simulated /> : undefined} />
         <div className="space-y-2 px-4 pb-4 text-sm"><p className="font-medium text-ink">{found.analysis.headline}</p>
@@ -296,7 +298,7 @@ function Results() {
           <Block title="Observations"><Bullets items={found.analysis.observations} /></Block></div></Card>}
       <Card>
         <CardHeader title="Campaigns" hint="Meta figures beside what your sales team made of the leads" />
-        {!data.campaigns.length ? <Empty title="No results yet">Choose “Update results” to fetch them from Meta.</Empty> : (
+        {!data.campaigns.length ? <Empty art="chart" title="No results yet">Choose “Update results” to fetch them from Meta.</Empty> : (
           <div className="overflow-x-auto pb-1"><table className="w-full min-w-[60rem] text-sm">
             <thead><tr className="border-b border-line text-left text-[13px] text-muted"><th className="px-4 py-2 font-medium">Campaign</th>{['Spend', 'CPM', 'CTR', 'CPC', 'Leads', 'CPL', 'Qualified', 'Visits', 'Booked', 'Per qualified', 'Per booking'].map((h) => <th key={h} className="px-3 py-2 text-right font-medium">{h}</th>)}</tr></thead>
             <tbody className="divide-y divide-line">{data.campaigns.map((c: any) => (
@@ -309,7 +311,7 @@ function Results() {
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-5">
         <Stat label="Hot leads, no follow-up" value={data.pipeline.hot_waiting} tone={data.pipeline.hot_waiting ? 'alert' : undefined} />
         <Stat label="Overdue follow-ups" value={data.pipeline.overdue_followups} tone={data.pipeline.overdue_followups ? 'alert' : undefined} />
-        <Stat label="Unassigned leads" value={data.pipeline.unassigned} /><Stat label="Waiting for first call" value={data.pipeline.awaiting_first_response} /><Stat label="Site visits, next 7 days" value={data.pipeline.visits_next_7_days} />
+        <Stat label="Unassigned leads" value={data.pipeline.unassigned} icon={<Users size={18} />} tone="warn" /><Stat label="Waiting for first call" value={data.pipeline.awaiting_first_response} icon={<Eye size={18} />} tone="info" /><Stat label="Site visits, next 7 days" value={data.pipeline.visits_next_7_days} icon={<Target size={18} />} tone="ok" />
       </div>
     </div>
   );
@@ -324,7 +326,7 @@ function Reports() {
   return (
     <div className="space-y-4">
       <div className="flex flex-wrap gap-2">{(['daily', 'weekly', 'monthly'] as const).map((p) => <Button key={p} busy={busy} onClick={() => run(() => api.post('/marketing/reports', { period: p }), 'Report ready')}><Plus size={15} />{label(p)} report</Button>)}</div>
-      {!data.reports.length && <Card><Empty title="No reports yet">With Meta connected, the daily report is written each morning at 9, the weekly one on Monday and the monthly one on the 1st.</Empty></Card>}
+      {!data.reports.length && <Card><Empty art="chart" title="No reports yet">With Meta connected, the daily report is written each morning at 9, the weekly one on Monday and the monthly one on the 1st.</Empty></Card>}
       {data.reports.map((r: any) => (
         <Card key={r.id}>
           <CardHeader title={r.data.title} hint={`${r.from_day} to ${r.to_day} · ${dateTime(r.created_at)}`} action={r.simulated ? <Simulated /> : undefined} />
@@ -374,14 +376,10 @@ export default function Marketing() {
   const { data } = useApi('/marketing/team', ['marketing']);
   return (
     <Page>
-      <PageHeader title="Marketing AI" subtitle="Eight agents plan, write, analyse and report. You approve anything that reaches Meta or spends money." />
-      <div className="scroll-thin mb-4 flex gap-1 overflow-x-auto border-b border-line" role="tablist">
-        {TABS.map(([key, name]) => (
-          <button key={key} role="tab" aria-selected={tab === key} onClick={() => setParams(key === 'team' ? {} : { tab: key })}
-            className={cx('-mb-px border-b-2 px-3 py-2 text-sm font-medium whitespace-nowrap', tab === key ? 'border-brand text-ink' : 'border-transparent text-muted hover:text-ink')}>
-            {name}{key === 'approvals' && !!data?.pending && <span className="ml-1.5 rounded-full bg-red-600 px-1.5 py-0.5 text-[11px] text-white">{data.pending}</span>}
-          </button>
-        ))}
+      <PageHeader band icon={<Sparkles size={22} />} title="Marketing AI" subtitle="Eight agents plan, write, analyse and report. You approve anything that reaches Meta or spends money." />
+      <div className="mb-4">
+        <Tabs label="Marketing sections" value={tab} onChange={(key) => setParams(key === 'team' ? {} : { tab: key })}
+          tabs={TABS.map(([key, name]) => ({ value: key, label: name, count: key === 'approvals' && data?.pending ? data.pending : undefined, alert: key === 'approvals' && !!data?.pending }))} />
       </div>
       {tab === 'team' && <Team />}{tab === 'briefs' && <Briefs />}{tab === 'approvals' && <Approvals />}{tab === 'results' && <Results />}{tab === 'reports' && <Reports />}{tab === 'knowledge' && <Knowledge />}
     </Page>

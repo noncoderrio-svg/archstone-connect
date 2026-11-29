@@ -1,11 +1,11 @@
-import { Plus, Printer, Trash2 } from 'lucide-react';
+import { BookmarkCheck, IndianRupee, Plus, Printer, Trash2, TriangleAlert, Wallet } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { COMPANY, HANDOVER_STAGES } from '../../../shared/domain.ts';
 import { ConfirmErase, EraseBooking, EraseButton } from '../components/Erase.tsx';
 import { DatePill, FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, toOptions, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, IconButton, Input, Logo, Modal, Notice, PageHeader, SelectField, Spinner, Stat, TextField, cx, useAction, useToast } from '../components/ui.tsx';
+import { Avatar, Badge, Button, Card, Empty, ErrorNote, IconButton, Input, Logo, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, TextField, cx, useAction, useToast } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, fullRupees, isOverdue, lakhs } from '../lib/format.ts';
@@ -216,12 +216,12 @@ export default function Bookings() {
   const overdue = active.filter((b: any) => b.overdue > 0).length;
   return (
     <Page>
-      <PageHeader title="Bookings" subtitle={pay ? 'Payment schedules, receipts and handover' : 'Bookings and handover'} />
+      <PageHeader band icon={<BookmarkCheck size={22} />} title="Bookings" subtitle={pay ? 'Payment schedules, receipts and handover' : 'Bookings and handover'} />
       <div className={cx('mb-4 grid grid-cols-2 gap-3', pay && 'lg:grid-cols-4')}>
-        <Stat label="Active bookings" value={active.length} />
-        <Stat label="Booking value" value={lakhs(value)} />
-        {pay && <Stat label="Collected" value={lakhs(collected)} />}
-        {pay && <Stat label="With overdue payments" value={overdue} tone={overdue ? 'alert' : undefined} />}
+        <Stat label="Active bookings" value={active.length} tone="info" icon={<BookmarkCheck size={16} />} />
+        <Stat label="Booking value" value={lakhs(value)} tone="brand" icon={<IndianRupee size={16} />} />
+        {pay && <Stat label="Collected" value={lakhs(collected)} tone="ok" icon={<Wallet size={16} />} hint={value > 0 ? `${Math.round((collected / value) * 100)}% collected` : undefined} />}
+        {pay && <Stat label="With overdue payments" value={overdue} tone={overdue ? 'alert' : 'muted'} icon={<TriangleAlert size={16} />} />}
       </div>
       <FilterBar search={<SearchBox placeholder="Search customer, project or unit" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={rows.length} total={data.bookings.length} noun="bookings">
         <DatePill label="Booked" preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => set({ date, from, to })} />
@@ -232,12 +232,13 @@ export default function Bookings() {
         <FilterPill label="Sort" value={f.sort} options={[{ value: '', label: 'Newest first' }, { value: 'value', label: 'Highest value' }, { value: 'balance', label: 'Largest balance' }]} onChange={(sort) => set({ sort })} clearable={false} />
       </FilterBar>
       <Card>
-        {!data.bookings.length && <Empty title="No bookings yet">An approved booking request appears here.</Empty>}
-        {!!data.bookings.length && !rows.length && <Empty title="No bookings match">Try clearing a filter.</Empty>}
+        {!data.bookings.length && <Empty art="keys" title="No bookings yet">An approved booking request appears here.</Empty>}
+        {!!data.bookings.length && !rows.length && <Empty art="keys" title="No bookings match">Try clearing a filter.</Empty>}
         <ul className="divide-y divide-line">
           {rows.map((b: any) => (
             <li key={b.id}>
-              <button onClick={() => setOpen(b.id)} className="flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left hover:bg-surface-2">
+              <button onClick={() => setOpen(b.id)} className="press flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-brand-soft/40">
+                <Avatar name={b.lead_name} />
                 <span className="min-w-48 flex-1">
                   <span className="block font-medium text-ink">{b.lead_name}</span>
                   <span className="block text-[13px] text-muted">{b.project_name} · Tower {b.tower} · {b.unit_number}</span>
@@ -246,7 +247,12 @@ export default function Bookings() {
                 {pay && b.overdue > 0 && <Badge tone="red">{b.overdue} overdue</Badge>}
                 {pay && !b.milestones && b.status === 'active' && <Badge tone="amber">No schedule</Badge>}
                 <Badge tone="brand">{b.handover_status}</Badge>
-                <span className="text-sm tabular-nums">{pay ? `${lakhs(b.collected_lakhs)} of ${lakhs(b.amount_lakhs)}` : lakhs(b.amount_lakhs)}</span>
+                <span className="min-w-36 text-right text-sm tabular-nums">
+                  {pay ? `${lakhs(b.collected_lakhs)} of ${lakhs(b.amount_lakhs)}` : lakhs(b.amount_lakhs)}
+                  {pay && b.amount_lakhs > 0 && b.status === 'active' && (
+                    <span className="mt-1 block"><Progress value={b.collected_lakhs} max={b.amount_lakhs} tone={b.overdue > 0 ? 'danger' : 'ok'} size="sm" label={`${b.lead_name} payment progress`} /></span>
+                  )}
+                </span>
               </button>
             </li>
           ))}

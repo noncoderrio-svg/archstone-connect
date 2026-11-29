@@ -1,4 +1,4 @@
-import { ArrowLeft, Building2, Pencil, Plus, QrCode, Users } from 'lucide-react';
+import { ArrowLeft, Building2, CircleCheck, Hourglass, KeyRound, Pencil, Plus, QrCode, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CustomerSearch, type Customer } from '../components/CustomerSearch.tsx';
@@ -6,7 +6,7 @@ import { ConfirmErase, EraseBooking, EraseButton } from '../components/Erase.tsx
 import { FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import {
-  Badge, Button, Card, Empty, ErrorNote, Modal, Notice, PageHeader, SelectField, Spinner, TextField, TextareaField, cx, useAction, useToast,
+  Badge, Button, Card, Empty, ErrorNote, IconChip, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, TextField, TextareaField, cx, useAction, useToast,
 } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -234,7 +234,7 @@ function Inventory({ project, onEdit }: { project: any; onEdit: () => void }) {
   return (
     <Page>
       <Link to="/projects" className="mb-2 inline-flex items-center gap-1 text-sm text-muted hover:text-ink"><ArrowLeft size={15} />Projects</Link>
-      <PageHeader title={project.name} subtitle={`${project.location} · ${project.configuration}`} actions={<>
+      <PageHeader band icon={<Building2 size={22} />} title={project.name} subtitle={`${project.location} · ${project.configuration}`} actions={<>
         <Button onClick={() => setShowBuyers(true)}><Users size={15} />Matching buyers</Button>
         <Button onClick={showQr}><QrCode size={15} />WhatsApp QR</Button>
         {canEdit && <Button onClick={onEdit}><Pencil size={15} />Edit project</Button>}
@@ -244,6 +244,11 @@ function Inventory({ project, onEdit }: { project: any; onEdit: () => void }) {
       <div className="mb-3 space-y-2">
         {!project.rera_number && <Notice>MahaRERA number is missing, so project marketing is blocked.</Notice>}
         {project.verify_note && <Notice>{project.verify_note}</Notice>}
+      </div>
+      <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-3">
+        <Stat label="Available" value={project.available_units ?? 0} tone="ok" icon={<CircleCheck size={16} />} />
+        <Stat label="On hold" value={project.held_units ?? 0} tone="warn" icon={<Hourglass size={16} />} />
+        <Stat label="Booked" value={project.sold_units ?? 0} tone="muted" icon={<KeyRound size={16} />} />
       </div>
       <div className="mb-3 flex flex-wrap gap-3 text-[13px]" aria-label="Legend">
         {[['Available', project.available_units], ['Hold', project.held_units], ['Booked', project.sold_units]].map(([s, n]) => (
@@ -262,12 +267,12 @@ function Inventory({ project, onEdit }: { project: any; onEdit: () => void }) {
         <div className="mb-3 flex justify-end"><EraseButton label={`Delete ${shownUnits.length === data?.units.length ? 'all' : 'the'} ${shownUnits.length} shown flat${shownUnits.length === 1 ? '' : 's'}`} onClick={startBulkDelete} /></div>
       )}
       {!data && <Spinner />}
-      {data && !data.units.length && <Card><Empty title="No units added">Add towers and floors to track availability here.</Empty></Card>}
+      {data && !data.units.length && <Card><Empty art="building" title="No units added">Add towers and floors to track availability here.</Empty></Card>}
       {!!data?.units.length && !shownUnits.length && <Card><Empty title="No units match">Try clearing a filter.</Empty></Card>}
       <div className="space-y-4">
         {[...towers.entries()].map(([tower, floors]) => (
-          <Card key={tower} className="p-4">
-            <h2 className="mb-3 text-[15px] font-semibold">Tower {tower}</h2>
+          <Card key={tower} className="p-4" tone="brand">
+            <h2 className="mb-3 flex items-center gap-2 text-[15px] font-semibold"><IconChip icon={<Building2 size={15} />} size="xs" />Tower {tower}</h2>
             <div className="scroll-thin space-y-1.5 overflow-x-auto pb-1">
               {[...floors.entries()].map(([floor, units]) => (
                 <div key={floor} className="flex items-center gap-1.5">
@@ -365,7 +370,7 @@ export default function Projects() {
 
   return (
     <Page>
-      <PageHeader title="Projects & Units" subtitle="The single source for prices, availability and MahaRERA details"
+      <PageHeader band icon={<Building2 size={22} />} title="Projects & Units" subtitle="The single source for prices, availability and MahaRERA details"
         actions={can('settings.manage') && <Button variant="primary" onClick={() => setEditing('new')}><Plus size={16} />Add project</Button>} />
       <FilterBar search={<SearchBox placeholder="Search project or location" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={rows.length} total={data.projects.length} noun="projects">
         <FilterPill label="Type" value={f.type} options={optionsFrom<any>(data.projects, (p) => p.type)} onChange={(type) => set({ type })} />
@@ -374,20 +379,26 @@ export default function Projects() {
         <FilterPill label="MahaRERA" value={f.rera} options={[{ value: 'added', label: 'Number added' }, { value: 'missing', label: 'Number missing' }]} onChange={(rera) => set({ rera })} />
         <FilterPill label="Sort" value={f.sort} options={[{ value: '', label: 'Default' }, { value: 'price_low', label: 'Price: low to high' }, { value: 'price_high', label: 'Price: high to low' }, { value: 'available', label: 'Most available' }]} onChange={(sort) => set({ sort })} clearable={false} />
       </FilterBar>
-      {!rows.length && <Card><Empty title="No projects match">Try clearing a filter.</Empty></Card>}
+      {!rows.length && <Card><Empty art="building" title="No projects match">Try clearing a filter.</Empty></Card>}
       <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
         {rows.map((p: any) => (
           <Link key={p.id} to={`/projects/${p.id}`} className="block">
-            <Card className="h-full p-4 transition-colors hover:border-brand">
+            <Card className="h-full p-4 transition-transform duration-200 hover:-translate-y-0.5 hover:border-brand hover:shadow-[var(--shadow-raise)]" tone={p.total_units > 0 && !p.available_units ? 'muted' : p.rera_number ? 'ok' : 'warn'}>
               <div className="flex items-start gap-3">
-                <span className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-brand-soft text-brand-ink"><Building2 size={20} /></span>
+                <IconChip icon={<Building2 size={20} />} tone="brand" size="lg" />
                 <div className="min-w-0">
-                  <h2 className="truncate font-display text-lg font-semibold">{p.name}</h2>
+                  <h2 className="truncate text-lg font-bold">{p.name}</h2>
                   <p className="truncate text-[13px] text-muted">{p.location}</p>
                 </div>
               </div>
               <p className="mt-3 text-sm">{p.configuration}</p>
               <p className="text-sm text-muted">{p.type} · from {lakhs(p.price_from_lakhs)}</p>
+              {p.total_units > 0 && (
+                <div className="mt-3">
+                  <div className="mb-1 flex justify-between text-xs text-muted"><span>{p.total_units - p.available_units} of {p.total_units} sold or held</span><span className="tabular-nums">{Math.round(((p.total_units - p.available_units) / p.total_units) * 100)}%</span></div>
+                  <Progress value={p.total_units - p.available_units} max={p.total_units} tone="ok" size="sm" label={`${p.name} units sold or held`} />
+                </div>
+              )}
               <div className="mt-3 flex flex-wrap gap-1.5">
                 {p.total_units > 0 ? <Badge tone="green">{p.available_units} of {p.total_units} available</Badge> : <Badge>No units added</Badge>}
                 {!p.rera_number && <Badge tone="amber">MahaRERA missing</Badge>}

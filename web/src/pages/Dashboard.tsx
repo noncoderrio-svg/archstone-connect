@@ -8,8 +8,8 @@ import { Page, useCanOpen } from '../components/Layout.tsx';
 import { openAssistant } from '../components/Assistant.tsx';
 import { EraseBooking, EraseButton } from '../components/Erase.tsx';
 import {
-  Avatar, Badge, Button, Card, CardHeader, CountUp, Empty, ErrorNote, Input, LinkButton, Menu, Modal, Progress, Ring, Skeleton, Spinner, Stat,
-  StatusDot, SuccessTick, Tabs, TempBadge, cx, useDeferredDone, useRowAction,
+  Avatar, Badge, Button, Card, CardHeader, CountUp, Empty, ErrorNote, IconChip, Input, LinkButton, Menu, Modal, Progress, Ring, Skeleton, Spinner, Stat,
+  StatusDot, SuccessTick, Tabs, TempBadge, cx, toneClass, useDeferredDone, useRowAction, type Accent,
 } from '../components/ui.tsx';
 import { AddLeadModal } from './Leads.tsx';
 import { api, useApi } from '../lib/api.ts';
@@ -63,6 +63,34 @@ function fitSpans(base: Span[]): number[] {
   return out;
 }
 
+/** The icon and colour of each headline number, so every tile reads at a glance. */
+const KPI_LOOK: Record<string, { icon: ReactNode; tone: Accent }> = {
+  'Awaiting first call': { icon: <Phone size={16} />, tone: 'warn' },
+  'Awaiting first response': { icon: <Phone size={16} />, tone: 'warn' },
+  'Calls today': { icon: <PhoneCall size={16} />, tone: 'info' },
+  'Unread WhatsApp': { icon: <MessageCircle size={16} />, tone: 'ok' },
+  'Overdue follow-ups': { icon: <AlarmClock size={16} />, tone: 'danger' },
+  'My leads': { icon: <Users size={16} />, tone: 'brand' },
+  'Project leads': { icon: <Users size={16} />, tone: 'brand' },
+  Buyers: { icon: <Users size={16} />, tone: 'brand' },
+  'New leads today': { icon: <Users size={16} />, tone: 'brand' },
+  'Hot leads': { icon: <Flame size={16} />, tone: 'gold' },
+  'Booked this month': { icon: <CalendarCheck size={16} />, tone: 'ok' },
+  'Revenue this month': { icon: <IndianRupee size={16} />, tone: 'gold' },
+  'Approvals waiting': { icon: <ListChecks size={16} />, tone: 'violet' },
+  'Overdue payments': { icon: <Wallet size={16} />, tone: 'danger' },
+  'Due in 7 days': { icon: <Clock size={16} />, tone: 'warn' },
+};
+/** A small picture for each "needs you now" tile. */
+const ATTENTION_ICON: Record<string, ReactNode> = {
+  'Overdue follow-ups': <AlarmClock size={16} />, 'Due today': <ListChecks size={16} />, 'Awaiting first call': <Phone size={16} />,
+  'Awaiting first response': <Phone size={16} />, 'Unread WhatsApp': <MessageCircle size={16} />, 'Unassigned leads': <Users size={16} />,
+  'Visits to confirm today': <CalendarCheck size={16} />, 'Visits running late': <Clock size={16} />, 'Approvals waiting': <ListChecks size={16} />,
+  'Ad approvals': <Sparkles size={16} />, 'Team missed follow-ups': <AlarmClock size={16} />,
+};
+const CHANNEL_TONES: Accent[] = ['brand', 'info', 'violet', 'gold', 'ok', 'warn'];
+const RANK_TONES: Accent[] = ['gold', 'muted', 'warn'];
+
 const goalValue = (g: any, v: number) => (g.unit === 'lakhs' ? lakhs(v) : v);
 const ROW_BASE = 'flex min-w-0 items-center gap-3 rounded-xl px-2 py-2';
 const ROW_LINK = 'tile-row hover:bg-surface-2';
@@ -102,7 +130,7 @@ function Hero({ greeting, name, role, numbers, score, scoreTo, waiting, onAddLea
           <p className="text-[13px] font-medium text-white/80">
             {canOpen('/calendar') ? <Link to="/calendar" className="rounded underline-offset-2 hover:text-white hover:underline" title="Open the calendar">{date}</Link> : date} · {ROLE_LABELS[role as keyof typeof ROLE_LABELS]}
           </p>
-          <h1 className="mt-0.5 font-display text-[28px] leading-tight font-semibold tracking-[-0.01em] text-white sm:text-[34px]">{greeting}, {name}</h1>
+          <h1 className="page-title mt-0.5 text-[28px] leading-tight font-bold text-white sm:text-[34px]">{greeting}, {name}</h1>
         </div>
         {score != null && (
           <Go to={scoreTo} label={`Target met this month: ${score}%. Open performance.`} className="flex shrink-0 flex-col items-center gap-1 rounded-2xl p-1 text-white" linkClass="tile-row hover:bg-white/10">
@@ -138,8 +166,8 @@ function Hero({ greeting, name, role, numbers, score, scoreTo, waiting, onAddLea
 /** This month's goals for the person's own role, and how much of the target is met. */
 function Targets({ p, to, className }: { p: any; to?: string; className?: string }) {
   return (
-    <Card className={className}>
-      <CardHeader title="This month" icon={<Trophy size={16} />} more={to ? { to, label: 'Performance' } : undefined} />
+    <Card tone="gold" className={className}>
+      <CardHeader tone="gold" title="This month" icon={<Trophy size={16} />} more={to ? { to, label: 'Performance' } : undefined} />
       <div className="flex items-start gap-4 px-4">
         {p.score != null && (
           <Go to={to} label={`Target met ${p.score}%. Open performance.`} className="flex shrink-0 flex-col items-center gap-1 rounded-2xl p-1 text-ink" linkClass="tile-row hover:bg-surface-2">
@@ -181,7 +209,7 @@ function MyFollowUps({ tasks, reload, className }: { tasks: any[]; reload: () =>
   const shown = tasks.filter((t) => !done.gone.has(t.id));
   const whenOk = Boolean(when) && new Date(when).getTime() > Date.now();
   return (
-    <Card className={className}>
+    <Card tone="brand" className={className}>
       <CardHeader title="My follow-ups" icon={<ListChecks size={16} />} count={shown.length || undefined} more={{ to: '/followups', label: 'View all' }} />
       {!shown.length && <Empty title="Nothing due" art="done">You have no open follow-ups.</Empty>}
       <ul className="divide-y divide-line">
@@ -228,8 +256,8 @@ function MyFollowUps({ tasks, reload, className }: { tasks: any[]; reload: () =>
 function LatestBookings({ rows, onChange, canBook, className }: { rows: any[]; onChange: () => void; canBook: boolean; className?: string }) {
   const [erasing, setErasing] = useState<number | null>(null);
   return (
-    <Card className={className}>
-      <CardHeader title="Latest bookings" icon={<IndianRupee size={16} />} more={canBook ? { to: '/bookings', label: 'All bookings' } : undefined} />
+    <Card tone="ok" className={className}>
+      <CardHeader tone="ok" title="Latest bookings" icon={<IndianRupee size={16} />} more={canBook ? { to: '/bookings', label: 'All bookings' } : undefined} />
       {!rows.length ? <Empty title="No bookings yet" art="money" /> : (
         <ul className="divide-y divide-line">
           {rows.map((b) => (
@@ -255,14 +283,14 @@ function LatestBookings({ rows, onChange, canBook, className }: { rows: any[]; o
 /** Admins and Site Heads: this month's best telecallers. Leads they own and leads they passed on both count. */
 function TopTelecallers({ rows, canPerf, className }: { rows: any[]; canPerf: boolean; className?: string }) {
   return (
-    <Card className={className}>
-      <CardHeader title="Top telecallers" icon={<Trophy size={16} />} hint="This month, by bookings, then site visits, qualified leads and calls" />
+    <Card tone="gold" className={className}>
+      <CardHeader tone="gold" title="Top telecallers" icon={<Trophy size={16} />} hint="This month, by bookings, then site visits, qualified leads and calls" />
       {!rows.length ? <Empty title="No telecaller results yet this month" art="people" /> : (
         <ol className="divide-y divide-line">
           {rows.map((t, i) => (
             <li key={t.id} className="flex items-center gap-2 px-2 py-1 text-sm">
               <Go to={canPerf ? `/performance?owner=${t.id}` : undefined} className={cx(ROW_BASE, 'flex-1')} linkClass={ROW_LINK}>
-                <span className="grid size-7 shrink-0 place-items-center rounded-full bg-brand-soft text-xs font-semibold text-brand-ink">{i + 1}</span>
+                <span className={cx('grid size-7 shrink-0 place-items-center rounded-full bg-[var(--t-soft)] text-xs font-bold text-[var(--t-ink)] ring-1 ring-[color-mix(in_srgb,var(--t)_35%,transparent)]', toneClass(i < 3 ? RANK_TONES[i] : 'brand'))}>{i + 1}</span>
                 <span className="min-w-0 flex-1 truncate font-medium text-ink">{t.name}</span>
               </Go>
               <span className="num flex shrink-0 gap-3 pr-2 text-xs text-muted">
@@ -289,16 +317,16 @@ function LeadSources({ channels, sources, leadsTo, className }: { channels: any[
   const tab = tabs.some((t) => t.value === picked) ? picked : tabs[0]?.value ?? 'sources';
   const sourceLink = (source: string) => leadsTo(`source=${encodeURIComponent(source)}`);
   return (
-    <Card className={className}>
-      <CardHeader title="Where leads come from" icon={<Users size={16} />} hint="Tap a source to see its leads" />
+    <Card tone="violet" className={className}>
+      <CardHeader tone="violet" title="Where leads come from" icon={<Users size={16} />} hint="Tap a source to see its leads" />
       {tabs.length > 1 && <div className="mb-3 px-4"><Tabs label="Lead source view" value={tab} onChange={setPicked} tabs={tabs} /></div>}
       {tab === 'channels' && (
         <div className="grid grid-cols-2 gap-2.5 px-4 pb-4 sm:grid-cols-3">
-          {channels.map((c: any) => {
+          {channels.map((c: any, ci: number) => {
             const members = CHANNEL_GROUPS[c.label];
             const source = c.label === 'Sheets' ? 'Sheet Upload' : c.label;
             return (
-              <div key={c.label} className="relative rounded-2xl border border-line bg-surface-2/50 px-3.5 py-3">
+              <div key={c.label} className={cx('relative overflow-hidden rounded-2xl border border-t-2 border-line border-t-[var(--t)] bg-[linear-gradient(180deg,var(--t-soft),transparent_70%)] px-3.5 py-3', toneClass(CHANNEL_TONES[ci % CHANNEL_TONES.length]))}>
                 {members ? (
                   <>
                     <p className="truncate text-[13px] text-muted">{c.label}</p>
@@ -471,7 +499,7 @@ export default function Dashboard() {
     { key: 'month', span: 4, show: !!brief?.progress?.goals?.length, render: (cls) => <Targets p={brief.progress} to={perfMine} className={cls} /> },
     {
       key: 'queue', span: 8, show: worker || data.queue.length > 0, render: (cls) => (
-        <Card className={cls}>
+        <Card tone="brand" className={cls}>
           <CardHeader title={queueTitle} icon={<Phone size={16} />} hint="New leads first, then highest score"
             action={canOpen('/dial') ? <LinkButton to="/dial?start=1" size="sm" variant="primary"><Phone size={14} />Start calling</LinkButton> : undefined}
             more={{ to: `/leads?owner=${user!.id}`, label: 'All leads' }} />
@@ -495,16 +523,16 @@ export default function Dashboard() {
     },
     {
       key: 'funnel', span: 8, show: !worker, render: (cls) => (
-        <Card className={cls}>
-          <CardHeader title="Sales funnel" icon={<ChartColumn size={16} />} hint="Leads currently in each stage. Tap a stage to open it." />
+        <Card tone="info" className={cls}>
+          <CardHeader tone="info" title="Sales funnel" icon={<ChartColumn size={16} />} hint="Leads currently in each stage. Tap a stage to open it." />
           <Funnel rows={data.funnel} conversion href={(r) => scoped(`/leads?stage=${encodeURIComponent(r.stage)}`)} />
         </Card>
       ),
     },
     {
       key: 'visits', span: 4, show: on('visits'), render: (cls) => (
-        <Card className={cls}>
-          <CardHeader title="Today's site visits" icon={<CalendarCheck size={16} />} count={visits.length || undefined} more={{ to: '/visits?view=list&date=today', label: 'View all' }} />
+        <Card tone="violet" className={cls}>
+          <CardHeader tone="violet" title="Today's site visits" icon={<CalendarCheck size={16} />} count={visits.length || undefined} more={{ to: '/visits?view=list&date=today', label: 'View all' }} />
           {!visits.length && <Empty title="No visits today" art="calendar" />}
           <ul className="divide-y divide-line">
             {visits.map((v) => {
@@ -531,8 +559,8 @@ export default function Dashboard() {
     },
     {
       key: 'trend', span: 8, show: !!trend, render: (cls) => (
-        <Card className={cls}>
-          <CardHeader title="Last 14 days" icon={<ChartColumn size={16} />} hint="New leads and calls, day by day" more={reportsTo ? { to: reportsTo, label: 'Reports' } : undefined} />
+        <Card tone="info" className={cls}>
+          <CardHeader tone="info" title="Last 14 days" icon={<ChartColumn size={16} />} hint="New leads and calls, day by day" more={reportsTo ? { to: reportsTo, label: 'Reports' } : undefined} />
           <AreaChart label="New leads and calls over the last 14 days" labels={days}
             series={[{ label: 'New leads', points: trend!.leads, tone: 1 }, { label: 'Calls', points: trend!.calls, tone: 'muted' }]} />
         </Card>
@@ -540,8 +568,8 @@ export default function Dashboard() {
     },
     {
       key: 'money', span: 4, show: canOpen('/bookings') && !!bookings?.bookings.length, render: (cls) => (
-        <Card className={cls}>
-          <CardHeader title="Money" icon={<IndianRupee size={16} />} hint="From active bookings" more={{ to: '/bookings', label: 'All bookings' }} />
+        <Card tone="ok" className={cls}>
+          <CardHeader tone="ok" title="Money" icon={<IndianRupee size={16} />} hint="From active bookings" more={{ to: '/bookings', label: 'All bookings' }} />
           <div className="space-y-1 px-2 pb-3">
             <Link to="/bookings?status=active" className={cx(ROW, 'justify-between')}>
               <span className="text-[13px] text-body">Active bookings</span>
@@ -566,17 +594,17 @@ export default function Dashboard() {
     },
     {
       key: 'outcomes', span: 4, show: data.callOutcomes.length > 0, render: (cls) => (
-        <Card className={cls}>
-          <CardHeader title="Call outcomes" icon={<PhoneCall size={16} />} hint="This month" />
+        <Card tone="warn" className={cls}>
+          <CardHeader tone="warn" title="Call outcomes" icon={<PhoneCall size={16} />} hint="This month" />
           <BarList rows={data.callOutcomes} tone={3} href={(r: any) => ((DISPOSITIONS as readonly string[]).includes(r.label) ? `/leads?disposition=${encodeURIComponent(r.label)}` : undefined)} />
         </Card>
       ),
     },
     {
       key: 'calls', span: 4, show: canOpen('/calls'), render: (cls) => (
-        <Card to="/calls" className={cx(cls, 'px-4 py-4')}>
+        <Card to="/calls" tone="info" className={cx(cls, 'px-4 py-4')}>
           <span className="flex items-center justify-between gap-2">
-            <span className="grid size-10 place-items-center rounded-2xl bg-brand-soft text-brand-ink"><PhoneCall size={19} /></span>
+            <IconChip icon={<PhoneCall size={19} />} tone="info" solid />
             <ArrowRight size={16} className="tile-go text-muted" aria-hidden="true" />
           </span>
           <span className="mt-3 block text-[15px] font-semibold text-ink">Calls and recordings</span>
@@ -586,8 +614,8 @@ export default function Dashboard() {
     },
     {
       key: 'team', span: 8, show: showTeamPerformance && (!!performance || perfLoading), render: (cls) => (
-        <Card className={cls}>
-          <CardHeader title="Team follow-ups" icon={<Users size={16} />} hint={`${f.date ? 'For the selected period' : 'Last 30 days'}${performance ? ` · ${performance.totals.due} due` : ''}`}
+        <Card tone="info" className={cls}>
+          <CardHeader tone="info" title="Team follow-ups" icon={<Users size={16} />} hint={`${f.date ? 'For the selected period' : 'Last 30 days'}${performance ? ` · ${performance.totals.due} due` : ''}`}
             more={canPerf ? { to: scoped('/performance'), label: 'Full performance' } : undefined} />
           {!performance ? <div className="px-4 pb-4"><Skeleton kind="chart" /></div> : (
             <>
@@ -618,8 +646,8 @@ export default function Dashboard() {
     },
     {
       key: 'board', span: 8, show: data.leaderboard.length > 0, render: (cls) => (
-        <Card className={cls}>
-          <CardHeader title="Team leaderboard" icon={<Trophy size={16} />} hint="This month's results. Tap a number to open the list." />
+        <Card tone="gold" className={cls}>
+          <CardHeader tone="gold" title="Team leaderboard" icon={<Trophy size={16} />} hint="This month's results. Tap a number to open the list." />
           <div className="grid grid-cols-4 gap-x-2 border-b border-line px-4 pb-2 text-right text-[13px] font-medium text-muted max-sm:hidden sm:grid-cols-[minmax(0,1fr)_repeat(4,4.75rem)]" aria-hidden="true">
             <span className="text-left">Name</span><span>Leads</span><span>Calls today</span><span>Visits</span><span>Booked</span>
           </div>
@@ -668,15 +696,15 @@ export default function Dashboard() {
         </FilterBar>
       )}
 
-      <Card className="mb-4">
-        <CardHeader title="Needs you now" icon={<Zap size={16} />} hint={attention.length ? 'Tap a number to open its list' : undefined}
+      <Card tone="warn" className="mb-4">
+        <CardHeader tone="warn" title="Needs you now" icon={<Zap size={16} />} hint={attention.length ? 'Tap a number to open its list' : undefined}
           action={can('ai.use') ? <Button size="sm" onClick={() => openAssistant('Give me a plan for today based on my priorities.')}><Sparkles size={14} />Ask AI</Button> : undefined} />
         {attention.length ? (
           <div className="grid grid-cols-2 gap-2.5 px-4 pb-4 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(9.25rem,1fr))]">
             {attention.map(([label, count, , reason, tone]) => (
-              <Go key={label} to={DEST[label]} className="block rounded-2xl border border-line bg-surface-2/50 px-3.5 py-3" linkClass="tile">
-                <span className="flex items-center justify-between gap-2"><StatusDot tone={tone} />{DEST[label] && <ArrowRight size={14} className="tile-go text-muted" aria-hidden="true" />}</span>
-                <span className={cx('num mt-1 block text-[26px] leading-tight font-semibold', tone === 'danger' ? 'text-danger' : 'text-ink')}><CountUp value={count} /></span>
+              <Go key={label} to={DEST[label]} className={cx('block rounded-2xl border border-[color-mix(in_srgb,var(--t)_22%,var(--line))] bg-[linear-gradient(160deg,var(--t-soft),transparent_75%)] px-3.5 py-3', toneClass(tone))} linkClass="tile">
+                <span className="flex items-center justify-between gap-2"><IconChip icon={ATTENTION_ICON[label] ?? <Zap size={16} />} tone={tone} size="sm" />{DEST[label] && <ArrowRight size={14} className="tile-go text-muted" aria-hidden="true" />}</span>
+                <span className={cx('num mt-2 block text-[28px] leading-tight font-bold', tone === 'danger' ? 'text-danger' : 'text-ink')}><CountUp value={count} /></span>
                 <span className="block text-[13px] font-medium text-ink">{label}</span>
                 <span className="mt-0.5 block text-xs text-muted">{reason}</span>
               </Go>
@@ -708,7 +736,7 @@ export default function Dashboard() {
       </Card>
 
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {kpis.map((k) => <Stat key={k.label} label={k.label} value={k.value} hint={k.hint} tone={k.alert ? 'alert' : undefined} to={DEST[k.label]} spark={k.spark} delta={k.delta} />)}
+        {kpis.map((k) => <Stat key={k.label} label={k.label} value={k.value} hint={k.hint} tone={k.alert ? 'alert' : KPI_LOOK[k.label]?.tone} icon={KPI_LOOK[k.label]?.icon} to={DEST[k.label]} spark={k.spark} delta={k.delta} />)}
       </div>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-12">

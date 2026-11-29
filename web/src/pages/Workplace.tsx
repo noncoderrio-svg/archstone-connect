@@ -1,10 +1,10 @@
-import { Pencil, Plus, Trash2 } from 'lucide-react';
+import { CalendarClock, Megaphone, Pencil, Plus, Trash2, UserCheck, UserX, Clock, CalendarOff } from 'lucide-react';
 import { useState } from 'react';
 import { ROLES, ROLE_LABELS, WEEKDAYS } from '../../../shared/domain.ts';
 import { BULLETIN_KINDS } from '../components/Bulletin.tsx';
 import { FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, IconButton, Modal, Notice, PageHeader, SelectField, Spinner, TextField, TextareaField, cx, useAction } from '../components/ui.tsx';
+import { Avatar, Badge, Button, Card, Empty, ErrorNote, IconButton, Modal, Notice, PageHeader, SelectField, Spinner, Stat, Tabs, TextField, TextareaField, cx, useAction } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 
@@ -74,12 +74,13 @@ function Bulletins() {
           <FilterPill label="Who sees it" value={f.brole} options={[{ value: 'everyone', label: 'Everyone' }, ...ROLES.map((r) => ({ value: r, label: ROLE_LABELS[r] }))]} onChange={(brole) => set({ brole })} />
         </FilterBar>
       )}
-      {!data.bulletins.length ? <Empty title="No messages yet">Add a target, launch, offer or birthday wish.</Empty> : !shown.length ? <Empty title="No messages match">Change or reset the filters.</Empty> : (
-        <Card className="divide-y divide-line">
+      {!data.bulletins.length ? <Empty art="chat" title="No messages yet">Add a target, launch, offer or birthday wish.</Empty> : !shown.length ? <Empty art="search" title="No messages match">Change or reset the filters.</Empty> : (
+        <Card tone="gold" className="divide-y divide-line">
           {shown.map((b: any) => {
             const [label, tone] = status(b);
             return (
               <div key={b.id} className="flex items-start gap-3 px-4 py-3">
+                <span className="mt-0.5 hidden sm:block"><span className="icon-chip tone-gold size-9" aria-hidden="true"><Megaphone size={16} /></span></span>
                 <div className="min-w-0 flex-1">
                   <p className="text-sm text-ink">{b.text}</p>
                   <p className="mt-0.5 text-[13px] text-muted">
@@ -184,6 +185,12 @@ function Duty() {
   const close = () => { setEditing(null); setAbsent(null); void reload(); };
   return (
     <>
+      <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {([['on', 'On duty', 'ok', <UserCheck size={16} key="a" />], ['absent', 'Absent', 'danger', <UserX size={16} key="b" />], ['off_shift', 'Outside shift', 'warn', <Clock size={16} key="c" />], ['weekly_off', 'Weekly off', 'muted', <CalendarOff size={16} key="d" />]] as const).map(([state, label, tone, icon]) => {
+          const n = data.people.filter((p: any) => p.state === state).length;
+          return <Stat key={state} label={label} value={n} tone={tone} icon={icon} active={f.state === state} onClick={() => set({ state: f.state === state ? '' : state })} />;
+        })}
+      </div>
       <p className="mb-3 text-sm text-muted">New leads go only to people on duty now. If nobody is, leads are shared as usual, so none are left waiting. Today is {data.today}.</p>
       {!!data.people.length && (
         <FilterBar search={<SearchBox placeholder="Search name or team" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={people.length} total={data.people.length} noun="people">
@@ -193,13 +200,14 @@ function Duty() {
           <FilterPill label="Weekly off" value={f.off} options={[...WEEKDAYS.map((d, i) => ({ value: String(i), label: d })), { value: 'none', label: 'No weekly off set' }]} onChange={(off) => set({ off })} />
         </FilterBar>
       )}
-      {!data.people.length ? <Empty title="Nobody to manage">People who report to you appear here.</Empty> : !people.length ? <Empty title="Nobody matches">Change or reset the filters.</Empty> : (
-        <Card className="divide-y divide-line">
+      {!data.people.length ? <Empty art="people" title="Nobody to manage">People who report to you appear here.</Empty> : !people.length ? <Empty art="search" title="Nobody matches">Change or reset the filters.</Empty> : (
+        <Card tone="ok" className="divide-y divide-line">
           {people.map((p: any) => {
             const [label, tone] = STATE[p.state] ?? STATE.on;
             return (
-              <div key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3">
-                <div className="min-w-0 flex-1">
+              <div key={p.id} className="flex flex-wrap items-center gap-x-3 gap-y-1.5 px-4 py-3">
+                <Avatar name={p.name} size="sm" />
+                <div className="min-w-0 flex-1 basis-48">
                   <p className="text-sm font-medium text-ink">{p.name}</p>
                   <p className="text-[13px] text-muted">
                     {ROLE_LABELS[p.role as keyof typeof ROLE_LABELS]} · Off: {p.weekly_off.length ? p.weekly_off.map((d: number) => WEEKDAYS[d].slice(0, 3)).join(', ') : 'none'} · Shift: {p.shift_start ? `${p.shift_start}–${p.shift_end}` : 'not fixed'}
@@ -231,15 +239,10 @@ export default function Workplace() {
   const [tab, setTab] = useState(tabs[0] ?? '');
   return (
     <Page>
-      <PageHeader title="Duty & Bulletin" />
+      <PageHeader band icon={<CalendarClock size={22} />} title="Duty & Bulletin" subtitle="Who is on shift, and the messages everyone sees" />
       {!tabs.length ? <Notice>These features are switched off, or you do not have permission. An administrator can change this in Settings → Features and Team → Permissions.</Notice> : (
         <>
-          <div className="mb-4 flex gap-1 border-b border-line" role="tablist">
-            {tabs.map((t) => (
-              <button key={t} role="tab" aria-selected={tab === t} onClick={() => setTab(t)}
-                className={cx('-mb-px border-b-2 px-3 py-2 text-sm', tab === t ? 'border-brand font-medium text-brand-ink' : 'border-transparent text-muted')}>{t}</button>
-            ))}
-          </div>
+          <div className="mb-4"><Tabs label="Duty and bulletin" value={tab} onChange={setTab} tabs={tabs.map((t) => ({ value: t, label: t }))} /></div>
           {tab === 'Duty' && <Duty />}
           {tab === 'Bulletin' && <Bulletins />}
         </>

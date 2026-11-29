@@ -1,11 +1,11 @@
-import { CalendarClock, History, MessageCircle, Phone, Plus, Trophy, UserPlus } from 'lucide-react';
+import { BadgeIndianRupee, CalendarClock, CalendarDays, Handshake, History, MessageCircle, Phone, Plus, Trophy, UserPlus, UserRoundCheck } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { isLeadRole } from '../../../shared/domain.ts';
 import { FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { ConfirmErase, EraseButton } from '../components/Erase.tsx';
-import { Badge, Button, Card, CardHeader, Empty, ErrorNote, Modal, PageHeader, SelectField, Spinner, Stat, TextField, TextareaField, useAction } from '../components/ui.tsx';
+import { ConfirmErase } from '../components/Erase.tsx';
+import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorNote, Menu, Modal, PageHeader, SelectField, Spinner, Stat, TextField, TextareaField, useAction } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, lakhs, timeAgo } from '../lib/format.ts';
@@ -157,7 +157,8 @@ function MoveModal({ partner, managers, onClose }: { partner: any; managers: any
 
 function PartnerRow({ p, onContact, onLead, onEdit, onMove, onDelete }: { p: any; onContact: () => void; onLead: () => void; onEdit: () => void; onMove?: () => void; onDelete?: () => void }) {
   return (
-    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3">
+    <li className="flex flex-wrap items-center gap-x-4 gap-y-2 px-4 py-3 transition-colors hover:bg-surface-2/60">
+      <Avatar name={p.name} />
       <div className="min-w-48 flex-1">
         <p className="flex flex-wrap items-center gap-2 font-medium text-ink">{p.name}
           {p.status === 'paused' && <Badge tone="red">Paused</Badge>}
@@ -173,16 +174,18 @@ function PartnerRow({ p, onContact, onLead, onEdit, onMove, onDelete }: { p: any
       <dl className="flex gap-5 text-sm">
         <div><dt className="text-xs text-muted">Leads</dt><dd className="font-medium text-ink tabular-nums">{p.leads}</dd></div>
         <div><dt className="text-xs text-muted">Bookings</dt><dd className="font-medium text-ink tabular-nums">{p.bookings}</dd></div>
-        <div><dt className="text-xs text-muted">Due</dt><dd className="font-medium text-ink tabular-nums">{lakhs(p.due_lakhs)}</dd></div>
+        <div><dt className="text-xs text-muted">Commission due</dt><dd className="font-medium text-ink tabular-nums">{lakhs(p.due_lakhs)}</dd></div>
       </dl>
       <span className="flex flex-wrap gap-1.5">
         {p.phone && <a href={`tel:${p.phone}`} aria-label={`Call ${p.name}`}><Button size="sm"><Phone size={14} /></Button></a>}
         {p.phone && <a href={`https://wa.me/${p.phone.replace(/\D/g, '')}`} target="_blank" rel="noreferrer" aria-label={`WhatsApp ${p.name}`}><Button size="sm" variant="whatsapp"><MessageCircle size={14} /></Button></a>}
         <Button size="sm" onClick={onContact}><History size={14} />Log contact</Button>
         <Button size="sm" disabled={p.status !== 'active'} onClick={onLead}><UserPlus size={14} />Add lead</Button>
-        <Button size="sm" onClick={onEdit}>Edit</Button>
-        {onMove && <Button size="sm" onClick={onMove}>Move</Button>}
-        {onDelete && <EraseButton label="Delete" onClick={onDelete} />}
+        <Menu label={`More for ${p.name}`} items={[
+          { label: 'Edit', onClick: onEdit },
+          ...(onMove ? [{ label: 'Move to another manager', onClick: onMove }] : []),
+          ...(onDelete ? [{ label: 'Delete', danger: true, onClick: onDelete }] : []),
+        ]} />
       </span>
     </li>
   );
@@ -198,12 +201,12 @@ export default function Partners() {
   const [deleting, setDeleting] = useState<any>(null);
   const { run } = useAction();
   const startDelete = async (p: any) => { const preview = await run(() => api.get(`/erase/partners/${p.id}`)); if (preview) setDeleting(preview); };
-  const { f, set, clear, activeCount } = useFilters(['q', 'status', 'firm', 'area', 'manager', 'commission', 'sort'] as const);
+  const { f, set, clear, activeCount } = useFilters(['q', 'status', 'firm', 'area', 'manager', 'commission', 'sort', 'due'] as const);
   if (loading) return <Spinner />;
   if (error || !data) return <Page><ErrorNote>{error}</ErrorNote></Page>;
   const partners = filterRows<any>(data.partners, f, {
     search: (p) => [p.name, p.firm, p.area, p.phone, p.rera_agent_number],
-    match: { status: (p) => p.status, firm: (p) => p.firm, area: (p) => p.area, manager: (p) => p.manager_name ?? 'Not assigned' },
+    match: { status: (p) => p.status, firm: (p) => p.firm, area: (p) => p.area, manager: (p) => p.manager_name ?? 'Not assigned', due: (p) => (p.due ? '1' : '') },
     sort: { leads: (a, b) => b.leads - a.leads, bookings: (a, b) => b.bookings - a.bookings, due: (a, b) => b.due_lakhs - a.due_lakhs },
   });
   const due = data.partners.filter((p: any) => p.due);
@@ -213,33 +216,35 @@ export default function Partners() {
     void reload();
   };
   const done = (fn: (v: any) => void) => () => { fn(null); void reload(); };
-  const monthValue = data.month_bookings.reduce((s: number, b: any) => s + b.amount_lakhs, 0);
+  const commissionDue = data.commissions.filter((c: any) => c.status === 'pending').reduce((s: number, c: any) => s + (Number(c.amount_lakhs) || 0), 0);
+  const monthValue =data.month_bookings.reduce((s: number, b: any) => s + b.amount_lakhs, 0);
   const row = (p: any) => (
     <PartnerRow key={p.id} p={p} onContact={() => setContacting(p)} onLead={() => setRegistering(p)} onEdit={() => setEditing(p)} onMove={data.can_move ? () => setMoving(p) : undefined} onDelete={user!.role === 'admin' ? () => startDelete(p) : undefined} />
   );
 
   return (
     <Page>
-      <PageHeader title="Channel Partners" subtitle="Who to contact today, and what partners are bringing in"
+      <PageHeader band icon={<Handshake size={22} />} title="Channel Partners" subtitle="Who to contact today, and what partners are bringing in"
         actions={<Button variant="primary" onClick={() => setEditing('new')}><Plus size={16} />Add partner</Button>} />
 
-      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Contact today" value={due.length} tone={due.length ? 'alert' : undefined} hint="Follow-up date reached, or never contacted" />
-        <Stat label="Partner leads, last 7 days" value={data.recent_leads.length} />
-        <Stat label="Partner site visits, last 7 days" value={data.recent_visits.length} />
-        <Stat label="Bookings this month" value={data.month_bookings.length} hint={data.month_bookings.length ? lakhs(monthValue) : undefined} />
+      <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
+        <Stat label="Contact today" value={due.length} icon={<UserRoundCheck size={18} />} tone={due.length ? 'alert' : 'warn'} active={f.due === '1'} onClick={() => set({ due: f.due === '1' ? '' : '1' })} hint="Follow-up date reached, or never contacted" />
+        <Stat label="Partner leads, last 7 days" value={data.recent_leads.length} icon={<UserPlus size={18} />} tone="brand" to="/leads?source=Channel%20Partner&date=last_7" />
+        <Stat label="Partner site visits, last 7 days" value={data.recent_visits.length} icon={<CalendarDays size={18} />} tone="info" to="/visits?view=list&source=Channel%20Partner&date=last_7" />
+        <Stat label="Bookings this month" value={data.month_bookings.length} icon={<Handshake size={18} />} tone="ok" to="/bookings?date=this_month" hint={data.month_bookings.length ? lakhs(monthValue) : undefined} />
+        <Stat label="Commission due" value={lakhs(commissionDue)} icon={<BadgeIndianRupee size={18} />} tone="gold" active={f.commission === 'pending'} onClick={() => set({ commission: f.commission === 'pending' ? '' : 'pending' })} hint="Waiting for approval" />
       </div>
 
       <div className="mb-4 grid gap-4 lg:grid-cols-3">
         <Card className="lg:col-span-2">
-          <CardHeader title="Contact today" hint={due.length ? `${due.length} partner${due.length > 1 ? 's' : ''}` : undefined} />
-          {!due.length ? <Empty title="Nobody is due today">Partners appear here when their contact-again date arrives.</Empty> : (
+          <CardHeader tone="warn" icon={<UserRoundCheck size={16} />} title="Contact today" hint={due.length ? `${due.length} partner${due.length > 1 ? 's' : ''}` : undefined} />
+          {!due.length ? <Empty art="done" title="Nobody is due today">Partners appear here when their contact-again date arrives.</Empty> : (
             <ul className="divide-y divide-line">{due.map(row)}</ul>
           )}
         </Card>
         <Card>
-          <CardHeader title="Top partners" hint="By bookings, then booking value" />
-          {!data.top_partners.length ? <Empty title="No partner bookings yet" /> : (
+          <CardHeader tone="gold" icon={<Trophy size={16} />} title="Top partners" hint="By bookings, then booking value" />
+          {!data.top_partners.length ? <Empty art="keys" title="No partner bookings yet" /> : (
             <ol className="divide-y divide-line">
               {data.top_partners.map((p: any, i: number) => (
                 <li key={p.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
@@ -263,15 +268,15 @@ export default function Partners() {
       </FilterBar>
       <Card>
         <CardHeader title="All partners" />
-        {!data.partners.length && <Empty title="No channel partners yet" />}
-        {!!data.partners.length && !partners.length && <Empty title="No partners match">Try clearing a filter.</Empty>}
+        {!data.partners.length && <Empty art="people" title="No channel partners yet" />}
+        {!!data.partners.length && !partners.length && <Empty art="search" title="No partners match">Try clearing a filter.</Empty>}
         <ul className="divide-y divide-line">{partners.map(row)}</ul>
       </Card>
 
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
         <Card>
           <CardHeader title="Partner leads, last 7 days" />
-          {!data.recent_leads.length ? <Empty title="No new partner leads" /> : (
+          {!data.recent_leads.length ? <Empty art="inbox" title="No new partner leads" /> : (
             <ul className="divide-y divide-line">
               {data.recent_leads.map((l: any) => (
                 <li key={l.id} className="px-4 py-2.5 text-sm">
@@ -284,7 +289,7 @@ export default function Partners() {
         </Card>
         <Card>
           <CardHeader title="Partner site visits, last 7 days" />
-          {!data.recent_visits.length ? <Empty title="No partner site visits" /> : (
+          {!data.recent_visits.length ? <Empty art="calendar" title="No partner site visits" /> : (
             <ul className="divide-y divide-line">
               {data.recent_visits.map((v: any) => (
                 <li key={v.id} className="px-4 py-2.5 text-sm">
@@ -297,7 +302,7 @@ export default function Partners() {
         </Card>
         <Card>
           <CardHeader title="Bookings this month" />
-          {!data.month_bookings.length ? <Empty title="No partner bookings this month" /> : (
+          {!data.month_bookings.length ? <Empty art="building" title="No partner bookings this month" /> : (
             <ul className="divide-y divide-line">
               {data.month_bookings.map((b: any) => (
                 <li key={b.id} className="flex items-center gap-3 px-4 py-2.5 text-sm">
@@ -313,7 +318,7 @@ export default function Partners() {
 
       {!!commissions.length && (
         <Card className="mt-4">
-          <CardHeader title="Commissions" />
+          <CardHeader tone="gold" icon={<BadgeIndianRupee size={16} />} title="Commissions" />
           <ul className="divide-y divide-line">
             {commissions.map((c: any) => (
               <li key={c.id} className="flex flex-wrap items-center gap-3 px-4 py-2.5 text-sm">

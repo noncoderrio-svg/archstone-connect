@@ -1,6 +1,26 @@
+/*
+ * Archstone Connect shared UI. Every screen builds from these, so a change here shows everywhere.
+ *
+ * Premium layer (2026-12), all props optional and backward compatible:
+ *   Accent                      tone names: 'brand' | 'ok' | 'info' | 'violet' | 'gold' | 'warn' | 'danger' | 'muted'
+ *   IconChip({ icon, tone, size, solid })   coloured square holding an icon.  <IconChip icon={<Users size={18} />} tone="info" />
+ *   SectionIcon                 the same as IconChip, named for section headers.
+ *   Skyline({ variant, className })         decorative city skyline with lit windows and a crane ('brand' on light cards, 'light' on dark or brand surfaces).
+ *   PageHeader({ ..., icon, tone, band })   band = rich header with brand wash, blueprint grid and skyline.  <PageHeader band icon={<Users />} title="Leads" />
+ *   Card({ ..., tone })         thin glowing top line and a faint wash in that tone.  <Card tone="ok">
+ *   CardHeader({ ..., tone })   tone of the icon chip.
+ *   Stat({ ..., tone, variant: 'hero' })     icon shows as a chip in the stat's colour; tone pins the colour; hero = big brand number with skyline.
+ *   Badge({ tone: + 'info' | 'violet', dot })  soft pill; coloured tones show a dot unless they hold an icon or dot={false}.
+ *   StatusDot / Ring / Progress accept every Accent tone.
+ *   Empty({ art: + 'building' | 'keys' | 'phone' | 'chat' | 'files' })  friendly real-estate drawings.
+ *   ToastTick                   the success tick used by toasts (also fine inline after a save).
+ *   toneClass(tone)             the CSS class that sets --t, --t-soft, --t-ink for your own markup.
+ * CSS classes (styles.css): brand-grad (gradient fill), text-grad (gradient text), tone-<accent>, icon-chip, card-accent,
+ *   page-band, pattern-arch (line pattern for dark surfaces), press (tap squeeze), dot-halo, stat-hero, nav-active.
+ */
 import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, ChevronLeft, Ellipsis, Eye, EyeOff, LoaderCircle, RotateCw, TriangleAlert, X } from 'lucide-react';
 import {
-  createContext, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useCallback,
+  Children, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useCallback,
   type ButtonHTMLAttributes, type CSSProperties, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEventHandler,
   type ReactNode, type RefObject, type SelectHTMLAttributes, type TextareaHTMLAttributes,
 } from 'react';
@@ -12,15 +32,22 @@ import { prefersReducedMotion } from '../lib/theme.ts';
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(' ');
 export { cx };
 
-type Tone = 'ok' | 'warn' | 'danger' | 'brand' | 'muted';
-const TONE_VAR: Record<Tone, string> = { brand: 'var(--brand)', ok: 'var(--ok)', warn: 'var(--warn)', danger: 'var(--danger)', muted: 'var(--muted)' };
+/** Accent tones for icons, chips, stats and charts. Every one works in all six colour themes and in dark mode. */
+export type Accent = 'brand' | 'ok' | 'info' | 'violet' | 'gold' | 'warn' | 'danger' | 'muted';
+type Tone = Accent;
+const TONE_VAR: Record<Accent, string> = {
+  brand: 'var(--brand)', ok: 'var(--ok)', warn: 'var(--warn)', danger: 'var(--danger)', muted: 'var(--muted)',
+  info: 'var(--accent)', violet: 'var(--violet)', gold: 'var(--gold)',
+};
+/** The class that sets --t, --t-soft and --t-ink for a tone, for your own markup. */
+export const toneClass = (tone: Accent = 'brand') => `tone-${tone}`;
 const vars = (o: Record<string, string | number>) => o as CSSProperties;
 
 // ---------- Buttons ----------
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'whatsapp';
 const VARIANTS: Record<Variant, string> = {
   primary: 'btn-primary bg-brand text-white hover:bg-brand-strong dark:text-slate-950',
-  secondary: 'bg-surface text-ink border border-line shadow-[0_1px_1px_rgb(27_31_39/4%)] hover:bg-surface-2',
+  secondary: 'btn-secondary bg-surface text-ink border border-line shadow-[0_1px_1px_rgb(27_31_39/4%)] hover:bg-surface-2',
   ghost: 'text-body hover:bg-surface-2',
   danger: 'bg-danger-solid text-white hover:bg-[color-mix(in_srgb,var(--danger-solid)_86%,#000)]',
   whatsapp: 'bg-wa text-white hover:bg-[color-mix(in_srgb,var(--wa)_86%,#000)]',
@@ -86,20 +113,71 @@ export function IconButton({ label, className, children, ...rest }: ButtonHTMLAt
 // ---------- Layout pieces ----------
 const CARD = 'card rounded-2xl border border-line/80 bg-surface';
 
-export function Card({ className, children, id, to }: { className?: string; children: ReactNode; id?: string; to?: string }) {
-  if (to !== undefined) return <Link id={id} to={to} className={cx(CARD, 'tile block', className)}>{children}</Link>;
-  return <section id={id} className={cx(CARD, className)}>{children}</section>;
+/** `tone` adds a thin glowing line along the top and a faint wash in that colour. */
+export function Card({ className, children, id, to, tone }: { className?: string; children: ReactNode; id?: string; to?: string; tone?: Accent }) {
+  const toned = tone && cx('card-accent', toneClass(tone));
+  if (to !== undefined) return <Link id={id} to={to} className={cx(CARD, 'tile block', toned, className)}>{children}</Link>;
+  return <section id={id} className={cx(CARD, toned, className)}>{children}</section>;
+}
+
+const CHIP_SIZE = { xs: 'size-7 rounded-lg', sm: 'size-8 rounded-[0.7rem]', md: 'size-10 rounded-xl', lg: 'size-12 rounded-2xl' } as const;
+
+/** A coloured square that holds an icon. `solid` fills it with the tone, for the one icon that should stand out. */
+export function IconChip({ icon, tone = 'brand', size = 'md', solid, className }: {
+  icon: ReactNode; tone?: Accent; size?: keyof typeof CHIP_SIZE; solid?: boolean; className?: string;
+}) {
+  return <span aria-hidden="true" className={cx('icon-chip', solid && 'icon-chip-solid', toneClass(tone), CHIP_SIZE[size], className)}>{icon}</span>;
+}
+/** The same chip, named for the icon beside a section or page title. */
+export const SectionIcon = IconChip;
+
+// Buildings of the skyline: x, width, height (from the ground at y = 100), with a spire on the tall one.
+const TOWERS: [number, number, number][] = [[4, 26, 40], [32, 22, 64], [56, 32, 52], [92, 24, 86], [118, 30, 50], [152, 20, 62], [174, 22, 44], [198, 38, 34]];
+const WINDOWS = TOWERS.flatMap(([x, w, h], b) => {
+  const out: [number, number, boolean][] = [];
+  const cols = Math.max(1, Math.floor((w - 6) / 7));
+  const rows = Math.max(1, Math.floor((h - 12) / 9));
+  for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) out.push([x + 4 + c * 7, 100 - h + 7 + r * 9, (r * 5 + c * 3 + b * 2) % 7 < 2]);
+  return out;
+});
+const ROOFLINE = `M0 100${TOWERS.map(([x, w, h]) => `H${x}V${100 - h}H${x + w}V100`).join('')}H240`;
+
+/**
+ * A city skyline with lit windows, a crane and a low sun. Purely decorative and hidden from screen readers.
+ * `brand` suits light cards (buildings in a brand tint); `light` suits dark menus, banners and the hero stat.
+ * The roofline and the crane draw themselves once; nothing loops.
+ */
+export function Skyline({ variant = 'brand', className, sun = true }: { variant?: 'brand' | 'light'; className?: string; sun?: boolean }) {
+  const light = variant === 'light';
+  const body = light ? 'rgb(255 255 255 / 9%)' : 'color-mix(in srgb, var(--brand) 12%, transparent)';
+  const back = light ? 'rgb(255 255 255 / 5%)' : 'color-mix(in srgb, var(--brand) 6%, transparent)';
+  const edge = light ? 'rgb(255 255 255 / 30%)' : 'color-mix(in srgb, var(--brand) 38%, transparent)';
+  const lit = light ? '#ffc46b' : 'var(--gold)';
+  return (
+    <svg viewBox="0 0 240 100" fill="none" aria-hidden="true" className={className} preserveAspectRatio="xMaxYMax meet">
+      {sun && <circle cx="206" cy="30" r="15" fill={lit} opacity={light ? 0.4 : 0.28} />}
+      {sun && <circle cx="206" cy="30" r="24" fill={lit} opacity={light ? 0.1 : 0.08} />}
+      <path d="M14 100V70h18v-8h20v38M120 100V60h16v-6h18v46M180 100V66h26v34" fill={back} />
+      <path className="fade-late" d={ROOFLINE} fill={body} />
+      <path d="M104 14V5" stroke={edge} strokeWidth="1.5" strokeLinecap="round" />
+      <g className="fade-late">
+        {WINDOWS.map(([x, y, on], i) => <rect key={i} x={x} y={y} width="3" height="4" rx="0.6" fill={on ? lit : (light ? '#fff' : 'var(--brand)')} opacity={on ? (light ? 0.75 : 0.9) : 0.12} />)}
+      </g>
+      <path className="draw" d={ROOFLINE} pathLength={1} stroke={edge} strokeWidth="1" strokeLinejoin="round" />
+      <path className="draw" d="M140 50V10M116 13h78M140 10l-20 3M140 10l50 3M180 13v14M176 27h8v5h-8z" pathLength={1} stroke={edge} strokeWidth="1.3" strokeLinecap="round" strokeLinejoin="round" style={vars({ '--i': 3 })} />
+    </svg>
+  );
 }
 
 const MORE_LINK = 'group/more inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[13px] font-medium text-brand-ink hover:bg-brand-soft max-sm:min-h-10';
 
-export function CardHeader({ title, hint, action, icon, count, more }: {
-  title: string; hint?: string; action?: ReactNode; icon?: ReactNode; count?: number; more?: { to: string; label: string };
+export function CardHeader({ title, hint, action, icon, count, more, tone = 'brand' }: {
+  title: string; hint?: string; action?: ReactNode; icon?: ReactNode; count?: number; more?: { to: string; label: string }; tone?: Accent;
 }) {
   return (
     <div className="flex items-center justify-between gap-3 px-4 pt-3.5 pb-2.5">
       <div className="flex min-w-0 items-center gap-2.5">
-        {icon && <span className="grid size-8 shrink-0 place-items-center rounded-xl bg-brand-soft text-brand-ink" aria-hidden="true">{icon}</span>}
+        {icon && <IconChip icon={icon} tone={tone} size="sm" />}
         <div className="min-w-0">
           <h2 className="flex items-center gap-2 text-[15px] font-semibold">
             <span className="truncate">{title}</span>
@@ -131,20 +209,42 @@ export function SectionHeader({ title, hint, action }: { title: string; hint?: s
   );
 }
 
-export function PageHeader({ title, subtitle, actions, back, meta }: {
+/**
+ * The title of a page. `icon` puts a coloured chip beside the title. `band` turns the header into a soft brand band
+ * with a blueprint grid and the skyline, for the main screens. Everything else works as before.
+ */
+export function PageHeader({ title, subtitle, actions, back, meta, icon, tone = 'brand', band }: {
   title: string; subtitle?: string; actions?: ReactNode; back?: { to: string; label: string }; meta?: ReactNode;
+  icon?: ReactNode; tone?: Accent; band?: boolean;
 }) {
+  const heading = (
+    <div className="min-w-0">
+      {back && <Link to={back.to} className="-ml-1 mb-1 inline-flex min-h-8 items-center gap-0.5 rounded-lg pr-2 text-[13px] font-medium text-muted hover:text-ink max-sm:min-h-10"><ChevronLeft size={16} />{back.label}</Link>}
+      <div className="flex min-w-0 items-center gap-3 max-sm:gap-2.5">
+        {icon && <IconChip icon={icon} tone={tone} size={band ? 'lg' : 'md'} solid={band} className="max-sm:size-10 max-sm:rounded-xl" />}
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+            <h1 className={cx('page-title leading-tight font-bold max-sm:text-[22px]', band ? 'text-[28px]' : 'text-[26px]')}>{title}</h1>
+            {meta && <span className="flex flex-wrap items-center gap-1.5">{meta}</span>}
+          </div>
+          {subtitle && <p className="mt-0.5 text-muted max-sm:text-[13px]">{subtitle}</p>}
+        </div>
+      </div>
+    </div>
+  );
+  const tools = actions && <div className="scroll-thin flex flex-wrap items-center gap-2 max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:pb-0.5">{actions}</div>;
+  if (band) {
+    return (
+      <header className="page-band mb-5 px-6 py-5 max-sm:mb-3 max-sm:px-4 max-sm:py-4">
+        <Skyline className="page-band-art" />
+        <div className="flex flex-wrap items-end justify-between gap-3 max-sm:gap-2.5">{heading}{tools}</div>
+      </header>
+    );
+  }
   return (
     <header className="mb-5 flex flex-wrap items-end justify-between gap-3 max-sm:mb-3 max-sm:gap-2">
-      <div className="min-w-0">
-        {back && <Link to={back.to} className="-ml-1 mb-1 inline-flex min-h-8 items-center gap-0.5 rounded-lg pr-2 text-[13px] font-medium text-muted hover:text-ink max-sm:min-h-10"><ChevronLeft size={16} />{back.label}</Link>}
-        <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-          <h1 className="font-display text-[26px] leading-tight font-semibold tracking-[-0.01em] max-sm:text-[22px]">{title}</h1>
-          {meta && <span className="flex flex-wrap items-center gap-1.5">{meta}</span>}
-        </div>
-        {subtitle && <p className="mt-0.5 text-muted max-sm:text-[13px]">{subtitle}</p>}
-      </div>
-      {actions && <div className="scroll-thin flex flex-wrap items-center gap-2 max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:pb-0.5">{actions}</div>}
+      {heading}
+      {tools}
     </header>
   );
 }
@@ -215,7 +315,7 @@ export function CountUp({ value, duration = 800, format }: { value: number; dura
 export function StatusDot({ tone, label }: { tone: Tone; label?: string }) {
   return (
     <span className="inline-flex items-center gap-1.5 text-[13px] text-body">
-      <span className="size-2 shrink-0 rounded-full" style={{ background: TONE_VAR[tone] }} aria-hidden="true" />
+      <span className="dot-halo size-2 shrink-0 rounded-full" style={{ background: TONE_VAR[tone], color: TONE_VAR[tone] }} aria-hidden="true" />
       {label}
     </span>
   );
@@ -226,23 +326,26 @@ export function Delta({ value, goodWhen = 'up', label }: { value: number; goodWh
   const flat = value === 0;
   const good = goodWhen === 'up' ? value > 0 : value < 0;
   return (
-    <span className={cx('num inline-flex items-center gap-0.5 text-xs font-medium', flat ? 'text-muted' : good ? 'text-ok-ink' : 'text-danger-ink')}>
-      {!flat && (value > 0 ? <ArrowUpRight size={13} aria-hidden="true" /> : <ArrowDownRight size={13} aria-hidden="true" />)}
-      <span>{value > 0 ? '+' : ''}{value}%</span>
-      {label && <span className="font-normal text-muted">{label}</span>}
+    <span className="delta num inline-flex items-center gap-1.5 text-xs">
+      <span className={cx('delta-pill inline-flex items-center gap-0.5 rounded-full px-1.5 py-px font-semibold', flat ? 'bg-surface-2 text-muted' : good ? 'bg-ok-soft text-ok-ink' : 'bg-danger-soft text-danger-ink')}>
+        {!flat && (value > 0 ? <ArrowUpRight size={13} aria-hidden="true" /> : <ArrowDownRight size={13} aria-hidden="true" />)}
+        <span>{value > 0 ? '+' : ''}{value}%</span>
+      </span>
+      {label && <span className="delta-label text-muted">{label}</span>}
     </span>
   );
 }
 
 /** A meter. The fill slides inside its own track, so nothing is resized. */
 export function Progress({ value, max = 100, tone = 'brand', size = 'md', label }: {
-  value: number; max?: number; tone?: 'brand' | 'ok' | 'warn' | 'danger'; size?: 'sm' | 'md'; label: string;
+  value: number; max?: number; tone?: Accent; size?: 'sm' | 'md'; label: string;
 }) {
   const v = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
+  const fill = tone === 'brand' ? 'linear-gradient(90deg, var(--brand-2), var(--brand))' : `linear-gradient(90deg, color-mix(in srgb, ${TONE_VAR[tone]} 55%, var(--surface)), ${TONE_VAR[tone]})`;
   return (
     <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.max(0, Math.min(max, value))}
-      className={cx('bar-track rounded-full bg-surface-2', size === 'sm' ? 'h-1.5' : 'h-2.5')}>
-      <div className="grow-x meter-fill h-full rounded-full" style={vars({ background: TONE_VAR[tone], '--v': v })} />
+      className={cx('bar-track rounded-full bg-surface-2 shadow-[inset_0_1px_2px_rgb(0_0_0/8%)]', size === 'sm' ? 'h-1.5' : 'h-2.5')}>
+      <div className="grow-x meter-fill h-full rounded-full" style={vars({ background: fill, '--v': v })} />
     </div>
   );
 }
@@ -254,11 +357,18 @@ export function Ring({ value, size = 56, stroke, tone = 'brand', label, children
   const v = Math.max(0, Math.min(100, Math.round(value)));
   const w = stroke ?? Math.max(4, Math.round(size / 10));
   const r = (size - w) / 2;
+  const grad = `ring-${useId().replace(/:/g, '')}`;
   return (
     <span className="relative inline-grid shrink-0 place-items-center" style={{ width: size, height: size }} role="img" aria-label={`${label}: ${v}%`}>
       <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90" aria-hidden="true">
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="currentColor" strokeOpacity={0.14} strokeWidth={w} />
-        {v > 0 && <circle className="ring-arc" cx={size / 2} cy={size / 2} r={r} fill="none" stroke={TONE_VAR[tone]} strokeWidth={w} strokeLinecap="round" pathLength={1} style={vars({ '--v': v / 100 })} />}
+        <defs>
+          <linearGradient id={grad} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0" style={{ stopColor: tone === 'brand' ? 'var(--brand-2)' : `color-mix(in srgb, ${TONE_VAR[tone]} 60%, #fff)` }} />
+            <stop offset="1" style={{ stopColor: TONE_VAR[tone] }} />
+          </linearGradient>
+        </defs>
+        {v > 0 && <circle className="ring-arc" cx={size / 2} cy={size / 2} r={r} fill="none" stroke={`url(#${grad})`} strokeWidth={w} strokeLinecap="round" pathLength={1} style={vars({ '--v': v / 100 })} />}
       </svg>
       <span className="num absolute inset-0 grid place-items-center leading-none font-semibold" style={{ fontSize: Math.max(11, Math.round(size / 4.2)) }} aria-hidden="true">{children ?? `${v}%`}</span>
     </span>
@@ -266,9 +376,11 @@ export function Ring({ value, size = 56, stroke, tone = 'brand', label, children
 }
 
 /** A tiny trend line that draws itself once. */
-export function Sparkline({ points, width = 96, height = 28, tone = 'brand', label }: {
-  points: number[]; width?: number; height?: number; tone?: 'brand' | 'ok' | 'danger' | 'muted'; label: string;
+export function Sparkline({ points, width = 96, height = 28, tone = 'brand', label, color }: {
+  points: number[]; width?: number; height?: number; tone?: 'brand' | 'ok' | 'danger' | 'muted'; label: string; color?: string;
 }) {
+  const ink = color ?? TONE_VAR[tone];
+  const grad = `spark-${useId().replace(/:/g, '')}`;
   if (points.length < 2) return null;
   const min = Math.min(...points);
   const span = Math.max(...points) - min || 1;
@@ -277,20 +389,27 @@ export function Sparkline({ points, width = 96, height = 28, tone = 'brand', lab
   const y = (p: number) => pad + (1 - (p - min) / span) * (height - pad * 2);
   const d = points.map((p, i) => `${i ? 'L' : 'M'}${x(i).toFixed(1)} ${y(p).toFixed(1)}`).join(' ');
   return (
-    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label} className="shrink-0 overflow-visible">
-      <path className="draw" d={d} pathLength={1} fill="none" stroke={TONE_VAR[tone]} strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" />
-      <circle cx={x(points.length - 1)} cy={y(points[points.length - 1])} r={2.25} fill={TONE_VAR[tone]} />
+    <svg width={width} height={height} viewBox={`0 0 ${width} ${height}`} role="img" aria-label={label} className="spark shrink-0 overflow-visible">
+      <defs>
+        <linearGradient id={grad} x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0" style={{ stopColor: ink, stopOpacity: 0.24 }} />
+          <stop offset="1" style={{ stopColor: ink, stopOpacity: 0 }} />
+        </linearGradient>
+      </defs>
+      <path className="fade-late spark-fill" d={`${d} L${x(points.length - 1).toFixed(1)} ${height} L${x(0).toFixed(1)} ${height} Z`} fill={`url(#${grad})`} />
+      <path className="draw" d={d} pathLength={1} fill="none" stroke={ink} strokeWidth={1.75} strokeLinecap="round" strokeLinejoin="round" />
+      <circle cx={x(points.length - 1)} cy={y(points[points.length - 1])} r={2.25} fill={ink} />
     </svg>
   );
 }
 
-const AVATAR_TONES = ['bg-brand-soft text-brand-ink', 'bg-ok-soft text-ok-ink', 'bg-accent-soft text-accent-ink', 'bg-warn-soft text-warn-ink'];
+const AVATAR_TONES = ['bg-brand-soft text-brand-ink', 'bg-ok-soft text-ok-ink', 'bg-accent-soft text-accent-ink', 'bg-violet-soft text-violet-ink', 'bg-gold-soft text-gold-ink'];
 /** A person's initials in a soft circle. The colour is always the same for the same name. */
 export function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md' | 'lg' }) {
   let hash = 0;
   for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) % 997;
   return (
-    <span aria-hidden="true" className={cx('inline-grid shrink-0 place-items-center rounded-full font-semibold', AVATAR_TONES[hash % AVATAR_TONES.length],
+    <span aria-hidden="true" className={cx('inline-grid shrink-0 place-items-center rounded-full font-semibold ring-2 ring-surface shadow-[0_4px_10px_-6px_rgb(0_0_0/40%)]', AVATAR_TONES[hash % AVATAR_TONES.length],
       size === 'sm' ? 'size-7 text-[11px]' : size === 'lg' ? 'size-11 text-[15px]' : 'size-9 text-[13px]')}>
       {initials(name) || '?'}
     </span>
@@ -308,31 +427,58 @@ export function SuccessTick({ size = 40 }: { size?: number }) {
   );
 }
 
+/** A small filled tick with one soft ring that spreads once. Used on success toasts; fine beside any "Saved". */
+export function ToastTick({ size = 22 }: { size?: number }) {
+  return (
+    <span className="relative inline-grid shrink-0 place-items-center" style={{ width: size, height: size }} aria-hidden="true">
+      <span className="toast-burst" />
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="none">
+        <circle cx="12" cy="12" r="11" fill="var(--ok)" />
+        <path className="draw" d="M7.2 12.4l3.2 3.2 6.4-7" pathLength={1} stroke="#fff" strokeWidth="2.4" strokeLinecap="round" strokeLinejoin="round" style={vars({ '--i': 1 })} />
+      </svg>
+    </span>
+  );
+}
+
 export const Kbd = ({ children }: { children: ReactNode }) => (
   <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-line bg-surface-2 px-1 font-sans text-[11px] font-medium text-muted">{children}</kbd>
 );
 
 // ---------- Stat ----------
-export function Stat({ label, value, hint, tone, to, onClick, active, icon, delta, spark }: {
-  label: string; value: ReactNode; hint?: string; tone?: 'alert'; to?: string; onClick?: () => void; active?: boolean; icon?: ReactNode;
-  delta?: { value: number; label?: string; goodWhen?: 'up' | 'down' }; spark?: number[];
+/**
+ * A number tile. `icon` shows as a chip in the stat's colour. `tone` pins the colour ('alert' is the old red warning).
+ * `variant="hero"` is the big brand tile for the one number that matters most, with the skyline behind it.
+ */
+export function Stat({ label, value, hint, tone, to, onClick, active, icon, delta, spark, variant }: {
+  label: string; value: ReactNode; hint?: string; tone?: 'alert' | Accent; to?: string; onClick?: () => void; active?: boolean; icon?: ReactNode;
+  delta?: { value: number; label?: string; goodWhen?: 'up' | 'down' }; spark?: number[]; variant?: 'hero';
 }) {
   const opens = to !== undefined || !!onClick;
-  const cls = cx(CARD, 'stat px-4 py-3.5', tone === 'alert' && 'stat-alert', opens && 'tile block w-full text-left', active && 'tile-active');
+  const alert = tone === 'alert';
+  const hero = variant === 'hero';
+  const toned = tone && !alert ? cx('stat-toned', toneClass(tone)) : '';
+  const cls = cx(CARD, 'stat', hero ? 'stat-hero px-5 py-4.5' : 'px-4 py-3.5', alert && 'stat-alert', toned, opens && 'tile block w-full text-left', active && 'tile-active');
+  const plain = typeof value === 'number' || typeof value === 'string';
   const body = (
     <>
+      {hero && <Skyline variant="light" className="hero-skyline" />}
       <span className="flex items-start justify-between gap-2">
-        <span className="text-[13px] text-muted">{label}</span>
-        {icon ? <span className="shrink-0 text-muted" aria-hidden="true">{icon}</span> : opens && to !== undefined && <ArrowRight size={15} className="tile-go mt-0.5 text-muted" aria-hidden="true" />}
+        <span className={cx('stat-label flex min-w-0 items-center gap-1 text-muted', hero ? 'text-sm font-medium' : 'text-[13px]')}>
+          <span className="min-w-0">{label}</span>
+          {icon && opens && to !== undefined && <ArrowRight size={14} className="tile-go shrink-0" aria-hidden="true" />}
+        </span>
+        {icon
+          ? <IconChip icon={icon} size={hero ? 'md' : 'sm'} className="stat-chip -mt-0.5 -mr-0.5" />
+          : opens && to !== undefined && <ArrowRight size={15} className="tile-go mt-0.5 text-muted" aria-hidden="true" />}
       </span>
       <span className="mt-0.5 flex items-end justify-between gap-2">
-        <span className={cx('num block text-[28px] leading-tight font-semibold tracking-[-0.01em]', tone === 'alert' ? 'text-danger' : 'text-ink')}>
+        <span className={cx('num block leading-tight font-bold tracking-[-0.02em]', hero ? 'text-[36px] max-sm:text-[30px]' : 'text-[28px]', plain && 'stat-value', alert ? 'text-danger' : 'text-ink')}>
           {typeof value === 'number' ? <CountUp value={value} /> : value}
         </span>
-        {spark && spark.length > 1 && <Sparkline points={spark} label={`${label}, last ${spark.length} days`} tone={tone === 'alert' ? 'danger' : 'brand'} width={72} height={26} />}
+        {spark && spark.length > 1 && <Sparkline points={spark} label={`${label}, last ${spark.length} days`} tone={alert ? 'danger' : 'brand'} color={alert || hero ? undefined : 'var(--stat, var(--brand))'} width={hero ? 96 : 72} height={hero ? 32 : 26} />}
       </span>
       {(hint || delta) && (
-        <span className="mt-0.5 flex flex-wrap items-center gap-x-2 text-[13px] text-muted">
+        <span className="stat-sub mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
           {delta && <Delta value={delta.value} label={delta.label} goodWhen={delta.goodWhen} />}
           {hint && <span>{hint}</span>}
         </span>
@@ -383,22 +529,179 @@ export function InlineLoader({ label = 'Loading' }: { label?: string }) {
 }
 
 // ---------- Empty and notes ----------
-type Art = 'done' | 'search' | 'inbox' | 'calendar' | 'chart' | 'people' | 'money';
-const ART: Record<Exclude<Art, 'done'>, string[]> = {
-  search: ['M27 27l7 7', 'M18 8a10 10 0 1 0 0 20a10 10 0 0 0 0-20'],
-  inbox: ['M6 22l5-13h18l5 13v9H6z', 'M6 22h9a5 5 0 0 0 10 0h9'],
-  calendar: ['M7 10h26v23H7z', 'M7 17h26M14 6v7M26 6v7', 'M14 25l4 4 8-8'],
-  chart: ['M6 34h28', 'M11 34V22M20 34V10M29 34V17'],
-  people: ['M15 8a5.5 5.5 0 1 0 0 11a5.5 5.5 0 0 0 0-11', 'M5 34c0-6 4.5-10 10-10s10 4 10 10', 'M27 11a4.5 4.5 0 0 1 0 9M29 25c4 1 6 4.5 6 9'],
-  money: ['M5 11h30v19H5z', 'M20 15.5a5 5 0 1 0 0 10a5 5 0 0 0 0-10', 'M9.5 15.5h.01M30.5 25.5h.01'],
+type Art = 'done' | 'search' | 'inbox' | 'calendar' | 'chart' | 'people' | 'money' | 'building' | 'keys' | 'phone' | 'chat' | 'files';
+const LINE = 'var(--brand)';
+const SOFT = 'var(--brand-soft)';
+const SURF = 'var(--surface)';
+const EDGE = 'color-mix(in srgb, var(--brand) 22%, var(--line))';
+const D = (i: number) => vars({ '--i': i });
+const draw = { className: 'draw', pathLength: 1, fill: 'none', strokeLinecap: 'round' as const, strokeLinejoin: 'round' as const };
+const Win = ({ x, y, on }: { x: number; y: number; on?: boolean }) => <rect x={x} y={y} width="5" height="6" rx="1" fill={on ? 'var(--gold)' : SOFT} opacity={on ? 0.9 : 1} />;
+
+// Small line drawings, one per kind of empty list. Shapes fade in; at most three lines draw themselves once.
+const SCENES: Record<Exclude<Art, 'done'>, () => ReactNode> = {
+  building: () => (
+    <>
+      <circle className="fade-late" cx="90" cy="24" r="7" fill="var(--gold)" opacity="0.55" />
+      <g className="fade-late">
+        <rect x="38" y="20" width="32" height="64" rx="2" fill={SURF} stroke={EDGE} />
+        <rect x="70" y="44" width="22" height="40" rx="2" fill={SOFT} />
+        {[28, 40, 52, 64].flatMap((y, r) => [44, 53, 62].map((x, c) => <Win key={`${x}-${y}`} x={x - 1} y={y} on={(r + c) % 3 === 0} />))}
+        <rect x="76" y="52" width="4" height="5" rx="1" fill="var(--gold)" opacity="0.8" />
+        <rect x="83" y="62" width="4" height="5" rx="1" fill={SURF} />
+        <rect x="49" y="74" width="10" height="10" rx="1.5" fill={LINE} opacity="0.85" />
+      </g>
+      <path {...draw} d="M38 84V20h32v24h22v40" stroke={LINE} strokeWidth="2" />
+      <path {...draw} d="M20 84h80" stroke={LINE} strokeWidth="2" style={D(2)} />
+    </>
+  ),
+  keys: () => (
+    <>
+      <g className="fade-late">
+        <circle cx="66" cy="52" r="11" fill="var(--gold-soft)" stroke="var(--gold)" strokeWidth="2" />
+        <circle cx="66" cy="52" r="3.5" fill={SURF} />
+        <rect x="30" y="48" width="18" height="24" rx="4" fill={SOFT} transform="rotate(-18 39 60)" />
+        <circle cx="37" cy="53" r="2.5" fill={SURF} transform="rotate(-18 39 60)" />
+      </g>
+      <path {...draw} d="M48 26a11 11 0 1 1 0 22a11 11 0 0 1 0-22" stroke={LINE} strokeWidth="2.2" />
+      <path {...draw} d="M54 45l6 4" stroke={LINE} strokeWidth="2.2" style={D(1)} />
+      <path {...draw} d="M74 60l16 16M84 70l4-4M88 74l4-4" stroke="var(--gold)" strokeWidth="2.6" style={D(2)} />
+    </>
+  ),
+  phone: () => (
+    <>
+      <g className="fade-late">
+        <rect x="42" y="14" width="34" height="64" rx="8" fill={SURF} stroke={EDGE} strokeWidth="1.5" />
+        <rect x="46" y="22" width="26" height="44" rx="3" fill={SOFT} />
+        <circle cx="59" cy="72" r="2.2" fill={EDGE} />
+        <circle cx="59" cy="44" r="9" fill="var(--ok)" />
+        <path d="M55.5 41.5c.8 3 2.8 5.2 6 6.2l1.6-1.6-2-1.6-1 .8c-1-.5-1.9-1.4-2.4-2.4l.8-1-1.6-2z" fill="#fff" />
+      </g>
+      <path {...draw} d="M82 34a12 12 0 0 1 0 18" stroke={LINE} strokeWidth="2.2" />
+      <path {...draw} d="M88 28a20 20 0 0 1 0 30" stroke={LINE} strokeWidth="2.2" style={D(2)} />
+    </>
+  ),
+  chat: () => (
+    <>
+      <g className="fade-late">
+        <path d="M24 26h50a8 8 0 0 1 8 8v20a8 8 0 0 1-8 8H42l-10 9v-9h-8a8 8 0 0 1-8-8V34a8 8 0 0 1 8-8z" fill="var(--wa-soft)" />
+        <path d="M58 50h34a7 7 0 0 1 7 7v14a7 7 0 0 1-7 7h-4v7l-8-7H58a7 7 0 0 1-7-7V57a7 7 0 0 1 7-7z" fill={SURF} stroke={EDGE} strokeWidth="1.5" />
+        <circle cx="68" cy="64" r="2.2" fill={LINE} />
+        <circle cx="75" cy="64" r="2.2" fill={LINE} opacity="0.7" />
+        <circle cx="82" cy="64" r="2.2" fill={LINE} opacity="0.4" />
+      </g>
+      <path {...draw} d="M28 38h36M28 46h24" stroke="var(--wa)" strokeWidth="2.4" />
+    </>
+  ),
+  files: () => (
+    <>
+      <g className="fade-late">
+        <rect x="44" y="18" width="38" height="46" rx="4" fill={SURF} stroke={EDGE} strokeWidth="1.5" transform="rotate(8 63 41)" />
+        <path d="M26 34h20l6 6h34a4 4 0 0 1 4 4v32a4 4 0 0 1-4 4H26a4 4 0 0 1-4-4V38a4 4 0 0 1 4-4z" fill="var(--gold-soft)" stroke="var(--gold)" strokeWidth="1.5" />
+      </g>
+      <path {...draw} d="M52 26h20M52 33h14" stroke={LINE} strokeWidth="2" transform="rotate(8 63 41)" />
+      <path {...draw} d="M34 60h40" stroke="var(--gold)" strokeWidth="2.2" style={D(2)} />
+    </>
+  ),
+  search: () => (
+    <>
+      <g className="fade-late">
+        <rect x="28" y="34" width="20" height="44" rx="2" fill={SOFT} />
+        <rect x="50" y="22" width="18" height="56" rx="2" fill={SOFT} opacity="0.7" />
+        <circle cx="64" cy="44" r="15" fill={SURF} opacity="0.85" />
+      </g>
+      <path {...draw} d="M64 29a15 15 0 1 1 0 30a15 15 0 0 1 0-30" stroke={LINE} strokeWidth="2.6" />
+      <path {...draw} d="M20 78h52" stroke={EDGE} strokeWidth="2" style={D(1)} />
+      <path {...draw} d="M75 55l13 13" stroke={LINE} strokeWidth="4" style={D(2)} />
+    </>
+  ),
+  inbox: () => (
+    <>
+      <g className="fade-late">
+        <rect x="42" y="16" width="36" height="26" rx="3" fill={SURF} stroke={EDGE} strokeWidth="1.5" />
+        <path d="M44 18l16 12 16-12" stroke={EDGE} strokeWidth="1.5" fill="none" />
+        <path d="M26 52l8-16h52l8 16v22a4 4 0 0 1-4 4H30a4 4 0 0 1-4-4z" fill={SOFT} />
+      </g>
+      <path {...draw} d="M26 52l8-16h52l8 16v22a4 4 0 0 1-4 4H30a4 4 0 0 1-4-4z" stroke={LINE} strokeWidth="2" />
+      <path {...draw} d="M26 52h20a14 14 0 0 0 28 0h20" stroke={LINE} strokeWidth="2.4" style={D(2)} />
+    </>
+  ),
+  calendar: () => (
+    <>
+      <g className="fade-late">
+        <rect x="28" y="20" width="64" height="58" rx="8" fill={SURF} stroke={EDGE} strokeWidth="1.5" />
+        <path d="M28 28a8 8 0 0 1 8-8h48a8 8 0 0 1 8 8v8H28z" fill={LINE} />
+        <rect x="42" y="14" width="4" height="12" rx="2" fill="var(--ink)" opacity="0.55" />
+        <rect x="74" y="14" width="4" height="12" rx="2" fill="var(--ink)" opacity="0.55" />
+        {[44, 56].flatMap((y) => [38, 50, 62, 74].map((x) => <rect key={`${x}-${y}`} x={x} y={y} width="7" height="6" rx="1.5" fill={x === 74 && y === 56 ? 'var(--gold)' : SOFT} />))}
+      </g>
+      <path {...draw} d="M48 70l6 5 12-12" stroke="var(--ok)" strokeWidth="3" />
+    </>
+  ),
+  chart: () => (
+    <>
+      <g className="fade-late">
+        <rect x="30" y="54" width="12" height="26" rx="3" fill="var(--accent)" opacity="0.75" />
+        <rect x="48" y="40" width="12" height="40" rx="3" fill={LINE} opacity="0.85" />
+        <rect x="66" y="48" width="12" height="32" rx="3" fill="var(--ok)" opacity="0.75" />
+        <rect x="84" y="28" width="12" height="52" rx="3" fill="var(--violet)" opacity="0.7" />
+      </g>
+      <path {...draw} d="M24 80h78" stroke={EDGE} strokeWidth="2" />
+      <path {...draw} d="M30 46l18-14 18 8 26-20" stroke="var(--gold)" strokeWidth="2.6" style={D(2)} />
+    </>
+  ),
+  people: () => (
+    <>
+      <g className="fade-late">
+        <circle cx="76" cy="36" r="10" fill="var(--accent-soft)" />
+        <path d="M60 76c0-10 7-17 16-17s16 7 16 17z" fill="var(--accent-soft)" />
+        <circle cx="50" cy="38" r="12" fill={SOFT} />
+        <path d="M30 80c0-12 9-20 20-20s20 8 20 20z" fill={SOFT} />
+      </g>
+      <path {...draw} d="M50 26a12 12 0 1 1 0 24a12 12 0 0 1 0-24" stroke={LINE} strokeWidth="2.2" />
+      <path {...draw} d="M30 80c0-12 9-20 20-20s20 8 20 20" stroke={LINE} strokeWidth="2.2" style={D(2)} />
+    </>
+  ),
+  money: () => (
+    <>
+      <g className="fade-late">
+        <rect x="24" y="30" width="62" height="36" rx="5" fill="var(--ok-soft)" stroke="var(--ok)" strokeWidth="1.5" />
+        <circle cx="55" cy="48" r="10" fill={SURF} />
+        <text x="55" y="53" textAnchor="middle" fontSize="14" fontWeight="700" fill="var(--ok-ink)">{'₹'}</text>
+        <circle cx="84" cy="70" r="10" fill="var(--gold)" opacity="0.9" />
+        <circle cx="84" cy="70" r="6" fill="none" stroke="#fff" strokeOpacity="0.6" />
+      </g>
+      <path {...draw} d="M30 36h8M72 60h8" stroke="var(--ok)" strokeWidth="2.4" />
+      <path {...draw} d="M20 80h56" stroke={EDGE} strokeWidth="2" style={D(2)} />
+    </>
+  ),
 };
+
 function EmptyArt({ art }: { art: Art }) {
-  if (art === 'done') return <SuccessTick size={44} />;
+  const id = `empty-${useId().replace(/:/g, '')}`;
   return (
-    <span className="grid size-14 place-items-center rounded-full bg-surface-2 text-muted">
-      <svg width="30" height="30" viewBox="0 0 40 40" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-        {ART[art].map((d, i) => <path key={d} className="draw" d={d} pathLength={1} style={vars({ '--i': i * 2 })} />)}
+    <span className="empty-art relative inline-block">
+      <svg width="120" height="96" viewBox="0 0 120 96" fill="none" aria-hidden="true">
+        <defs>
+          <radialGradient id={id} cx="0.5" cy="0.45" r="0.5">
+            <stop offset="0" style={{ stopColor: 'var(--brand)', stopOpacity: 0.16 }} />
+            <stop offset="1" style={{ stopColor: 'var(--brand)', stopOpacity: 0 }} />
+          </radialGradient>
+        </defs>
+        <circle cx="60" cy="48" r="46" fill={`url(#${id})`} />
+        <ellipse cx="60" cy="86" rx="36" ry="4" fill="var(--ink)" opacity="0.06" />
+        {art === 'done'
+          ? (
+            <g className="fade-late">
+              <path d="M28 26l2 5 5 2-5 2-2 5-2-5-5-2 5-2z" fill="var(--gold)" />
+              <path d="M92 20l1.5 3.5 3.5 1.5-3.5 1.5-1.5 3.5-1.5-3.5-3.5-1.5 3.5-1.5z" fill="var(--brand)" opacity="0.7" />
+              <circle cx="96" cy="64" r="3" fill="var(--ok)" opacity="0.6" />
+              <circle cx="22" cy="62" r="2" fill="var(--brand)" opacity="0.5" />
+            </g>
+          )
+          : SCENES[art]()}
       </svg>
+      {art === 'done' && <span className="absolute inset-0 grid place-items-center pb-2"><SuccessTick size={52} /></span>}
     </span>
   );
 }
@@ -408,9 +711,9 @@ export function Empty({ title, children, art, action }: {
 }) {
   return (
     <div className="px-4 py-10 text-center">
-      {art && <div className="mb-3 flex justify-center"><EmptyArt art={art} /></div>}
-      <p className="font-medium text-ink">{title}</p>
-      {children && <div className="mt-1 text-muted">{children}</div>}
+      {art && <div className="mb-2 flex justify-center"><EmptyArt art={art} /></div>}
+      <p className="text-[15px] font-semibold text-ink">{title}</p>
+      {children && <div className="mx-auto mt-1 max-w-md text-muted">{children}</div>}
       {action && (
         <div className="mt-4">
           {action.to !== undefined
@@ -443,14 +746,24 @@ export function Notice({ children }: { children: ReactNode }) {
 
 const BADGES = {
   neutral: 'bg-surface-2 text-body border-line',
-  brand: 'bg-brand-soft text-brand-ink border-transparent',
-  green: 'bg-ok-soft text-ok-ink border-transparent',
-  amber: 'bg-warn-soft text-warn-ink border-transparent',
-  red: 'bg-danger-soft text-danger-ink border-transparent',
+  brand: 'bg-brand-soft text-brand-ink border-brand/20',
+  green: 'bg-ok-soft text-ok-ink border-ok/20',
+  amber: 'bg-warn-soft text-warn-ink border-warn/25',
+  red: 'bg-danger-soft text-danger-ink border-danger/20',
+  info: 'bg-accent-soft text-accent-ink border-accent/20',
+  violet: 'bg-violet-soft text-violet-ink border-violet/20',
 };
-export const Badge = ({ tone = 'neutral', children }: { tone?: keyof typeof BADGES; children: ReactNode }) => (
-  <span className={cx('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap', BADGES[tone])}>{children}</span>
-);
+const BADGE_DOT: Record<keyof typeof BADGES, string> = { neutral: 'bg-muted', brand: 'bg-brand', green: 'bg-ok', amber: 'bg-warn', red: 'bg-danger', info: 'bg-accent', violet: 'bg-violet' };
+/** A soft status pill. Coloured tones show a small dot, unless the badge already holds an icon or `dot` is false. */
+export const Badge = ({ tone = 'neutral', children, dot }: { tone?: keyof typeof BADGES; children: ReactNode; dot?: boolean }) => {
+  const showDot = dot ?? (tone !== 'neutral' && !Children.toArray(children).some(isValidElement));
+  return (
+    <span className={cx('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap', BADGES[tone])}>
+      {showDot && <span className={cx('size-1.5 shrink-0 rounded-full', BADGE_DOT[tone])} aria-hidden="true" />}
+      {children}
+    </span>
+  );
+};
 
 export const TempBadge = ({ value }: { value: string }) => (
   <Badge tone={value === 'Hot' ? 'red' : value === 'Warm' ? 'amber' : 'neutral'}>{value}</Badge>
@@ -507,7 +820,7 @@ export function Switch({ checked, onChange, label, disabled, busy }: { checked: 
   return (
     <button type="button" role="switch" aria-checked={checked} aria-label={label} title={label} disabled={disabled || busy} onClick={() => onChange(!checked)}
       className="inline-flex h-10 w-12 shrink-0 items-center justify-center disabled:opacity-50">
-      <span className={cx('relative block h-6 w-11 rounded-full transition-colors', checked ? 'bg-brand' : 'bg-line')}>
+      <span className={cx('relative block h-6 w-11 rounded-full transition-colors', checked ? 'brand-grad shadow-[0_4px_12px_-6px_var(--brand)]' : 'bg-line')}>
         <span className={cx('seg-thumb absolute top-0.5 left-0.5 grid size-5 place-items-center rounded-full bg-white shadow-sm', checked && 'translate-x-5')}>
           {busy && <LoaderCircle size={12} className="animate-spin text-slate-500" />}
         </span>
@@ -536,7 +849,7 @@ export function Segmented<T extends string>({ label, value, onChange, options }:
   const index = Math.max(0, options.findIndex((o) => o.value === value));
   return (
     <div role="radiogroup" aria-label={label} className="seg" onKeyDown={(e) => arrowMove(e, '[role="radio"]')?.click()}>
-      <span aria-hidden="true" className="seg-thumb absolute inset-y-[3px] left-[3px] rounded-[0.65rem] bg-surface shadow-[0_1px_2px_rgb(0_0_0/12%)]"
+      <span aria-hidden="true" className="seg-thumb absolute inset-y-[3px] left-[3px] rounded-[0.65rem] bg-surface shadow-[0_1px_2px_rgb(0_0_0/12%),0_4px_10px_-6px_rgb(0_0_0/25%)] ring-1 ring-line/60"
         style={{ width: `calc((100% - 6px) / ${options.length || 1})`, transform: `translateX(${index * 100}%)` }} />
       {options.map((o) => (
         <button key={o.value} type="button" role="radio" aria-checked={o.value === value} tabIndex={o.value === value ? 0 : -1} onClick={() => onChange(o.value)}
@@ -577,7 +890,7 @@ export function Tabs<T extends string>({ label, value, onChange, tabs }: {
             {t.alert && t.count == null && <span className="size-2 rounded-full bg-danger" aria-label="Needs attention" />}
           </button>
         ))}
-        <span aria-hidden="true" className="tab-ink pointer-events-none absolute bottom-[-1px] left-0 h-0.5 w-[100px] origin-left bg-brand"
+        <span aria-hidden="true" className="tab-ink brand-grad pointer-events-none absolute bottom-[-1px] left-0 h-[3px] w-[100px] origin-left shadow-[0_2px_8px_-2px_var(--brand)]"
           style={{ transform: `translateX(${ink?.x ?? 0}px) scaleX(${(ink?.w ?? 0) / 100})`, opacity: ink ? 1 : 0 }} />
       </div>
     </div>
@@ -632,7 +945,7 @@ export function Stepper({ steps, current, onPick, disabled }: { steps: string[];
         const off = !onPick || !!disabled?.(i);
         const mark = (
           <>
-            <span className={cx('grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold', now ? 'bg-brand text-white dark:text-slate-950' : done ? 'bg-ok-soft text-ok-ink' : 'bg-surface-2 text-muted')}>
+            <span className={cx('grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold', now ? 'brand-grad text-white shadow-[0_6px_14px_-8px_var(--brand)] dark:text-slate-950' : done ? 'bg-ok-soft text-ok-ink' : 'bg-surface-2 text-muted')}>
               {done ? <Check size={13} /> : i + 1}
             </span>
             <span className={cx('text-[13px] whitespace-nowrap', now ? 'font-semibold text-ink' : done ? 'text-body' : 'text-muted')}>{s}</span>
@@ -856,7 +1169,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         <div className="toast-stack pointer-events-none fixed inset-x-3 z-[60] flex flex-col items-center gap-2" aria-live="polite">
           {toasts.map((t) => (
             <div key={t.id} style={vars({ '--pop-origin': 'bottom center' })}
-              className={cx('pop pointer-events-auto flex max-w-md items-center gap-3 rounded-xl py-2 pr-2 pl-4 text-sm text-white shadow-[var(--shadow-pop)]', t.bad ? 'bg-danger-solid' : 'bg-slate-900 ring-1 ring-white/10')}>
+              className={cx('pop pointer-events-auto flex max-w-md items-center gap-3 rounded-2xl py-2 pr-2 pl-3 text-sm text-white shadow-[var(--shadow-pop)]', t.bad ? 'bg-danger-solid' : 'bg-slate-900/95 ring-1 ring-white/10 backdrop-blur-sm')}>
+              {t.bad ? <TriangleAlert size={17} className="ml-0.5 shrink-0" aria-hidden="true" /> : <ToastTick />}
               <span className="py-0.5 pr-2">{t.text}</span>
               {t.action && <button type="button" onClick={() => { dismiss(t.id); t.action!.onClick(); }} className="min-h-8 shrink-0 rounded-lg bg-white/15 px-3 text-[13px] font-semibold hover:bg-white/25 max-sm:min-h-10">{t.action.label}</button>}
             </div>

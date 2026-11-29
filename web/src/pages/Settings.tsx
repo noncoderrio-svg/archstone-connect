@@ -1,17 +1,24 @@
 import { AuditLog } from '../components/AuditLog.tsx';
-import { CircleCheck, CircleDashed, Copy, Plus, Trash2 } from 'lucide-react';
+import { Bell, CircleCheck, CircleDashed, Cloud, Copy, Plug, Plus, Settings as SettingsIcon, ShieldCheck, Smartphone, Sparkles, Trash2, Workflow } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FEATURES, FEATURE_GROUPS, ROLES, ROLE_LABELS, SOURCES, STAGES, type FeatureDef } from '../../../shared/domain.ts';
 import { DatePill, FilterBar, FilterPill, SearchBox, dateBounds, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { LABEL_COLORS, LabelChip } from '../components/Labels.tsx';
-import { Badge, Button, Card, CardHeader, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Segmented, SelectField, Spinner, Switch, TextField, cx, useAction, useConfirm } from '../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Segmented, Select, SelectField, Spinner, Switch, Tabs, TextField, cx, useAction, useConfirm } from '../components/ui.tsx';
 import { api, uploadWithProgress, useApi } from '../lib/api.ts';
 import { dateTime } from '../lib/format.ts';
 import { useAuth } from '../lib/auth.tsx';
 
 const TABS = ['Features', 'Mobile app', 'Rules', 'Calls and AI', 'Alerts', 'Workflows', 'Labels', 'Reports', 'Integrations', 'Automations', 'Deleted leads', 'Audit log'] as const;
+
+/** The tabs sit in three groups so the row stays short. Which tabs show is still decided by the same admin check. */
+const TAB_GROUPS: { label: string; tabs: (typeof TABS)[number][] }[] = [
+  { label: 'General', tabs: ['Features', 'Mobile app', 'Rules', 'Labels'] },
+  { label: 'Alerts and automation', tabs: ['Calls and AI', 'Alerts', 'Workflows', 'Automations', 'Reports'] },
+  { label: 'Data and security', tabs: ['Integrations', 'Deleted leads', 'Audit log'] },
+];
 
 const TRIGGERS = [{ value: 'lead_created', label: 'A new lead arrives' }, { value: 'stage_changed', label: 'A lead moves to a stage' }, { value: 'lead_idle', label: 'A lead goes quiet' }];
 const ACTIONS = [
@@ -71,13 +78,14 @@ function Workflows() {
   const { data, reload } = useApi('/workflows');
   const [editing, setEditing] = useState<any>(null);
   const { run } = useAction();
+  const askConfirm = useConfirm();
   if (!data) return <Spinner />;
   const toggle = async (r: any) => { await run(() => api.put(`/workflows/${r.id}`, { ...r, enabled: !r.enabled })); void reload(); };
-  const remove = async (r: any) => { if (confirm(`Delete the rule "${r.name}"?`)) { await run(() => api.del(`/workflows/${r.id}`), 'Rule deleted'); void reload(); } };
+  const remove = async (r: any) => { if (await askConfirm({ title: `Delete the rule "${r.name}"?`, confirmLabel: 'Delete', danger: true })) { await run(() => api.del(`/workflows/${r.id}`), 'Rule deleted'); void reload(); } };
   return (
-    <Card className="max-w-3xl">
-      <CardHeader title="Workflow rules" hint="If this happens, do that, automatically." action={<Button size="sm" variant="primary" onClick={() => setEditing(BLANK_RULE)}><Plus size={14} />New rule</Button>} />
-      {!data.rules.length && <p className="p-6 text-center text-muted">No rules yet. Start with one, such as a follow-up five minutes after every new Meta lead.</p>}
+    <Card tone="violet" className="max-w-3xl">
+      <CardHeader tone="violet" icon={<Workflow size={16} />} title="Workflow rules" hint="If this happens, do that, automatically." action={<Button size="sm" variant="primary" onClick={() => setEditing(BLANK_RULE)}><Plus size={14} />New rule</Button>} />
+      {!data.rules.length && <Empty title="No rules yet" art="chart" action={{ label: 'New rule', onClick: () => setEditing(BLANK_RULE) }}>Start with one, such as a follow-up five minutes after every new Meta lead.</Empty>}
       <ul className="divide-y divide-line">
         {data.rules.map((r: any) => (
           <li key={r.id} className="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -164,8 +172,8 @@ function ResetPins() {
     if (done) window.dispatchEvent(new Event('pins-changed'));
   };
   return (
-    <Card>
-      <CardHeader title="Menu pins" />
+    <Card tone="gold">
+      <CardHeader tone="gold" icon={<SettingsIcon size={16} />} title="Menu pins" />
       <div className="flex flex-wrap items-center gap-3 border-t border-line px-4 py-3">
         <p className="min-w-0 flex-1 text-[13px] text-muted">Each person can pin up to 8 pages to the top of their menu. Use this to start everyone again from the default pins for their role.</p>
         <Button busy={busy} onClick={() => void reset()}>Reset everyone&apos;s pins to the default</Button>
@@ -214,7 +222,7 @@ function FeatureSwitches() {
         const rows = catalog.filter((c) => c.group === group);
         if (!rows.length) return null;
         return (
-          <Card key={group}>
+          <Card key={group} tone="brand">
             <CardHeader title={group} />
             <ul className="divide-y divide-line border-t border-line">
               {rows.map((c) => {
@@ -288,8 +296,8 @@ function MobileAppSettings() {
   };
   return (
     <div className="max-w-2xl space-y-3">
-      <Card className="p-4">
-        <CardHeader title="Android app" hint="Staff download it from the link below or by scanning the QR code. Uploading a new version replaces the old one; no redeploy is needed." />
+      <Card tone="ok" className="p-4">
+        <CardHeader tone="ok" icon={<Smartphone size={16} />} title="Android app" hint="Staff download it from the link below or by scanning the QR code. Uploading a new version replaces the old one; no redeploy is needed." />
         {apk ? (
           <div className="mt-2 flex flex-wrap items-center gap-3 rounded-lg bg-surface-2 px-3 py-2.5">
             <div className="min-w-0 flex-1 text-sm">
@@ -320,8 +328,8 @@ function MobileAppSettings() {
         )}
       </Card>
 
-      <Card className="p-4">
-        <CardHeader title="Download page" hint="Share this link on WhatsApp, or show the QR code at the office." />
+      <Card tone="info" className="p-4">
+        <CardHeader tone="info" icon={<Cloud size={16} />} title="Download page" hint="Share this link on WhatsApp, or show the QR code at the office." />
         <div className="mt-2 flex flex-wrap items-center gap-4">
           <img src="/app/qr.svg" alt="QR code for the download page" className="size-32 rounded-lg border border-line bg-white p-1" />
           <div className="min-w-0 space-y-2">
@@ -334,8 +342,8 @@ function MobileAppSettings() {
         </div>
       </Card>
 
-      <Card className="p-4">
-        <CardHeader title="iPhone app" hint="When the iPhone app is ready on TestFlight or the App Store, paste its link here. Until then, iPhone users are shown how to add the CRM to their home screen." />
+      <Card tone="violet" className="p-4">
+        <CardHeader tone="violet" icon={<Smartphone size={16} />} title="iPhone app" hint="When the iPhone app is ready on TestFlight or the App Store, paste its link here. Until then, iPhone users are shown how to add the CRM to their home screen." />
         <div className="mt-2 flex gap-2">
           <Input aria-label="iPhone app link" placeholder="https://testflight.apple.com/join/…" value={ios ?? data.links.ios_url} onChange={(e) => setIos(e.target.value)} />
           <Button busy={busy} onClick={() => run(async () => { await api.put('/mobile-app/links', { ios_url: (ios ?? data.links.ios_url).trim() }); setIos(null); await reload(); }, 'Saved')}>Save</Button>
@@ -497,7 +505,7 @@ function DeletedLeads() {
       <DatePill label="Deleted" preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => set({ date, from, to })} />
     </FilterBar>
     <Card className="max-w-3xl">
-      {!rows.length && <p className="p-6 text-center text-muted">No deleted leads.</p>}
+      {!rows.length && <Empty title="No deleted leads" art="files" />}
       <ul className="divide-y divide-line">{rows.map((l: any) => (
         <li key={l.id} className="flex items-center justify-between gap-3 px-4 py-2.5 text-sm">
           <span><span className="font-medium text-ink">{l.name}</span><span className="block text-xs text-muted">{l.stage} · deleted {dateTime(l.deleted_at)}</span></span>
@@ -530,8 +538,8 @@ function BackupCard({ last, reload }: { last: string; reload: () => void }) {
     reload();
   }, 'Backup sent to your browser. Check your Downloads folder for the file.');
   return (
-    <Card className="max-w-3xl">
-      <CardHeader title="Offsite backup" hint={last ? `Last downloaded ${dateTime(last)}.` : 'You have not downloaded a backup yet.'} />
+    <Card tone="ok" className="max-w-3xl">
+      <CardHeader tone="ok" icon={<ShieldCheck size={16} />} title="Offsite backup" hint={last ? `Last downloaded ${dateTime(last)}.` : 'You have not downloaded a backup yet.'} />
       <div className="space-y-3 px-4 pb-4">
         <p className="text-[13px] text-muted">Downloads one encrypted file with your database, uploads and encryption key. Keep it away from this system, for example on a drive or in your own cloud storage. Use Chrome or Edge on a computer. Downloads may not save in the Android app or in other built-in browsers.</p>
         <Notice>Write your passphrase down somewhere safe. It is never stored, so without it this backup cannot be opened by anyone.</Notice>
@@ -586,8 +594,8 @@ function FirebaseCard({ firebase, reload }: { firebase: any; reload: () => void 
   );
 
   return (
-    <Card className="max-w-3xl">
-      <CardHeader title="Android app notifications" hint="Both files come from the same Firebase project. You can replace them here at any time, with no app update." />
+    <Card tone="info" className="max-w-3xl">
+      <CardHeader tone="info" icon={<Bell size={16} />} title="Android app notifications" hint="Both files come from the same Firebase project. You can replace them here at any time, with no app update." />
       <div className="divide-y divide-line">
         <div className="flex flex-wrap items-center justify-between gap-3 p-4">
           <div className="min-w-0">
@@ -718,8 +726,8 @@ function AiSwitch({ canEdit }: { canEdit: boolean }) {
   };
   const missing = data.choice !== 'auto' && !data[data.choice];
   return (
-    <Card className="mb-4 max-w-3xl">
-      <CardHeader title="Which AI to use" hint="For the AI assistant, lead summaries, WhatsApp drafts, the morning brief, the AI marketing team and call summaries." />
+    <Card tone="violet" className="mb-4 max-w-3xl">
+      <CardHeader tone="violet" icon={<Sparkles size={16} />} title="Which AI to use" hint="For the AI assistant, lead summaries, WhatsApp drafts, the morning brief, the AI marketing team and call summaries." />
       <div className="space-y-2 px-4 pb-4">
         {canEdit ? (
           <Segmented<AiChoice> label="Which AI to use" value={data.choice} onChange={(v) => void pick(v)} options={[
@@ -743,8 +751,8 @@ function Integrations({ items, reload }: { items: any[]; reload: () => void }) {
   return (
     <>
     <AiSwitch canEdit={canEdit} />
-    <Card className="max-w-3xl">
-      <CardHeader title="Connections" hint={canEdit ? 'Add or change each connection here. No restart is needed.' : 'Only an administrator can change these.'} />
+    <Card tone="brand" className="max-w-3xl">
+      <CardHeader icon={<Plug size={16} />} title="Connections" hint={canEdit ? 'Add or change each connection here. No restart is needed.' : 'Only an administrator can change these.'} />
       <ul className="divide-y divide-line">
         {items.map((i) => (
           <li key={i.key} className="flex flex-wrap items-center gap-3 px-4 py-3">
@@ -912,8 +920,8 @@ function CallSyncSettings({ onSaved }: { onSaved: () => void }) {
         <Button variant="primary" busy={busy} onClick={ask}>Save call settings</Button>
       </Card>
 
-      <Card className="max-w-3xl">
-        <CardHeader title="Storage" hint="Recordings are kept encrypted on the server's own disk. They have no public link." />
+      <Card tone="info" className="max-w-3xl">
+        <CardHeader tone="info" icon={<Cloud size={16} />} title="Storage" hint="Recordings are kept encrypted on the server's own disk. They have no public link." />
         <dl className="grid gap-x-6 gap-y-2 px-4 pb-4 text-sm sm:grid-cols-2">
           <div><dt className="text-muted">Recordings filed on leads</dt><dd className="font-medium text-ink">{s.recordings.toLocaleString('en-IN')} · {megabytes(s.bytes)}</dd></div>
           <div><dt className="text-muted">Recordings waiting for review</dt><dd className="font-medium text-ink">{s.parked.toLocaleString('en-IN')} · {megabytes(s.parked_bytes)}</dd></div>
@@ -1082,14 +1090,25 @@ export default function Settings() {
   if (error || !data) return <Page><ErrorNote>{error}</ErrorNote></Page>;
   const tabs = TABS.filter((t) => !['Features', 'Mobile app'].includes(t) || data.is_admin); // Administrators only.
   const current = tab && tabs.includes(tab) ? tab : tabs[0];
+  const group = TAB_GROUPS.find((g) => g.tabs.includes(current)) ?? TAB_GROUPS[0];
+  const groups = TAB_GROUPS.map((g) => ({ ...g, tabs: g.tabs.filter((t) => tabs.includes(t)) })).filter((g) => g.tabs.length);
   return (
     <Page>
-      <PageHeader title="Settings" />
-      <div className="scroll-thin mb-4 flex gap-1 overflow-x-auto border-b border-line" role="tablist">
-        {tabs.map((t) => (
-          <button key={t} role="tab" aria-selected={current === t} onClick={() => setTab(t)}
-            className={cx('-mb-px border-b-2 px-3 py-2 text-sm whitespace-nowrap', current === t ? 'border-brand font-medium text-brand-ink' : 'border-transparent text-muted')}>{t}</button>
-        ))}
+      <PageHeader band icon={<SettingsIcon size={22} />} title="Settings" subtitle="Rules, alerts, connections and security for the whole team." />
+      {/* Phones: one list of every tab. Larger screens: three groups, then that group's tabs. */}
+      <div className="mb-4 sm:hidden">
+        <Select aria-label="Settings section" value={current} onChange={(e) => setTab(e.target.value as (typeof TABS)[number])}>
+          {groups.map((g) => <optgroup key={g.label} label={g.label}>{g.tabs.map((t) => <option key={t} value={t}>{t}</option>)}</optgroup>)}
+        </Select>
+      </div>
+      <div className="mb-4 max-sm:hidden">
+        {groups.length > 1 && (
+          <div className="mb-2 max-w-xl">
+            <Segmented label="Settings group" value={group.label} onChange={(g) => { const next = groups.find((x) => x.label === g); if (next) setTab(next.tabs[0]); }}
+              options={groups.map((g) => ({ value: g.label, label: g.label }))} />
+          </div>
+        )}
+        <Tabs label="Settings tabs" value={current} onChange={setTab} tabs={(groups.find((g) => g.label === group.label)?.tabs ?? tabs).map((t) => ({ value: t, label: t }))} />
       </div>
       {current === 'Features' && <FeatureSwitches />}
       {current === 'Mobile app' && <MobileAppSettings />}

@@ -1,10 +1,11 @@
 // The Overview tab: the cards from the owner's brief (each one opens the matching list), calls by hour,
 // what needs attention, the employee table and storage. All numbers come from the server for the chosen dates.
-import { useRef } from 'react';
+import { Clock, CloudOff, CloudUpload, Hourglass, Link2Off, Mic, Phone, PhoneIncoming, PhoneMissed, PhoneOutgoing, UserX, WifiOff } from 'lucide-react';
+import { useRef, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { ROLE_LABELS, type Role } from '../../../../shared/domain.ts';
 import { BarList, StackBar } from '../../components/Charts.tsx';
-import { Badge, Button, Card, CardHeader, Empty, Notice, Stat, StatusDot, cx } from '../../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, Empty, Notice, Stat, StatusDot, cx, type Accent } from '../../components/ui.tsx';
 import { useApi } from '../../lib/api.ts';
 import { useAuth } from '../../lib/auth.tsx';
 import { ago } from '../../lib/format.ts';
@@ -31,8 +32,8 @@ interface EmployeeRow {
 const FILTER_KEYS = ['employee', 'team', 'project', 'source', 'type', 'status', 'recording', 'match', 'device'] as const;
 
 /** One overview card. It opens the list that makes up its number. */
-function Tile({ label, value, hint, alert, onClick }: { label: string; value: number | string; hint?: string; alert?: boolean; onClick: () => void }) {
-  return <Stat label={label} value={value} hint={hint} tone={alert ? 'alert' : undefined} onClick={onClick} />;
+function Tile({ label, value, hint, alert, tone, icon, onClick }: { label: string; value: number | string; hint?: string; alert?: boolean; tone?: Accent; icon?: ReactNode; onClick: () => void }) {
+  return <Stat label={label} value={value} hint={hint} tone={alert ? 'alert' : tone} icon={icon} onClick={onClick} />;
 }
 
 const hourWords = (h: number) => {
@@ -165,7 +166,7 @@ export function OverviewTab({ p, lookups }: { p: CallParams; lookups: Lookups })
       )}
       {notStarted && (
         <Card className="mb-3">
-          <Empty title={manage ? 'No company phone is connected yet' : 'No company phone on your team is connected yet'}>
+          <Empty art="phone" title={manage ? 'No company phone is connected yet' : 'No company phone on your team is connected yet'}>
             The numbers below fill in once phones start syncing.
             <SetupSteps steps={[
               manage
@@ -179,23 +180,23 @@ export function OverviewTab({ p, lookups }: { p: CallParams; lookups: Lookups })
       )}
 
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-4">
-        <Tile label={`Total calls ${when}`} value={c.total} hint={`${c.answered} answered`} onClick={() => toCalls()} />
-        <Tile label="Incoming" value={c.incoming} onClick={() => toCalls({ type: 'incoming' })} />
-        <Tile label="Outgoing" value={c.outgoing} hint={c.not_answered ? `${c.not_answered} not answered` : undefined} onClick={() => toCalls({ type: 'outgoing' })} />
-        <Tile label="Missed" value={c.missed} alert={c.missed > 0} hint={c.rejected ? `plus ${c.rejected} rejected` : undefined} onClick={() => toCalls({ type: 'missed' })} />
-        <Tile label="Total talk time" value={c.talk_seconds ? callLength(c.talk_seconds) : '0m'} hint="answered calls" onClick={() => toCalls({ status: 'answered' })} />
-        <Tile label="Recordings captured" value={c.recordings_captured}
+        <Tile tone="brand" icon={<Phone size={18} />} label={`Total calls ${when}`} value={c.total} hint={`${c.answered} answered`} onClick={() => toCalls()} />
+        <Tile tone="ok" icon={<PhoneIncoming size={18} />} label="Incoming" value={c.incoming} onClick={() => toCalls({ type: 'incoming' })} />
+        <Tile tone="info" icon={<PhoneOutgoing size={18} />} label="Outgoing" value={c.outgoing} hint={c.not_answered ? `${c.not_answered} not answered` : undefined} onClick={() => toCalls({ type: 'outgoing' })} />
+        <Tile tone="danger" icon={<PhoneMissed size={18} />} label="Missed" value={c.missed} alert={c.missed > 0} hint={c.rejected ? `plus ${c.rejected} rejected` : undefined} onClick={() => toCalls({ type: 'missed' })} />
+        <Tile tone="violet" icon={<Clock size={18} />} label="Total talk time" value={c.talk_seconds ? callLength(c.talk_seconds) : '0m'} hint="answered calls" onClick={() => toCalls({ status: 'answered' })} />
+        <Tile tone="gold" icon={<Mic size={18} />} label="Recordings captured" value={c.recordings_captured}
           hint={c.recordings_captured > c.recordings_uploaded ? `${c.recordings_captured - c.recordings_uploaded} still on the phone` : 'calls with a recording'}
           onClick={() => toCalls({ recording: 'with' })} />
-        <Tile label="Recordings uploaded" value={c.recordings_uploaded} hint="safely in the CRM" onClick={() => toCalls({ recording: 'with' })} />
-        <Tile label="Uploads waiting" value={c.uploads_pending} hint="on the phones right now" onClick={() => p.go('phones', { health: 'waiting' })} />
-        <Tile label="Uploads failed" value={c.uploads_failed} alert={c.uploads_failed > 0} hint="on the phones right now" onClick={() => p.go('phones', { health: 'failed' })} />
-        <Tile label="Unmatched calls" value={c.unmatched + c.ambiguous} alert={c.unmatched + c.ambiguous > 0}
+        <Tile tone="ok" icon={<CloudUpload size={18} />} label="Recordings uploaded" value={c.recordings_uploaded} hint="safely in the CRM" onClick={() => toCalls({ recording: 'with' })} />
+        <Tile tone="warn" icon={<Hourglass size={18} />} label="Uploads waiting" value={c.uploads_pending} hint="on the phones right now" onClick={() => p.go('phones', { health: 'waiting' })} />
+        <Tile tone="danger" icon={<CloudOff size={18} />} label="Uploads failed" value={c.uploads_failed} alert={c.uploads_failed > 0} hint="on the phones right now" onClick={() => p.go('phones', { health: 'failed' })} />
+        <Tile tone="warn" icon={<Link2Off size={18} />} label="Unmatched calls" value={c.unmatched + c.ambiguous} alert={c.unmatched + c.ambiguous > 0}
           hint={c.ambiguous ? `${c.ambiguous} match more than one lead` : 'no lead found for the number'}
           onClick={() => (manage ? p.go('queue', dates) : toCalls({ match: 'unmatched' }))} />
-        <Tile label="Employees with no calls" value={c.employees_no_calls} alert={c.employees_no_calls > 0} hint="hold a phone, made no call"
+        <Tile tone="muted" icon={<UserX size={18} />} label="Employees with no calls" value={c.employees_no_calls} alert={c.employees_no_calls > 0} hint="hold a phone, made no call"
           onClick={() => { p.set({ idle: '1' }); table.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} />
-        <Tile label="Phones offline" value={c.devices_offline} alert={c.devices_offline > 0} hint={`of ${c.devices_total} signed in`} onClick={() => p.go('phones', { health: 'offline' })} />
+        <Tile tone="danger" icon={<WifiOff size={18} />} label="Phones offline" value={c.devices_offline} alert={c.devices_offline > 0} hint={`of ${c.devices_total} signed in`} onClick={() => p.go('phones', { health: 'offline' })} />
       </div>
 
       {c.total > 0 && (
