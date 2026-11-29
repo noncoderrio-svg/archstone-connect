@@ -18,6 +18,7 @@ interface OverviewData {
   cards: Record<'total' | 'incoming' | 'outgoing' | 'missed' | 'rejected' | 'answered' | 'not_answered' | 'talk_seconds' | 'recordings_captured' | 'recordings_uploaded'
     | 'uploads_pending' | 'uploads_failed' | 'unmatched' | 'ambiguous' | 'employees_no_calls' | 'devices_offline' | 'devices_total' | 'flagged', number>;
   to_call_back?: number;
+  unmatched_listed?: number;
   ai_temperatures?: Record<string, number>;
   conversions?: { leads_called: number; leads_visited: number; leads_booked: number };
   daily_targets?: { calls: number; talk_minutes: number };
@@ -212,13 +213,21 @@ export function OverviewTab({ p, lookups }: { p: CallParams; lookups: Lookups })
         <Tile tone="violet" icon={<Clock size={18} />} label="Total talk time" value={c.talk_seconds ? callLength(c.talk_seconds) : '0m'} hint="answered calls" onClick={() => toCalls({ status: 'answered' })} />
         <Tile tone="gold" icon={<Mic size={18} />} label="Recordings captured" value={c.recordings_captured}
           hint={c.recordings_captured > c.recordings_uploaded ? `${c.recordings_captured - c.recordings_uploaded} still on the phone` : 'calls with a recording'}
-          onClick={() => toCalls({ recording: 'with' })} />
+          onClick={() => toCalls({ recording: 'captured' })} />
         <Tile tone="ok" icon={<CloudUpload size={18} />} label="Recordings uploaded" value={c.recordings_uploaded} hint="safely in the CRM" onClick={() => toCalls({ recording: 'with' })} />
         <Tile tone="warn" icon={<Hourglass size={18} />} label="Uploads waiting" value={c.uploads_pending} hint="on the phones right now" onClick={() => p.go('phones', { health: 'waiting' })} />
         <Tile tone="danger" icon={<CloudOff size={18} />} label="Uploads failed" value={c.uploads_failed} alert={c.uploads_failed > 0} hint="on the phones right now" onClick={() => p.go('phones', { health: 'failed' })} />
-        <Tile tone="warn" icon={<Link2Off size={18} />} label="Unmatched calls" value={c.unmatched + c.ambiguous} alert={c.unmatched + c.ambiguous > 0}
-          hint={c.ambiguous ? `${c.ambiguous} match more than one lead` : 'no lead found for the number'}
-          onClick={() => (manage ? p.go('queue', dates) : toCalls({ match: 'unmatched' }))} />
+        {/* Managers open the review queue, which holds both kinds. Everyone else opens the call list, which can show
+            one kind at a time, so their number counts just the calls that list shows (like Missed, "plus N rejected"). */}
+        {manage ? (
+          <Tile tone="warn" icon={<Link2Off size={18} />} label="Unmatched calls" value={c.unmatched + c.ambiguous} alert={c.unmatched + c.ambiguous > 0}
+            hint={c.ambiguous ? `${c.ambiguous} match more than one lead` : 'no lead found for the number'}
+            onClick={() => p.go('queue', dates)} />
+        ) : (
+          <Tile tone="warn" icon={<Link2Off size={18} />} label="Unmatched calls" value={data.unmatched_listed ?? 0} alert={(data.unmatched_listed ?? 0) > 0}
+            hint={c.ambiguous ? `plus ${c.ambiguous} matching more than one lead` : 'no lead found for the number'}
+            onClick={() => toCalls({ match: 'unmatched' })} />
+        )}
         <Tile tone="muted" icon={<UserX size={18} />} label="Employees with no calls" value={c.employees_no_calls} alert={c.employees_no_calls > 0} hint="hold a phone, made no call"
           onClick={() => { p.set({ idle: '1' }); table.current?.scrollIntoView({ behavior: 'smooth', block: 'start' }); }} />
         <Tile tone="danger" icon={<WifiOff size={18} />} label="Phones offline" value={c.devices_offline} alert={c.devices_offline > 0} hint={`of ${c.devices_total} signed in`} onClick={() => p.go('phones', { health: 'offline' })} />

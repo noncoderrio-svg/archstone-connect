@@ -343,7 +343,7 @@ function LeadSources({ channels, sources, leadsTo, className }: { channels: any[
                       <span className="flex items-center justify-between gap-2"><span className="truncate text-[13px] text-muted">{c.label}</span><ArrowRight size={13} className="tile-go text-muted" aria-hidden="true" /></span>
                       <span className="num block text-xl font-semibold text-ink">{c.value}</span>
                     </Link>
-                    <Link to={`${sourceLink(source)}&date=today`} className="relative z-[1] mt-1 inline-flex min-h-8 items-center rounded-lg text-xs text-muted underline-offset-2 hover:text-brand-ink hover:underline max-sm:min-h-10">{c.today} today</Link>
+                    <Link to={leadsTo(`source=${encodeURIComponent(source)}&date=today`)} className="relative z-[1] mt-1 inline-flex min-h-8 items-center rounded-lg text-xs text-muted underline-offset-2 hover:text-brand-ink hover:underline max-sm:min-h-10">{c.today} today</Link>
                   </>
                 )}
               </div>
@@ -393,25 +393,30 @@ export default function Dashboard() {
   /** The link, or nothing when this person's menu does not have that page. */
   const open = (path: string) => (canOpen(path) ? path : undefined);
   /** Carries the dashboard's own project, person and date filters into the list that opens. */
-  const scoped = (path: string) => {
+  // `date: false` for a page whose date means something other than when the lead was created.
+  const scoped = (path: string, { date = true } = {}) => {
     const [base, qs = ''] = path.split('?');
     const p = new URLSearchParams(qs);
     if (f.project && !p.has('project')) p.set('project', f.project);
     if (f.owner && !p.has('owner')) p.set('owner', f.owner);
-    if (f.date && !p.has('date')) { p.set('date', f.date); if (f.from) p.set('from', f.from); if (f.to) p.set('to', f.to); }
+    if (date && f.date && !p.has('date')) { p.set('date', f.date); if (f.from) p.set('from', f.from); if (f.to) p.set('to', f.to); }
     const out = p.toString();
     return out ? `${base}?${out}` : base;
   };
-  const waitingTo = scoped('/leads?stage=Not%20Contacted');
+  // Only leads nobody has answered yet, the same as the count.
+  const waitingTo = scoped('/leads?stage=Not%20Contacted&waiting=1');
+  // Bookings matches a project by its name. The count is bookings made this month, as this list shows.
+  const projectName = f.project ? projects?.projects.find((p: any) => String(p.id) === f.project)?.name : undefined;
+  const bookingsMonth = `/bookings?date=this_month&status=active${projectName ? `&project=${encodeURIComponent(projectName)}` : ''}`;
   const perfMine = open(manager && isLeadRole(role) ? `/performance?owner=${user!.id}` : '/performance');
   const payProject = payments?.project_id ? `&project=${payments.project_id}` : '';
   const DEST: Record<string, string | undefined> = {
-    'Overdue follow-ups': open(`/followups${f.owner ? `?owner=${f.owner}` : ''}`),
+    'Overdue follow-ups': open(scoped('/followups', { date: false })),
     'Due today': open('/followups?view=today'),
     'Awaiting first call': waitingTo,
     'Awaiting first response': waitingTo,
-    'Unread WhatsApp': '/inbox?view=unread',
-    'Unassigned leads': '/leads?owner=none',
+    'Unread WhatsApp': scoped('/inbox?view=unread', { date: false }),
+    'Unassigned leads': scoped('/leads?owner=none'),
     'Visits to confirm today': open('/visits?view=list&date=today&attention=confirm'),
     'Visits running late': open('/visits?view=list&date=today&attention=late'),
     'Site visits today': open('/visits?view=list&date=today'),
@@ -424,8 +429,8 @@ export default function Dashboard() {
     Buyers: open('/payments') ?? open('/bookings'),
     'Hot leads': scoped('/leads?temperature=Hot&sort=score'),
     'Calls today': manager ? open('/performance?date=today&sort=calls') : open('/dial'),
-    'Booked this month': open('/bookings?date=this_month&status=active') ?? '/leads?stage=Booked',
-    'Revenue this month': open('/bookings?date=this_month&status=active&sort=value'),
+    'Booked this month': open(bookingsMonth) ?? '/leads?stage=Booked',
+    'Revenue this month': open(`${bookingsMonth}&sort=value`),
     'Overdue payments': open(`/payments?state=Overdue${payProject}`),
     'Due in 7 days': open(`/payments?state=Due%20in%207%20days${payProject}`),
   };
@@ -489,7 +494,10 @@ export default function Dashboard() {
   const collectedPct = pct(sum('collected_lakhs'), sum('amount_lakhs'));
   const withOverdue = activeBookings.filter((b) => b.overdue > 0).length;
 
-  const days = Array.from({ length: 14 }, (_, i) => new Date(Date.now() - (13 - i) * 86400000).toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' }));
+  // India days, the same days the server counts by. (UTC dates put every bar one day early between midnight and 5:30 AM.)
+  const istNow = new Date(Date.now() + 330 * 60000);
+  const days = Array.from({ length: 14 }, (_, i) =>
+    new Date(Date.UTC(istNow.getUTCFullYear(), istNow.getUTCMonth(), istNow.getUTCDate() - (13 - i))).toLocaleDateString('en-IN', { timeZone: 'UTC', day: 'numeric', month: 'short' }));
   const missedAgents = performance ? [...performance.agents].filter((a: any) => a.missed > 0).sort((a: any, b: any) => b.missed - a.missed).slice(0, 3) : [];
   const queueTitle = role === 'telecaller' ? 'Call queue' : 'Priority leads';
   const canPerf = canOpen('/performance');
@@ -596,8 +604,8 @@ export default function Dashboard() {
     {
       key: 'outcomes', span: 4, show: data.callOutcomes.length > 0, render: (cls) => (
         <Card tone="warn" className={cls}>
-          <CardHeader tone="warn" title="Call outcomes" icon={<PhoneCall size={16} />} hint="This month" />
-          <BarList rows={data.callOutcomes} tone={3} href={(r: any) => ((DISPOSITIONS as readonly string[]).includes(r.label) ? `/leads?disposition=${encodeURIComponent(r.label)}` : undefined)} />
+          <CardHeader tone="warn" title="Call outcomes" icon={<PhoneCall size={16} />} hint="Leads by the result of their last call" />
+          <BarList rows={data.callOutcomes} tone={3} href={(r: any) => ((DISPOSITIONS as readonly string[]).includes(r.label) ? scoped(`/leads?disposition=${encodeURIComponent(r.label)}`) : undefined)} />
         </Card>
       ),
     },
@@ -657,8 +665,9 @@ export default function Dashboard() {
               const cells: [string, number, string | undefined][] = [
                 ['Leads', u.leads, `/leads?owner=${u.id}`],
                 ['Calls today', u.calls_today, canPerf ? `/performance?owner=${u.id}&date=today` : undefined],
-                ['Visits', u.visits_month, open(`/visits?view=list&host=${encodeURIComponent(u.name)}&date=this_month`)],
-                ['Booked', u.booked_month, `/leads?owner=${u.id}&stage=Booked`],
+                // Visits done and bookings made this month: the person's Performance page for this month shows the same two numbers.
+                ['Visits', u.visits_month, canPerf ? `/performance?owner=${u.id}&date=this_month` : open(`/visits?view=list&host=${encodeURIComponent(u.name)}&date=this_month`)],
+                ['Booked', u.booked_month, canPerf ? `/performance?owner=${u.id}&date=this_month` : `/leads?owner=${u.id}&stage=Booked`],
               ];
               return (
                 <RowLink key={u.id} to={canPerf ? `/performance?owner=${u.id}` : undefined} label={`Open performance of ${u.name}`} className="grid grid-cols-4 items-center gap-x-2 gap-y-1 px-2 py-1.5 text-sm sm:grid-cols-[minmax(0,1fr)_repeat(4,4.75rem)] sm:pr-6">

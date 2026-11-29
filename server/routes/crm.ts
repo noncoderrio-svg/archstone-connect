@@ -13,6 +13,8 @@ import { sendAutomation } from '../services/whatsapp.ts';
 import { eraseDocuments } from './postsales.ts';
 import { eraseLeadCalls } from '../services/phoneCalls.ts';
 import { featureOn } from '../services/workplace.ts';
+import { inboxNumberSql } from './messaging.ts';
+import { approvalsShownSql } from './sales.ts';
 
 export const crm = Router();
 
@@ -515,13 +517,16 @@ function followUpCounts(req: Request) {
 crm.get('/followups/summary', (req, res) => {
   const scope = leadScope(req.user);
   const n = (sql: string, ...p: (string | number)[]) => get<{ n: number }>(sql, ...scope.params, ...p)!.n;
+  // Counted the way the screens they open list them: the inbox's own-number limit, and only the approvals
+  // this person is shown (their own requests unless they review, and no discounts while Discounts is off).
+  const shown = approvalsShownSql(req.user);
   res.json({
     ...followUpCounts(req),
-    unread: n(`SELECT COUNT(*) n FROM leads l WHERE ${scope.sql} AND l.unread_count > 0`),
-    approvals: n(`SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${scope.sql} AND a.status = 'pending'`),
+    unread: n(`SELECT COUNT(*) n FROM leads l WHERE ${scope.sql} AND l.last_message_at IS NOT NULL AND l.unread_count > 0 ${inboxNumberSql(req.user)}`),
+    approvals: !featureOn('approvals') ? 0
+      : n(`SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${scope.sql} ${shown.sql} AND a.status = 'pending'`, ...shown.params),
     visits_today: n(
-      `SELECT COUNT(*) n FROM site_visits v JOIN leads l ON l.id = v.lead_id WHERE ${scope.sql} AND v.status IN ('Scheduled','Confirmed') AND date(v.scheduled_at) = date(?)`,
-      nowIso(),
+      `SELECT COUNT(*) n FROM site_visits v JOIN leads l ON l.id = v.lead_id WHERE ${scope.sql} AND v.status IN ('Scheduled','Confirmed') AND date(v.scheduled_at, '+330 minutes') = date('now', '+330 minutes')`,
     ),
   });
 });

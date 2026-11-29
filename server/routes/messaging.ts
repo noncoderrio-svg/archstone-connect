@@ -2,7 +2,7 @@ import { randomInt } from 'node:crypto';
 import { Router } from 'express';
 import { z } from 'zod';
 import { SOURCES, STAGES, TEMPLATE_VARS, isViewOnly } from '../../shared/domain.ts';
-import { HttpError, assertCan, permissionsFor, requirePermission } from '../auth.ts';
+import { HttpError, assertCan, permissionsFor, requirePermission, type SessionUser } from '../auth.ts';
 import { config, whatsappLive } from '../config.ts';
 import { all, get, nowIso, run } from '../db.ts';
 import { audit, broadcast, leadScope, notify, phoneMasked, maskPhone, visibleLead, workableLead } from '../services/core.ts';
@@ -11,17 +11,24 @@ import { audiencePreview, creatorLeadIds, queueCampaign, receiveInbound, sendBlo
 
 export const messaging = Router();
 
+/**
+ * Which chats this person's inbox holds, as SQL to add after the lead scope. Each person's inbox is their own
+ * number (and their own leads). Monitors can open any number's inbox, and see every number when none is chosen.
+ * Unread counts elsewhere use this too, so a count matches the inbox it opens.
+ */
+export function inboxNumberSql(user: SessionUser, chosen: number | null = null) {
+  const monitor = user.permissions.includes('whatsapp.monitor');
+  const mine = get<any>('SELECT id FROM wa_numbers WHERE user_id = ?', user.id);
+  if (chosen && !monitor && chosen !== mine?.id) throw new HttpError(403, 'You can only open your own inbox.');
+  const numberId = chosen ?? (monitor ? null : mine?.id ?? null);
+  return numberId ? `AND (l.wa_number_id = ${Number(numberId)} ${chosen ? '' : 'OR l.owner_id = ' + Number(user.id)})` : '';
+}
+
 // ---------- Inbox ----------
 messaging.get('/inbox', (req, res) => {
   const scope = leadScope(req.user);
   const q = String(req.query.q ?? '');
-  // Each person's inbox is their own number. Monitors can open any number's inbox.
-  const monitor = req.user.permissions.includes('whatsapp.monitor');
-  const mine = get<any>('SELECT id FROM wa_numbers WHERE user_id = ?', req.user.id);
-  const chosen = Number(req.query.number) || null;
-  if (chosen && !monitor && chosen !== mine?.id) throw new HttpError(403, 'You can only open your own inbox.');
-  const numberId = chosen ?? (monitor ? null : mine?.id ?? null);
-  const numberSql = numberId ? `AND (l.wa_number_id = ${Number(numberId)} ${chosen ? '' : 'OR l.owner_id = ' + Number(req.user.id)})` : '';
+  const numberSql = inboxNumberSql(req.user, Number(req.query.number) || null);
   const label = String(req.query.label ?? '');
   const filter = `${q ? 'AND (l.name LIKE ? OR l.phone LIKE ?)' : ''} ${numberSql} ${label ? 'AND l.labels LIKE ?' : ''}`;
   const lastDirection = `(SELECT direction FROM wa_messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1)`;

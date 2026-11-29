@@ -43,6 +43,8 @@ payments.get('/payments/dashboard', requirePermission('payment.followup'), (req,
   const today = istDate();
   const inWeek = istDate(7);
   const monthStart = `${today.slice(0, 8)}01`;
+  // paid_at is a stored UTC time; take its India date before comparing with the India month start.
+  const paidIstDate = (paidAt: string) => new Date(Date.parse(`${paidAt.replace(' ', 'T')}Z`) + 330 * 60000).toISOString().slice(0, 10);
   const scope = leadScope(req.user);
   const masked = phoneMasked(req.user);
 
@@ -98,7 +100,7 @@ payments.get('/payments/dashboard', requirePermission('payment.followup'), (req,
     summary: {
       overdue_lakhs: sum(all_.filter((s) => s.state === 'Overdue')),
       due_week_lakhs: sum(all_.filter((s) => s.state === 'Due in 7 days')),
-      collected_month_lakhs: sum(all_.filter((s) => s.paid_at && s.paid_at.slice(0, 10) >= monthStart)),
+      collected_month_lakhs: sum(all_.filter((s) => s.paid_at && paidIstDate(s.paid_at) >= monthStart)),
       without_schedule: out.filter((b) => !b.stages.length).length,
     },
     stages: [...strip.values()].sort((a, b) => a.first_due.localeCompare(b.first_due) || a.label.localeCompare(b.label)),

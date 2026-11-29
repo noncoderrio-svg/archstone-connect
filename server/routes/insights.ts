@@ -4,7 +4,9 @@ import { teamOf } from '../services/hierarchy.ts';
 import express, { Router } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { HttpError, assertCan, requirePermission } from '../auth.ts';
+import { HttpError, assertCan, requirePermission, userById } from '../auth.ts';
+import { inboxNumberSql } from './messaging.ts';
+import { approvalsShownSql } from './sales.ts';
 import { config } from '../config.ts';
 import { all, get, nowIso, run } from '../db.ts';
 import { answerFromReport, polishBrief } from '../services/ai.ts';
@@ -76,16 +78,21 @@ function briefList(userId: number, userScope: ReturnType<typeof leadScope>): { t
   const now = nowIso();
   const list: { text: string; link: string | null }[] = [];
   const items = { push: (text: string, link: string | null) => list.push({ text, link }) };
-  const waitingLink = '/leads?stage=Not%20Contacted';
+  // "waiting=1" makes the leads list show only leads with no first response yet, the same rule as the count.
+  const waitingLink = '/leads?stage=Not%20Contacted&waiting=1';
   const count = (sql: string, ...p: (string | number)[]) => get<{ n: number }>(sql, ...p)!.n;
   // People who lead a team also need the team's picture, not only their own work.
   const role = get<{ role: string }>('SELECT role FROM users WHERE id = ?', userId)?.role ?? '';
-  if (isManager(role)) {
+  const person = userById(userId);
+  if (isManager(role) && person) {
     const waiting = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.first_response_at IS NULL AND l.stage = 'Not Contacted'`, ...userScope.params);
     if (waiting) items.push(`${waiting} lead${waiting > 1 ? 's are' : ' is'} still waiting for a first response.`, waitingLink);
-    const approvals = count(`SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${userScope.sql} AND a.status = 'pending'`, ...userScope.params);
+    // Only the approvals the Approvals page shows this person.
+    const shown = approvalsShownSql(person);
+    const approvals = count(`SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${userScope.sql} ${shown.sql} AND a.status = 'pending'`, ...userScope.params, ...shown.params);
     if (approvals && featureOn('approvals')) items.push(`Review ${approvals} pending approval${approvals > 1 ? 's' : ''}.`, '/approvals?status=pending');
-    const unanswered = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.unread_count > 0`, ...userScope.params);
+    // Counted the way the inbox lists unread chats.
+    const unanswered = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.last_message_at IS NOT NULL AND l.unread_count > 0 ${inboxNumberSql(person)}`, ...userScope.params);
     if (unanswered) items.push(`${unanswered} WhatsApp chat${unanswered > 1 ? 's are' : ' is'} unanswered across the team.`, '/inbox?view=unread');
   }
   const overdue = count(`SELECT COUNT(*) n FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE t.owner_id = ? AND t.completed_at IS NULL AND t.due_at < ? AND l.deleted_at IS NULL`, userId, now);
@@ -94,8 +101,14 @@ function briefList(userId: number, userScope: ReturnType<typeof leadScope>): { t
   if (unanswered) items.push(`Call ${unanswered} new lead${unanswered > 1 ? 's' : ''} waiting for a first response.`, `${waitingLink}&owner=${userId}`);
   const unread = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.unread_count > 0`, ...userScope.params, userId);
   if (unread) items.push(`Reply to ${unread} WhatsApp conversation${unread > 1 ? 's' : ''}.`, '/inbox?view=unread');
-  const visits = count(`SELECT COUNT(*) n FROM site_visits v WHERE v.host_id = ? AND v.status IN ('Scheduled','Confirmed') AND date(v.scheduled_at) = date(?)`, userId, now);
-  if (visits && featureOn('visits')) items.push(`Prepare for ${visits} site visit${visits > 1 ? 's' : ''} today.`, '/visits?view=list&date=today');
+  // Today in India, the visits this person hosts on leads they can see, in every status, because the
+  // visits list the link opens shows every status for the day.
+  const visits = count(
+    `SELECT COUNT(*) n FROM site_visits v JOIN leads l ON l.id = v.lead_id WHERE ${userScope.sql} AND v.host_id = ? AND date(v.scheduled_at, '+330 minutes') = date('now', '+330 minutes')`,
+    ...userScope.params, userId,
+  );
+  const myName = person?.name ?? '';
+  if (visits && featureOn('visits')) items.push(`You have ${visits} site visit${visits > 1 ? 's' : ''} today.`, `/visits?view=list&date=today${myName ? `&host=${encodeURIComponent(myName)}` : ''}`);
   const hot = all<{ name: string }>(
     `SELECT l.name FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.temperature = 'Hot' AND l.stage NOT IN ('Booked','Lost') ORDER BY l.score DESC LIMIT 3`,
     ...userScope.params, userId,

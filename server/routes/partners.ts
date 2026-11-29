@@ -6,6 +6,7 @@ import { HttpError, requirePermission, type SessionUser } from '../auth.ts';
 import { all, get, nowIso, run, tx } from '../db.ts';
 import { audit, broadcast, leadScope, normalizePhone } from '../services/core.ts';
 import { ingestLead } from '../services/leads.ts';
+import { istDayStart, storedTime } from '../services/phoneCalls.ts';
 
 export const partners = Router();
 
@@ -27,8 +28,11 @@ function visiblePartner(user: SessionUser, id: number) {
 
 /** Today's date in India, which is when follow-up dates fall due. */
 const todayIst = () => get<{ d: string }>(`SELECT date('now', '+330 minutes') AS d`)!.d;
-const daysAgo = (n: number) => get<{ d: string }>(`SELECT datetime('now', ?) AS d`, `-${n} days`)!.d;
-const monthStart = () => `${nowIso().slice(0, 8)}01 00:00:00`;
+/** The 1st of this month at midnight India time, as a stored UTC time. The office works on Indian months. */
+const monthStart = () => {
+  const ist = new Date(Date.now() + 330 * 60000);
+  return storedTime(Date.UTC(ist.getUTCFullYear(), ist.getUTCMonth(), 1) - 330 * 60000);
+};
 
 /** A partner is due when their follow-up date has arrived, or when nobody has ever contacted them. */
 const DUE_SQL = `x.status = 'active' AND (x.last_contact_at IS NULL OR (x.next_contact_on IS NOT NULL AND x.next_contact_on <= ?))`;
@@ -37,7 +41,8 @@ partners.get('/partners', requirePermission('partner.manage'), (req, res) => {
   const f = partnerFilter(req.user);
   const scope = leadScope(req.user);
   const today = todayIst();
-  const week = daysAgo(7);
+  // Today and the 6 India days before it, the same "7 days" as the tiles at the top of the page.
+  const week = istDayStart(-6);
   const month = monthStart();
   const rows = all<any>(
     `SELECT x.*, m.name AS manager_name, (${DUE_SQL}) AS due,
@@ -54,22 +59,39 @@ partners.get('/partners', requirePermission('partner.manage'), (req, res) => {
   const ids = rows.map((p) => p.id);
   const inPartners = ids.length ? `l.partner_id IN (${ids.join(',')})` : '1 = 0';
 
+  // "Last 7 days" means today and the 6 India days before it, the same as the Leads and Visits lists.
+  const weekStart = istDayStart(-6);
+  const dayAfter = istDayStart(1);
   const recentLeads = all(
     `SELECT l.id, l.name, l.stage, l.created_at, x.name AS partner_name, p.name AS project_name
      FROM leads l JOIN partners x ON x.id = l.partner_id LEFT JOIN projects p ON p.id = l.project_id
-     WHERE ${inPartners} AND ${scope.sql} AND l.created_at >= ? ORDER BY l.created_at DESC LIMIT 50`,
-    ...scope.params, week,
+     WHERE ${inPartners} AND ${scope.sql} AND datetime(l.created_at) >= datetime(?) ORDER BY l.created_at DESC LIMIT 50`,
+    ...scope.params, weekStart,
   );
   const recentVisits = all(
     `SELECT v.id, v.lead_id, v.scheduled_at, v.status, l.name AS lead_name, x.name AS partner_name, p.name AS project_name
      FROM site_visits v JOIN leads l ON l.id = v.lead_id JOIN partners x ON x.id = l.partner_id JOIN projects p ON p.id = v.project_id
-     WHERE ${inPartners} AND ${scope.sql} AND v.scheduled_at >= ? AND v.scheduled_at <= ? ORDER BY v.scheduled_at DESC LIMIT 50`,
-    ...scope.params, week, nowIso(),
+     WHERE ${inPartners} AND ${scope.sql} AND datetime(v.scheduled_at) >= datetime(?) AND datetime(v.scheduled_at) <= datetime(?) ORDER BY v.scheduled_at DESC LIMIT 50`,
+    ...scope.params, weekStart, nowIso(),
   );
+  // The numbers on the tiles count exactly what their links open: the Leads list and the Visits list filtered to
+  // the Channel Partner source over the last 7 India days. Those lists cannot filter by partner, so neither do these.
+  const counts = {
+    leads_7d: get<{ n: number }>(
+      `SELECT COUNT(*) n FROM leads l WHERE ${scope.sql} AND l.source = 'Channel Partner'
+       AND datetime(l.created_at) >= datetime(?) AND datetime(l.created_at) < datetime(?)`,
+      ...scope.params, weekStart, dayAfter,
+    )!.n,
+    visits_7d: get<{ n: number }>(
+      `SELECT COUNT(*) n FROM site_visits v JOIN leads l ON l.id = v.lead_id JOIN projects p ON p.id = v.project_id
+       WHERE ${scope.sql} AND l.source = 'Channel Partner' AND datetime(v.scheduled_at) >= datetime(?) AND datetime(v.scheduled_at) < datetime(?)`,
+      ...scope.params, weekStart, dayAfter,
+    )!.n,
+  };
   const monthBookings = all(
     `SELECT b.id, b.amount_lakhs, b.created_at, l.id AS lead_id, l.name AS lead_name, x.name AS partner_name, p.name AS project_name, u.tower, u.number AS unit_number
      FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN partners x ON x.id = l.partner_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id
-     WHERE ${inPartners} AND ${scope.sql} AND b.status = 'active' AND b.created_at >= ? ORDER BY b.created_at DESC`,
+     WHERE ${inPartners} AND ${scope.sql} AND b.status = 'active' AND datetime(b.created_at) >= datetime(?) ORDER BY b.created_at DESC`,
     ...scope.params, month,
   );
   // Ranked by number of bookings, then booking value.
@@ -85,6 +107,7 @@ partners.get('/partners', requirePermission('partner.manage'), (req, res) => {
     recent_leads: recentLeads,
     recent_visits: recentVisits,
     month_bookings: monthBookings,
+    counts,
     top_partners: top,
     commissions: all(
       `SELECT c.*, x.name AS partner_name, l.name AS lead_name, b.amount_lakhs AS booking_lakhs FROM commissions c

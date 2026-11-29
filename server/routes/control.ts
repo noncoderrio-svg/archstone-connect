@@ -13,6 +13,7 @@ import { all, get, getSetting, nowIso, run, setSetting, tx } from '../db.ts';
 import { askAssistant, writeTemplate } from '../services/ai.ts';
 import { type ConversationQuery, conversationThread, listConversations } from '../services/conversations.ts';
 import { audit, visibleLead, workableLead } from '../services/core.ts';
+import { istDayStart } from '../services/phoneCalls.ts';
 import { buildReport } from '../services/reports.ts';
 import { dataDir, encryptText } from '../services/secrets.ts';
 import { requestHistorySync, sendMediaMessage } from '../services/whatsapp.ts';
@@ -78,7 +79,7 @@ const numberBody = z.object({
 });
 
 control.get('/wa-numbers', requirePermission('whatsapp.monitor'), (_req, res) => {
-  const today = `${nowIso().slice(0, 10)} 00:00:00`;
+  const today = istDayStart();
   res.json({
     numbers: all(
       `SELECT n.id, n.label, n.display_number, n.phone_number_id, n.user_id, n.daily_limit, n.status, n.quality, n.phone_app, n.history_status, n.token != '' AS has_token, u.name AS user_name,
@@ -313,7 +314,7 @@ control.get('/conversations/:leadId', requirePermission('whatsapp.monitor'), (re
 });
 
 control.get('/monitor', requirePermission('whatsapp.monitor'), (_req, res) => {
-  const today = `${nowIso().slice(0, 10)} 00:00:00`;
+  const today = istDayStart();
   const staff = all<any>(
     `SELECT u.id, u.name, u.role, u.last_login_at, n.display_number,
       (SELECT COUNT(*) FROM wa_messages m WHERE m.actor_id = u.id AND m.created_at >= ?) AS messages,

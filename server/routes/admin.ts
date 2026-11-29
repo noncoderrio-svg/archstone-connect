@@ -26,6 +26,8 @@ import { istDayStart, signOutPhones, storedTime } from '../services/phoneCalls.t
 import { assertManager, teamOf } from '../services/hierarchy.ts';
 import { topTelecallers } from '../services/targets.ts';
 import { clauseSql, leadFilters } from '../services/filters.ts';
+import { inboxNumberSql } from './messaging.ts';
+import { approvalsShownSql } from './sales.ts';
 import { emailLive } from '../services/mail.ts';
 import { REPORT_DEFAULTS, sendReportTo } from '../services/scheduler.ts';
 import { decryptText, matchTotp } from '../services/secrets.ts';
@@ -272,21 +274,46 @@ admin.get('/dashboard', (req, res) => {
         `SELECT u.id, u.name, u.role,
            (SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.deleted_at IS NULL) AS leads,
            (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.created_at >= ?) AS calls_today,
-           (SELECT COUNT(*) FROM site_visits v WHERE v.host_id = u.id AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ?) AS visits_month,
-           (SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.stage = 'Booked' AND l.updated_at >= ?) AS booked_month
+           (SELECT COUNT(*) FROM site_visits v JOIN leads l ON l.id = v.lead_id
+              WHERE v.host_id = u.id AND l.deleted_at IS NULL AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ?) AS visits_month,
+           (SELECT COUNT(*) FROM bookings b JOIN leads l ON l.id = b.lead_id
+              WHERE l.owner_id = u.id AND l.deleted_at IS NULL AND b.status = 'active' AND b.created_at >= ?) AS booked_month
          FROM users u WHERE u.role IN ('closing_manager','telecaller') AND u.status = 'active' ${teamFilter}
          ORDER BY booked_month DESC, visits_month DESC, calls_today DESC LIMIT 8`,
         today, month, month,
       )
     : [];
 
-  const revenue = isManager(user.role)
-    ? get<{ v: number }>(
-        `SELECT COALESCE(SUM(a.amount_lakhs), 0) v FROM approvals a JOIN leads l ON l.id = a.lead_id
-         WHERE ${scope.sql} AND a.type = 'booking' AND a.status = 'approved' AND a.reviewed_at >= ?`,
-        ...scope.params, month,
-      )!.v
-    : null;
+  // "Booked this month" and its revenue are the active bookings made this month: the list the tiles open.
+  // (A lead's updated_at moves with every call or note, and direct bookings have no approval, so neither
+  // "Booked leads updated this month" nor approved requests matched that list.)
+  const bookedMonth = get<{ n: number; v: number }>(
+    `SELECT COUNT(*) n, COALESCE(SUM(b.amount_lakhs), 0) v FROM bookings b JOIN leads l ON l.id = b.lead_id
+     WHERE ${scope.sql} AND b.status = 'active' AND b.created_at >= ?`,
+    ...scope.params, month,
+  )!;
+  const revenue = isManager(user.role) ? bookedMonth.v : null;
+
+  // Unread chats, counted the way the WhatsApp inbox lists them: its own-number limit, and the dashboard's
+  // project and person (the inbox cannot filter by when a lead was created, so that date is not applied).
+  const inboxBase = leadScope(user);
+  const inboxFilter = leadFilters({ project: req.query.project, owner: req.query.owner });
+  const unread = get<{ n: number }>(
+    `SELECT COUNT(*) n FROM leads l WHERE ${inboxBase.sql}${clauseSql(inboxFilter)} AND l.last_message_at IS NOT NULL AND l.unread_count > 0 ${inboxNumberSql(user)}`,
+    ...inboxBase.params, ...inboxFilter.params,
+  )!.n;
+  const approvalsShown = approvalsShownSql(user);
+  // Follow-ups lists only a person's own tasks unless they manage people.
+  const ownTasks = isManager(user.role) ? '' : `AND t.owner_id = ${Number(user.id)}`;
+  // Overdue follow-ups, counted the way the Follow-ups list shows them: by the task's owner (not the lead's),
+  // the dashboard's project, and no lead-created date, because that list has no such filter.
+  const taskFilter = leadFilters({ project: req.query.project });
+  const taskOwner = Number(req.query.owner) || null;
+  // Unassigned leads ignore the "Assigned to" choice: a lead cannot both belong to someone and to no one,
+  // and the link opens every unassigned lead in the dashboard's project and dates.
+  const { project, source, created_from, created_to } = req.query;
+  const noOwnerFilter = leadFilters({ project, source, created_from, created_to });
+  const unassignedBase = leadScope(user);
 
   // Admins see every telecaller; a Site Head sees results on their own projects.
   const topTele = user.role === 'admin' ? topTelecallers(null) : user.role === 'site_head' ? topTelecallers(user.project_ids) : null;
@@ -335,26 +362,32 @@ admin.get('/dashboard', (req, res) => {
     stats: {
       totalLeads: count('1 = 1'),
       newToday: count('l.created_at >= ?', today),
-      hot: count(`l.temperature = 'Hot' AND l.stage NOT IN ('Booked','Lost','Unqualified')`),
+      // Every Hot lead, as the leads list filtered to Hot shows them.
+      hot: count(`l.temperature = 'Hot'`),
       awaitingResponse: count(`l.first_response_at IS NULL AND l.stage = 'Not Contacted'`),
-      unassigned: count('l.owner_id IS NULL'),
-      unread: count('l.unread_count > 0'),
+      unassigned: get<{ n: number }>(
+        `SELECT COUNT(*) n FROM leads l WHERE ${unassignedBase.sql}${clauseSql(noOwnerFilter)} AND l.owner_id IS NULL`,
+        ...unassignedBase.params, ...noOwnerFilter.params,
+      )!.n,
+      unread,
       callsToday: activityCount('call', !isManager(user.role) ? `AND a.actor_id = ${Number(user.id)}` : ''),
-      bookedThisMonth: count(`l.stage = 'Booked' AND l.updated_at >= ?`, month),
+      bookedThisMonth: bookedMonth.n,
       overdueTasks: get<{ n: number }>(
-        `SELECT COUNT(*) n FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE ${scope.sql} AND t.completed_at IS NULL AND t.due_at < ?`,
-        ...scope.params, now,
+        `SELECT COUNT(*) n FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE ${unassignedBase.sql}${clauseSql(taskFilter)} ${ownTasks}
+         ${taskOwner ? 'AND t.owner_id = ?' : ''} AND t.completed_at IS NULL AND t.due_at < ?`,
+        ...unassignedBase.params, ...taskFilter.params, ...(taskOwner ? [taskOwner] : []), now,
       )!.n,
       pendingApprovals: !featureOn('approvals') ? 0 : get<{ n: number }>(
-        `SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${scope.sql} AND a.status = 'pending'`,
-        ...scope.params,
+        `SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${scope.sql} ${approvalsShown.sql} AND a.status = 'pending'`,
+        ...scope.params, ...approvalsShown.params,
       )!.n,
       revenueLakhs: revenue,
     },
     funnel,
     bySource,
     channels: all(`SELECT CASE WHEN l.source IN ('99acres','MagicBricks','Housing.com') THEN 'Portals' WHEN l.source IN ('Manual','Walk-in','Referral','Channel Partner') THEN 'Manual and referrals' WHEN l.source = 'Sheet Upload' THEN 'Sheets' ELSE l.source END AS label, COUNT(*) AS value, SUM(l.created_at >= ?) AS today FROM leads l WHERE ${scope.sql} GROUP BY label ORDER BY value DESC`, today, ...scope.params),
-    callOutcomes: all(`SELECT replace(a.title, 'Call: ', '') AS label, COUNT(*) AS value FROM activities a JOIN leads l ON l.id = a.lead_id WHERE ${scope.sql} AND a.type = 'call' AND a.created_at >= ? GROUP BY label ORDER BY value DESC LIMIT 6`, ...scope.params, month),
+    // Leads by the result of their last call, the same way the leads list filters by call result.
+    callOutcomes: all(`SELECT l.last_disposition AS label, COUNT(*) AS value FROM leads l WHERE ${scope.sql} AND l.last_disposition != '' GROUP BY l.last_disposition ORDER BY value DESC LIMIT 6`, ...scope.params),
     visitsToday,
     myTasks,
     queue,

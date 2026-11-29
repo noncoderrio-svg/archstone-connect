@@ -52,7 +52,8 @@ export const filterQuery = z.object({
   source: z.string().trim().max(60).optional(),
   type: z.enum(['incoming', 'outgoing', 'missed', 'rejected']).optional(),
   status: z.enum(['answered', 'not_answered']).optional(),
-  recording: z.enum(['with', 'without', 'parked', 'flagged']).optional(),
+  // 'captured' also counts recordings still waiting on the phone, as the Overview's "Recordings captured" tile does.
+  recording: z.enum(['with', 'captured', 'without', 'parked', 'flagged']).optional(),
   match: z.enum(['matched', 'ambiguous', 'unmatched']).optional(),
   device: z.coerce.number().int().positive().optional(),
   to_call_back: z.literal('1').optional(),
@@ -104,6 +105,7 @@ export function callWhere(user: SessionUser, f: Filters, range: { from: string |
   if (f.type) add('pc.type = ?', f.type);
   if (f.status) add(`pc.answered = ?`, f.status === 'answered' ? 1 : 0);
   if (f.recording === 'with') add(`pc.recording_status IN ('uploaded', 'parked')`);
+  if (f.recording === 'captured') add(`pc.recording_status IN ('pending', 'uploaded', 'parked')`);
   if (f.recording === 'without') add(`pc.recording_status NOT IN ('uploaded', 'parked')`);
   if (f.recording === 'parked') add(`pc.recording_status = 'parked'`);
   if (f.recording === 'flagged') add('EXISTS (SELECT 1 FROM call_recordings fr WHERE fr.phone_call_id = pc.id AND fr.flagged_at IS NOT NULL AND fr.deleted_at IS NULL)');
@@ -203,7 +205,8 @@ callMonitor.get('/call-monitor/overview', requirePermission('calls.monitor'), (r
        COALESCE(SUM(pc.recording_status IN ('pending', 'uploaded', 'parked')), 0) AS recordings_captured,
        COALESCE(SUM(pc.recording_status IN ('uploaded', 'parked')), 0) AS recordings_uploaded,
        COALESCE(SUM(pc.match_status = 'unmatched' AND pc.contact_kind = ''), 0) AS unmatched,
-       COALESCE(SUM(pc.match_status = 'ambiguous' AND pc.contact_kind = ''), 0) AS ambiguous
+       COALESCE(SUM(pc.match_status = 'ambiguous' AND pc.contact_kind = ''), 0) AS ambiguous,
+       COALESCE(SUM(pc.match_status = 'unmatched'), 0) AS unmatched_listed
      FROM ${CALL_FROM} WHERE ${where}`,
     ...w.params,
   )!;
@@ -224,8 +227,18 @@ callMonitor.get('/call-monitor/overview', requirePermission('calls.monitor'), (r
 
   const leads = leadScope(req.user);
   const rScope = callScopeSql(req.user, 'r.user_id');
+  // The Review link opens Recordings with the employee, team, project and source kept, so the count uses them too.
+  const fWhere: string[] = [];
+  const fParams: (string | number)[] = [];
+  if (f.employee) { fWhere.push('r.user_id = ?'); fParams.push(f.employee); }
+  if (f.team) { fWhere.push('u.team = ?'); fParams.push(f.team); }
+  if (f.project) { fWhere.push('l.project_id = ?'); fParams.push(f.project); }
+  if (f.source) { fWhere.push('l.source = ?'); fParams.push(f.source); }
   const flagged = get<{ n: number }>(
-    `SELECT COUNT(*) n FROM call_recordings r JOIN leads l ON l.id = r.lead_id WHERE r.flagged_at IS NOT NULL AND r.deleted_at IS NULL AND ${leads.sql} AND ${rScope.sql}`, ...leads.params, ...rScope.params,
+    `SELECT COUNT(*) n FROM call_recordings r JOIN leads l ON l.id = r.lead_id LEFT JOIN users u ON u.id = r.user_id
+     LEFT JOIN phone_calls pc ON pc.id = r.phone_call_id
+     WHERE r.flagged_at IS NOT NULL AND r.deleted_at IS NULL AND pc.deleted_at IS NULL AND ${leads.sql} AND ${rScope.sql}${fWhere.map((x) => ` AND ${x}`).join('')}`,
+    ...leads.params, ...rScope.params, ...fParams,
   )!.n;
 
   const hours = new Map(all<any>(
@@ -268,6 +281,8 @@ callMonitor.get('/call-monitor/overview', requirePermission('calls.monitor'), (r
       unmatched: c.unmatched, ambiguous: c.ambiguous, employees_no_calls: noCalls.length, devices_offline: offline.length, devices_total: devices.length, flagged,
     },
     to_call_back: toCallBack,
+    // What the call list shows for "No lead found" (any contact kind), for people who open that list instead of the queue.
+    unmatched_listed: c.unmatched_listed,
     ai_temperatures: aiTemperatures,
     conversions: {
       leads_called: conv.leads_called ?? 0,

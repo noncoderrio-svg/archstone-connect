@@ -170,7 +170,7 @@ const TYPE_OPTIONS: Option[] = [
 ];
 const STATUS_OPTIONS: Option[] = [{ value: 'answered', label: 'Answered' }, { value: 'not_answered', label: 'Not answered' }];
 const RECORDING_OPTIONS: Option[] = [
-  { value: 'with', label: 'Has a recording' }, { value: 'without', label: 'No recording' }, { value: 'parked', label: 'Recording not linked yet' }, { value: 'flagged', label: 'Flagged' },
+  { value: 'with', label: 'Has a recording' }, { value: 'captured', label: 'Recorded (incl. still on the phone)' }, { value: 'without', label: 'No recording' }, { value: 'parked', label: 'Recording not linked yet' }, { value: 'flagged', label: 'Flagged' },
 ];
 const MATCH_OPTIONS: Option[] = [
   { value: 'matched', label: 'On a lead' }, { value: 'unmatched', label: 'No lead found' }, { value: 'ambiguous', label: 'More than one lead' },

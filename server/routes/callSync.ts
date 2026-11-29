@@ -183,8 +183,8 @@ callSync.get('/status', (req: DeviceRequest, res) => {
   res.json({
     user: { id: req.user.id, name: req.user.name, role: req.user.role },
     device: get('SELECT id, name, manufacturer, model, registered_at, last_upload_at, status, compat_status, last_call_sync_at FROM call_devices WHERE id = ?', d.id),
-    uploaded_today: get<{ n: number }>(`SELECT COUNT(*) n FROM call_recordings WHERE device_id = ? AND deleted_at IS NULL AND created_at >= date('now')`, d.id)!.n
-      + get<{ n: number }>(`SELECT COUNT(*) n FROM call_recordings_parked WHERE device_id = ? AND purpose = 'review' AND deleted_at IS NULL AND created_at >= date('now')`, d.id)!.n,
+    uploaded_today: get<{ n: number }>(`SELECT COUNT(*) n FROM call_recordings WHERE device_id = ? AND deleted_at IS NULL AND created_at >= ?`, d.id, istDayStart())!.n
+      + get<{ n: number }>(`SELECT COUNT(*) n FROM call_recordings_parked WHERE device_id = ? AND purpose = 'review' AND deleted_at IS NULL AND created_at >= ?`, d.id, istDayStart())!.n,
     uploaded_total: get<{ n: number }>('SELECT COUNT(*) n FROM call_recordings WHERE device_id = ? AND deleted_at IS NULL', d.id)!.n
       + get<{ n: number }>(`SELECT COUNT(*) n FROM call_recordings_parked WHERE device_id = ? AND purpose = 'review' AND deleted_at IS NULL`, d.id)!.n,
     calls_today: get<{ n: number }>('SELECT COUNT(*) n FROM phone_calls WHERE phone_uid = ? AND started_at >= ? AND deleted_at IS NULL', d.phone_uid, istDayStart())!.n,
