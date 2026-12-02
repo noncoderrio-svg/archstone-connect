@@ -945,6 +945,10 @@ addColumn('call_devices', 'call_state_at', 'TEXT');
 
 addColumn('phone_calls', 'callback_task_id', 'INTEGER');
 
+// ---------- Fresh-lead SLA steps (warning before the deadline, escalation after it). Additive only. ----------
+addColumn('leads', 'sla_warned', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('leads', 'sla_escalated', 'INTEGER NOT NULL DEFAULT 0');
+
 // ---------- Unusual-activity flags (Security alerts). Additive only. ----------
 db.exec(`
 CREATE TABLE IF NOT EXISTS activity_flags (

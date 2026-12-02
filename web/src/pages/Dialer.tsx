@@ -336,6 +336,7 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
           <div className="flex min-w-0 items-center gap-3">
             <IconChip icon={<Phone size={18} />} tone="brand" solid />
             <div className="min-w-0">
+              {data.why && <span className={cx('mb-0.5 inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold', data.why === 'Fresh enquiry' || data.why === 'Hot lead' ? 'bg-danger-soft text-danger-ink' : 'bg-surface-2 text-muted')}>{data.why}</span>}
               <Link to={`/leads/${lead.id}`} className="block truncate text-xl font-bold text-ink hover:text-brand-ink">{lead.name}</Link>
               <p className="text-muted tabular-nums">{prettyPhone(lead.phone)}</p>
             </div>

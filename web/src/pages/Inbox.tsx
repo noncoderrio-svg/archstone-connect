@@ -3,7 +3,8 @@ import { useEffect, useRef, useState } from 'react';
 import { Link, useLocation, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import { STAGES, isLeadRole, isViewOnly } from '../../../shared/domain.ts';
 import { DatePill, FilterPill, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
-import { Badge, Button, Empty, IconChip, ErrorNote, Input, Modal, Notice, Select, Spinner, Textarea, cx, useAction } from '../components/ui.tsx';
+import { Badge, Button, Empty, IconChip, ErrorNote, Input, Modal, Notice, Select, Spinner, Textarea, cx, useAction, usePromptText } from '../components/ui.tsx';
+import { assignLeads } from '../lib/assign.ts';
 import { plainText } from '../components/RichText.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -75,6 +76,7 @@ function Thread({ leadId }: { leadId: number }) {
   const [language, setLanguage] = useState('English');
   const { busy, run } = useAction();
   const ai = useAction();
+  const ask = usePromptText();
   const end = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -105,7 +107,7 @@ function Thread({ leadId }: { leadId: number }) {
     if (await run(() => api.post(`/leads/${leadId}/note`, { body: note }))) { setNote(''); void reload(); }
   };
   const assign = async (owner: string) => {
-    await run(() => api.post('/leads/assign', { lead_ids: [leadId], owner_id: Number(owner) }), 'Conversation assigned');
+    await run(() => assignLeads({ lead_ids: [leadId], owner_id: Number(owner) }, ask), 'Conversation assigned');
     void reload();
   };
 

@@ -16,6 +16,7 @@ import { featureOn } from '../services/workplace.ts';
 import { inboxNumberSql } from './messaging.ts';
 import { approvalsShownSql } from './sales.ts';
 import { noteLeadOpen, openFlagCount } from '../services/watch.ts';
+import { protectionOf } from '../services/protection.ts';
 
 export const crm = Router();
 
@@ -218,6 +219,8 @@ crm.get('/leads/:id', (req, res) => {
       lead.id,
     ),
     // A part switched off in Settings → Features is left out here. Its data stays.
+    // Why this lead keeps its owner (hot, follow-up, visit, negotiation, booked), or null.
+    protection: protectionOf(lead),
     documents: isViewOnly(req.user.role) || !featureOn('kyc_docs') ? [] : all(
       `SELECT d.id, d.type, d.filename, d.size, d.status, d.drive_file_id != '' AS in_drive, d.created_at, u.name AS uploaded_by_name
        FROM documents d LEFT JOIN users u ON u.id = d.uploaded_by WHERE d.lead_id = ? ORDER BY d.id DESC`,
@@ -354,17 +357,38 @@ crm.post('/leads/:id/handoff', (req, res) => {
 });
 
 crm.post('/leads/assign', requirePermission('lead.reassign'), (req, res) => {
-  const body = z.object({ lead_ids: z.array(z.number().int()).min(1).max(500), owner_id: z.number().int() }).parse(req.body);
+  const body = z.object({
+    lead_ids: z.array(z.number().int()).min(1).max(500), owner_id: z.number().int(),
+    /** Needed when a lead being moved is protected (hot, follow-up, visit, negotiation, booked). */
+    override_reason: z.string().trim().max(300).optional(),
+  }).parse(req.body);
   const limited = allowedAssignees(req.user);
   if (limited && !limited.includes(body.owner_id)) throw new HttpError(403, 'You can assign leads only within your team.');
-  tx(() => {
-    for (const leadId of body.lead_ids) {
-      visibleLead(req.user, leadId);
-      assignLead(leadId, body.owner_id, req.user.id, 'Reassigned');
+
+  // Leads someone is actively working keep their owner, unless a manager gives a reason.
+  const leads = body.lead_ids.map((leadId) => visibleLead(req.user, leadId));
+  const guarded = leads
+    .filter((l) => l.owner_id && l.owner_id !== body.owner_id)
+    .map((l) => ({ lead: l, why: protectionOf(l) }))
+    .filter((g): g is { lead: any; why: string } => Boolean(g.why));
+  if (guarded.length) {
+    if (!isManager(req.user.role) && req.user.role !== 'admin') {
+      throw new HttpError(403, `${guarded.length === 1 ? `${guarded[0].lead.name} is` : `${guarded.length} leads are`} protected (${guarded[0].why}). Only a manager can move ${guarded.length === 1 ? 'it' : 'them'}.`);
     }
+    if (!body.override_reason || body.override_reason.length < 5) {
+      const list = guarded.slice(0, 5).map((g) => `${g.lead.name} (${g.why})`).join(', ');
+      throw new HttpError(428, `Protected: ${list}${guarded.length > 5 ? ` and ${guarded.length - 5} more` : ''}. Type a reason to move ${guarded.length === 1 ? 'it' : 'them'}.`);
+    }
+  }
+  tx(() => {
+    for (const lead of leads) assignLead(lead.id, body.owner_id, req.user.id, 'Reassigned');
   });
+  for (const g of guarded) {
+    audit(req, 'lead.protection_override', 'lead', g.lead.id, `${g.why}; from user ${g.lead.owner_id} to ${body.owner_id}; reason: ${body.override_reason}`);
+    logActivity(g.lead.id, 'assign', 'Protected lead moved by a manager', `${g.why}. Reason: ${body.override_reason}`, req.user.id);
+  }
   audit(req, 'lead.reassign', 'lead', body.lead_ids.join(','), `to user ${body.owner_id}`);
-  res.json({ ok: true });
+  res.json({ ok: true, overridden: guarded.length });
 });
 
 /** Shares unassigned leads out by the same routing rule used for new leads. */

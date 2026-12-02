@@ -31,9 +31,60 @@ export function releaseExpiredHolds() {
   return expired.length;
 }
 
-/** Alerts the owner, then their managers, when a new lead sits unanswered. */
+/** Fresh enquiries from ads, the website and WhatsApp: the leads that must never wait behind database calling. */
+export const FRESH_SOURCES = ['Website', 'Meta Ads', 'Google Ads', 'WhatsApp'] as const;
+const freshSql = `l.source IN (${FRESH_SOURCES.map((s) => `'${s}'`).join(', ')}) AND l.call_list_id IS NULL`;
+
+/** Office hours in India time, when first-call alerts go out. Outside them the clock waits for the morning. */
+export const slaHours = () => getSetting<{ start: number; end: number }>('sla_hours', { start: 9, end: 21 });
+
+/**
+ * The first-call clock for fresh enquiries, in three steps:
+ * 1. a warning to the owner 2 minutes before the deadline,
+ * 2. the deadline: the owner and their manager are told (this step also covers every other new lead, as before),
+ * 3. 5 minutes after the deadline with still no response: every admin and site head is told.
+ */
 export function checkResponseSla() {
   const minutes = getSetting('sla_minutes', 15);
+  const hours = slaHours();
+  const hour = new Date(Date.now() + 330 * 60000).getUTCHours();
+  const inHours = hour >= hours.start && hour < hours.end; // the two new steps wait for office hours; step 2 works as before
+
+  // 1. Two minutes before the deadline, only for leads that are still inside their window.
+  if (inHours && minutes > 2) {
+    const soon = all<any>(
+      `SELECT l.id, l.name, l.owner_id FROM leads l
+       WHERE l.first_response_at IS NULL AND l.sla_warned = 0 AND l.deleted_at IS NULL AND l.stage = 'Not Contacted' AND l.owner_id IS NOT NULL
+         AND ${freshSql} AND l.created_at <= ? AND l.created_at > ?`,
+      minutesFromNow(-(minutes - 2)), minutesFromNow(-minutes),
+    );
+    for (const lead of soon) {
+      run('UPDATE leads SET sla_warned = 1 WHERE id = ?', lead.id);
+      notify(lead.owner_id, 'Call this new lead now', `${lead.name}: the first-call time ends in 2 minutes.`, `/leads/${lead.id}`, { kind: 'new_lead' });
+    }
+  }
+
+  // 3. Escalation, only for leads that crossed the line in the last half hour of office time. Anything older
+  //    (the night's leads, or everything already in the CRM when this went live) is marked as passed, silently:
+  //    the owner was already told at step 2, and the work queue shows them. So the morning never brings a flood.
+  const escalateAt = minutesFromNow(-(minutes + 5));
+  const tooOld = minutesFromNow(-(minutes + 35));
+  const ignored = !inHours ? [] : all<any>(
+    `SELECT l.id, l.name, l.owner_id, u.name AS owner_name FROM leads l LEFT JOIN users u ON u.id = l.owner_id
+     WHERE l.first_response_at IS NULL AND l.sla_alerted = 1 AND l.sla_escalated = 0 AND l.deleted_at IS NULL AND l.stage = 'Not Contacted'
+       AND ${freshSql} AND l.created_at <= ? AND l.created_at > ?`,
+    escalateAt, tooOld,
+  );
+  run('UPDATE leads SET sla_escalated = 1 WHERE sla_escalated = 0 AND created_at <= ?', tooOld);
+  if (ignored.length) {
+    const bosses = all<{ id: number }>(`SELECT id FROM users WHERE role IN ('admin','site_head') AND status = 'active'`);
+    for (const lead of ignored) {
+      run('UPDATE leads SET sla_escalated = 1 WHERE id = ?', lead.id);
+      for (const b of bosses) {
+        notifyUrgent(b.id, 'Fresh lead still not called', `${lead.name} (${lead.owner_name ?? 'no owner'}) has waited ${minutes + 5}+ minutes.`, `/leads/${lead.id}`);
+      }
+    }
+  }
   const late = all<any>(
     `SELECT id, name, owner_id FROM leads
      WHERE first_response_at IS NULL AND sla_alerted = 0 AND deleted_at IS NULL AND stage = 'Not Contacted' AND created_at <= ?`,

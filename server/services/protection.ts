@@ -1,0 +1,25 @@
+// Ownership protection: a lead someone is actively working keeps its owner. Moving it needs a manager and a reason.
+import { get } from '../db.ts';
+
+/** Stages where the owner is in the middle of the sale. */
+export const PROTECTED_STAGES = ['Site Visit Scheduled', 'Site Visit Done', 'Working Deal', 'Booked'] as const;
+
+const STAGE_REASON: Record<string, string> = {
+  'Site Visit Scheduled': 'Site visit scheduled',
+  'Site Visit Done': 'Site visit done',
+  'Working Deal': 'In negotiation',
+  Booked: 'Booked',
+};
+
+/** Why this lead must keep its owner, or null when it may be moved freely. */
+export function protectionOf(lead: { id: number; temperature?: string | null; stage?: string | null }): string | null {
+  if (lead.temperature === 'Hot') return 'Hot lead';
+  if (lead.stage && STAGE_REASON[lead.stage]) return STAGE_REASON[lead.stage];
+  if (get('SELECT 1 AS x FROM tasks WHERE lead_id = ? AND completed_at IS NULL', lead.id)) return 'Follow-up scheduled';
+  return null;
+}
+
+/** SQL for a lead (aliased `l`) that is not protected, for automatic moves such as re-splitting a calling list. */
+export const NOT_PROTECTED_SQL = `COALESCE(l.temperature, '') != 'Hot'
+  AND l.stage NOT IN (${PROTECTED_STAGES.map((s) => `'${s}'`).join(', ')})
+  AND NOT EXISTS (SELECT 1 FROM tasks pt WHERE pt.lead_id = l.id AND pt.completed_at IS NULL)`;

@@ -503,7 +503,7 @@ export default function LeadDetail() {
   return (
     <Page>
       <PageHeader band icon={<UserRound size={22} />} back={{ to: '/leads', label: 'Leads' }} title={lead.name}
-        meta={<><TempBadge value={lead.temperature} /><Badge tone="brand">Score {lead.score}</Badge></>}
+        meta={<><TempBadge value={lead.temperature} /><Badge tone="brand">Score {lead.score}</Badge>{data.protection && <span title="This lead keeps its owner. Only a manager can move it, with a reason."><Badge tone="amber">Protected: {data.protection}</Badge></span>}</>}
         subtitle={`${prettyPhone(lead.phone)}${lead.email ? ` · ${lead.email}` : ''} · ${lead.source}`}
         actions={!readOnly ? <StageSelect lead={lead} onChange={reload} /> : undefined} />
 

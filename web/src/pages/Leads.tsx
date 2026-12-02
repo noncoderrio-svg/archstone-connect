@@ -4,6 +4,7 @@ import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CountTabs, DatePill, FilterBar, FilterPill, MultiPill, RangePill, SearchBox, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
 import { BOARD_STAGES, DISPOSITIONS, SOURCES, STAGES, isLeadRole } from '../../../shared/domain.ts';
 import { Page } from '../components/Layout.tsx';
+import { assignLeads } from '../lib/assign.ts';
 import {
   ActionBar, Avatar, Badge, Button, Card, Chip, Empty, ErrorNote, Menu, Modal, PageHeader, Segmented, Select, SelectField, Skeleton, Spinner, TempBadge, TextField, TextareaField, cx, useAction, useCardLink, usePromptText,
 } from '../components/ui.tsx';
@@ -288,7 +289,7 @@ export default function Leads() {
   const { data: saved, reload: reloadSaved } = useApi('/saved-filters');
   const { data: ads } = useApi(`/leads-campaigns?${new URLSearchParams(Object.entries({ campaign: f.campaign, adset: f.adset }).filter(([, v]) => v))}`);
   const assignToMe = async () => {
-    const ok = await run(() => api.post('/leads/assign', { lead_ids: selected, owner_id: user!.id }), `${selected.length} leads assigned to you`);
+    const ok = await run(() => assignLeads({ lead_ids: selected, owner_id: user!.id }, askName), `${selected.length} leads assigned to you`);
     if (ok) { setSelected([]); void reload(); }
   };
   const active = Object.entries(f).filter(([k, v]) => v && k !== 'sort');
@@ -332,7 +333,7 @@ export default function Leads() {
   ];
 
   const assign = async () => {
-    const ok = await run(() => api.post('/leads/assign', { lead_ids: selected, owner_id: Number(assignee) }), `${selected.length} leads reassigned`);
+    const ok = await run(() => assignLeads({ lead_ids: selected, owner_id: Number(assignee) }, askName), `${selected.length} leads reassigned`);
     if (ok) { setSelected([]); setAssignee(''); void reload(); }
   };
 

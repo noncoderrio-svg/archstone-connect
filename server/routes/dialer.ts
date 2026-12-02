@@ -9,6 +9,7 @@ import { audit, broadcast, leadScope, normalizePhone, notify, presentLead, worka
 import { teamOf } from '../services/hierarchy.ts';
 import { ingestLead, logActivity, markResponded } from '../services/leads.ts';
 import { istDayStart } from '../services/phoneCalls.ts';
+import { NOT_PROTECTED_SQL } from '../services/protection.ts';
 
 export const dialer = Router();
 
@@ -37,24 +38,90 @@ dialer.get('/dialer/next', (req, res) => {
   const list = Number(req.query.list) || null;
   const scope = leadScope(req.user);
   const skip = Number(req.query.skip) || 0;
+  // Calling a campaign list never hides a fresh enquiry: those still come first, whichever list is open.
   const callable = `${scope.sql} AND l.owner_id = ? AND l.do_not_contact = 0
     AND l.stage IN ('Not Contacted','Contacted','Qualified','Did Not Respond','Future Prospect')
     AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.lead_id = l.id AND a.type = 'call' AND a.created_at > ?)
-    ${list ? 'AND l.call_list_id = ?' : ''} ${skip ? 'AND l.id != ?' : ''}`;
-  const params = [...scope.params, req.user.id, minutesFromNow(-240), ...(list ? [list] : []), ...(skip ? [skip] : [])];
+    ${list ? `AND (l.call_list_id = ? OR (${FRESH_SQL}))` : ''} ${skip ? 'AND l.id != ?' : ''}`;
+  const params = [...scope.params, req.user.id, minutesFromNow(-240), ...(list ? [list, minutesFromNow(-FRESH_DAYS * 1440)] : []), ...(skip ? [skip] : [])];
   const remaining = get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE ${callable}`, ...params)!.n;
   const row = pendingId
     ? get<any>('SELECT l.* FROM leads l WHERE l.id = ?', pendingId)
     : get<any>(
-        `SELECT l.* FROM leads l WHERE ${callable}
-         ORDER BY EXISTS (SELECT 1 FROM tasks t WHERE t.lead_id = l.id AND t.completed_at IS NULL AND t.due_at < ?) DESC,
-           l.first_response_at IS NOT NULL, l.score DESC, l.created_at DESC LIMIT 1`,
-        ...params, nowIso(),
+        `SELECT l.*, ${PRIORITY_SQL} AS priority FROM leads l WHERE ${callable}
+         ORDER BY priority, CASE WHEN priority = 0 THEN l.created_at END, l.score DESC, l.created_at DESC LIMIT 1`, // fresh enquiries: the longest waiting first
+        minutesFromNow(-FRESH_DAYS * 1440), nowIso(), ...params,
       );
   if (!row) return res.json({ lead: null, remaining: 0, calls_today: callsToday(req.user.id) });
+  const why = pendingId ? 'Result not saved yet' : WHY[row.priority as number] ?? 'Your lead';
   const project = row.project_id ? get<any>('SELECT name, location, call_script, objections FROM projects WHERE id = ?', row.project_id) : null;
   const last = get<any>(`SELECT title, body, created_at FROM activities WHERE lead_id = ? AND type IN ('call','note') ORDER BY id DESC LIMIT 1`, row.id);
-  res.json({ lead: presentLead(req.user, row), project, last, pending: Boolean(pendingId), remaining, calls_today: callsToday(req.user.id) });
+  res.json({ lead: presentLead(req.user, row), project, last, pending: Boolean(pendingId), remaining, calls_today: callsToday(req.user.id), why });
+});
+
+// ---------- Next Best Lead: the order leads are offered in ----------
+/** How many days an uncalled ad, website or WhatsApp enquiry counts as fresh. */
+const FRESH_DAYS = 3;
+/** A fresh digital enquiry nobody has answered yet. Takes one parameter: the oldest creation time that still counts. */
+const FRESH_SQL = `l.first_response_at IS NULL AND l.call_list_id IS NULL
+  AND l.source IN ('Website','Meta Ads','Google Ads','WhatsApp') AND l.created_at > ?`;
+/** 0 fresh enquiry, 1 follow-up due now, 2 hot lead, 3 campaign record, 4 anything else. Takes two parameters. */
+const PRIORITY_SQL = `CASE
+  WHEN ${FRESH_SQL} THEN 0
+  WHEN EXISTS (SELECT 1 FROM tasks t WHERE t.lead_id = l.id AND t.completed_at IS NULL AND t.due_at <= ?) THEN 1
+  WHEN l.temperature = 'Hot' THEN 2
+  WHEN l.call_list_id IS NOT NULL THEN 3
+  ELSE 4 END`;
+const WHY: Record<number, string> = { 0: 'Fresh enquiry', 1: 'Follow-up due', 2: 'Hot lead', 3: 'Campaign list', 4: 'Your lead' };
+
+// ---------- My work queue: the same leads, sorted into tabs ----------
+const QUEUE_ACTIVE = `l.stage NOT IN ('Booked','Lost','Unqualified')`;
+const QUEUE_TABS: Record<string, { label: string; sql: string; order: string }> = {
+  // Only fresh leads the dialer will actually offer, so the count always goes down as they are called; longest waiting first.
+  fresh: { label: 'Fresh leads', sql: `${FRESH_SQL} AND l.do_not_contact = 0 AND l.stage IN ('Not Contacted','Contacted','Qualified','Did Not Respond','Future Prospect')`, order: 'l.created_at' },
+  followups: {
+    label: "Today's follow-ups",
+    sql: `EXISTS (SELECT 1 FROM tasks t WHERE t.lead_id = l.id AND t.owner_id = l.owner_id AND t.completed_at IS NULL AND date(t.due_at, '+330 minutes') <= date('now', '+330 minutes'))`,
+    order: '(SELECT MIN(t.due_at) FROM tasks t WHERE t.lead_id = l.id AND t.completed_at IS NULL)',
+  },
+  hot: { label: 'Hot leads', sql: `l.temperature = 'Hot' AND ${QUEUE_ACTIVE}`, order: 'l.score DESC' },
+  campaign: { label: 'Campaign calling', sql: `l.call_list_id IS NOT NULL AND l.stage = 'Not Contacted' AND l.do_not_contact = 0`, order: 'l.id' },
+  warm: { label: 'Warm leads', sql: `l.temperature = 'Warm' AND ${QUEUE_ACTIVE}`, order: 'l.score DESC' },
+  recycled: { label: 'Recycled', sql: `l.stage IN ('Did Not Respond','Future Prospect')`, order: 'l.updated_at' },
+  visits: {
+    label: 'Site visits',
+    sql: `EXISTS (SELECT 1 FROM site_visits v WHERE v.lead_id = l.id AND v.status IN ('Scheduled','Confirmed') AND date(v.scheduled_at, '+330 minutes') >= date('now', '+330 minutes'))`,
+    order: '(SELECT MIN(v.scheduled_at) FROM site_visits v WHERE v.lead_id = l.id AND v.status IN (\'Scheduled\',\'Confirmed\'))',
+  },
+  converted: { label: 'My converted', sql: `l.stage = 'Booked'`, order: 'l.updated_at DESC' },
+};
+
+/** The signed-in person's own leads, split into work tabs, with today's numbers. */
+dialer.get('/queue', (req, res) => {
+  const scope = leadScope(req.user);
+  const mine = `${scope.sql} AND l.owner_id = ?`;
+  const fresh = minutesFromNow(-FRESH_DAYS * 1440);
+  const argsFor = (key: string) => (key === 'fresh' ? [fresh] : []);
+  const counts = Object.fromEntries(Object.entries(QUEUE_TABS).map(([key, t]) => [
+    key, get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE ${mine} AND ${t.sql}`, ...scope.params, req.user.id, ...argsFor(key))!.n,
+  ]));
+  const tab = QUEUE_TABS[String(req.query.tab)] ? String(req.query.tab) : 'fresh';
+  const rows = all<any>(
+    `SELECT l.*, p.name AS project_name,
+       (SELECT MIN(t.due_at) FROM tasks t WHERE t.lead_id = l.id AND t.completed_at IS NULL) AS next_task_at
+     FROM leads l LEFT JOIN projects p ON p.id = l.project_id
+     WHERE ${mine} AND ${QUEUE_TABS[tab].sql} ORDER BY ${QUEUE_TABS[tab].order} LIMIT 100`,
+    ...scope.params, req.user.id, ...argsFor(tab),
+  ).map((l) => ({ ...presentLead(req.user, l), project_name: l.project_name, next_task_at: l.next_task_at }));
+  const overdue = get<{ n: number }>(
+    `SELECT COUNT(*) n FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE t.owner_id = ? AND t.completed_at IS NULL AND t.due_at < ? AND l.deleted_at IS NULL`,
+    req.user.id, nowIso(),
+  )!.n;
+  res.json({
+    tabs: Object.entries(QUEUE_TABS).map(([key, t]) => ({ key, label: t.label, count: counts[key] })),
+    tab, rows,
+    today: { calls: callsToday(req.user.id), target: getSetting<number>('daily_call_target', 0), followups_due: counts.followups, overdue, hot: counts.hot, fresh: counts.fresh },
+  });
 });
 
 const callsToday = (userId: number) =>
@@ -221,7 +288,7 @@ dialer.post('/dialer/lists/:id/resplit', requirePermission('lead.reassign'), (re
   const scope = leadScope(req.user);
   const marks = b.from_ids.map(() => '?').join(',');
   const movable = all<{ id: number; owner_id: number }>(
-    `SELECT l.id, l.owner_id FROM leads l WHERE l.call_list_id = ? AND l.owner_id IN (${marks}) AND ${UNCALLED} AND ${scope.sql} ORDER BY l.id`,
+    `SELECT l.id, l.owner_id FROM leads l WHERE l.call_list_id = ? AND l.owner_id IN (${marks}) AND ${UNCALLED} AND ${NOT_PROTECTED_SQL} AND ${scope.sql} ORDER BY l.id`,
     list.id, ...b.from_ids, ...scope.params,
   );
   if (b.mode === 'count' && !Object.values(b.counts ?? {}).some((n) => n > 0)) throw new HttpError(400, 'Type how many numbers each person gets.');
