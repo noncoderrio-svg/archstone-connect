@@ -1,5 +1,5 @@
 import {
-  ArrowLeft, Ban, CalendarClock, Clock, Flame, Mail, MessageCircle, MessageSquareText, Phone, PhoneCall, PhoneForwarded, PhoneMissed, Shuffle, ThumbsDown, ThumbsUp, Upload, UserRoundX, Wallet,
+  ArrowLeft, Ban, CalendarClock, Clock, Download, Flame, Mail, MessageCircle, MessageSquareText, Phone, PhoneCall, PhoneForwarded, PhoneMissed, Shuffle, ThumbsDown, ThumbsUp, Upload, UserRoundX, Users, Wallet,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
@@ -8,55 +8,108 @@ import { FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters }
 import { Page } from '../components/Layout.tsx';
 import { EraseButton } from '../components/Erase.tsx';
 import {
-  type Accent, Badge, Button, Card, CardLink, Empty, ErrorNote, IconChip, InlineLoader, Input, Modal, Notice, PageHeader, Progress, Ring, Select, Spinner, SuccessTick, TempBadge, TextField, Textarea, cx, toneClass, useAction,
+  type Accent, Badge, Button, Card, CardLink, Empty, ErrorNote, IconChip, InlineLoader, Input, Modal, Notice, PageHeader, Progress, Ring, Segmented, Select, Spinner, SuccessTick, TempBadge, TextField, Textarea, cx, toneClass, useAction,
 } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { callSeconds, emailLink, placeCall, smsLink } from '../lib/calling.ts';
 import { lakhs, localToUtc, parseCsv, prettyPhone, timeAgo } from '../lib/format.ts';
 
+/** The fields a calling list can fill, and the column names that usually hold them. */
+const LIST_FIELDS: { key: string; label: string; guess: RegExp; required?: boolean }[] = [
+  { key: 'phone', label: 'Phone', guess: /^(phone|mobile|mobile_?no|mobile_?number|phone_?number|contact|contact_?no|number|whatsapp|cell)$/i, required: true },
+  { key: 'name', label: 'Name', guess: /^(name|full_?name|customer|customer_?name|client|client_?name|lead_?name)$/i },
+  { key: 'email', label: 'Email', guess: /^(e-?mail|email_?id|mail)$/i },
+  { key: 'configuration', label: 'Configuration', guess: /^(config|configuration|bhk|unit|requirement)$/i },
+  { key: 'budget_lakhs', label: 'Budget (lakhs)', guess: /^(budget|budget_?lakhs|budget_?\(lakhs\))$/i },
+  { key: 'preferred_location', label: 'Location', guess: /^(location|area|city|locality|preferred_?location)$/i },
+  { key: 'notes', label: 'Notes', guess: /^(notes?|remarks?|comments?)$/i },
+];
+/** The same rule the server uses, so the preview can mark numbers that will be rejected. */
+const looksValid = (raw: string) => {
+  const digits = raw.replace(/[^\d+]/g, '');
+  const plain = digits.replace(/^\+/, '');
+  return /^(0|91)?[6-9]\d{9}$/.test(plain) || (digits.startsWith('+') && /^\+\d{8,15}$/.test(digits));
+};
+const KINDS = [
+  { value: 'CP', label: 'CP list' },
+  { value: 'Database', label: 'Database' },
+  { value: 'Event', label: 'Event' },
+  { value: 'Other', label: 'Other' },
+];
+const numberBox = 'h-9 w-20 rounded-lg border border-line bg-surface px-2 text-right text-sm tabular-nums disabled:opacity-40';
+
 function NewListModal({ onClose }: { onClose: () => void }) {
   const { data: people } = useApi('/directory');
   const { data: projects } = useApi('/projects');
-  const [f, setF] = useState({ name: '', project_id: '', consent: '' });
+  const [f, setF] = useState({ name: '', project_id: '', consent: '', kind: 'Database', idle: '0' });
   const [agents, setAgents] = useState<number[]>([]);
   const [counts, setCounts] = useState<Record<number, string>>({});
-  const [rows, setRows] = useState<Record<string, string>[]>([]);
+  const [raw, setRaw] = useState<Record<string, string>[]>([]);
+  const [map, setMap] = useState<Record<string, string>>({});
+  const [share, setShare] = useState<'rolling' | 'all'>('rolling');
+  const [roll, setRoll] = useState({ batch: '50', below: '10', refill: '25' });
   const [fileError, setFileError] = useState('');
   const [report, setReport] = useState<any>(null);
   const { busy, run } = useAction();
 
+  const columns = raw.length ? Object.keys(raw[0]) : [];
   const read = async (file?: File) => {
     if (!file) return;
     setFileError('');
     try {
       const parsed = /\.xlsx$/i.test(file.name) ? (await api.upload('/leads/parse-xlsx', file)).rows : parseCsv(await file.text());
-      if (!parsed.length || !('phone' in parsed[0] || 'mobile' in parsed[0])) throw new Error('The file needs a "phone" column.');
-      setRows(parsed);
+      if (!parsed.length) throw new Error('The file has no rows under its header line.');
+      const cols = Object.keys(parsed[0]);
+      // Match columns by name; each column is used once.
+      const guessed: Record<string, string> = {};
+      for (const field of LIST_FIELDS) {
+        const hit = cols.find((c) => field.guess.test(c) && !Object.values(guessed).includes(c));
+        if (hit) guessed[field.key] = hit;
+      }
+      setRaw(parsed);
+      setMap(guessed);
     } catch (e) {
-      setRows([]);
+      setRaw([]);
       setFileError((e as Error).message);
     }
   };
+  // Only the matched columns are sent, under the CRM's own names.
+  // Blank cells are left out, which keeps a 20,000-row file small enough to send.
+  const rows = map.phone ? raw.map((r) => Object.fromEntries(LIST_FIELDS.filter((x) => map[x.key])
+    .map((x) => [x.key, String(r[map[x.key]] ?? '').trim()]).filter(([k, v]) => v || k === 'phone'))) : [];
+  const badInPreview = rows.filter((r) => !looksValid(r.phone ?? '')).length;
+  const validKeys = rows.filter((r) => looksValid(r.phone ?? '')).map((r) => (r.phone ?? '').replace(/\D/g, '').slice(-10));
+  const repeats = validKeys.length - new Set(validKeys).size; // same as the server: only valid numbers can repeat
+  const rolling = share === 'rolling' ? { batch_size: Number(roll.batch) || 0, refill_below: Math.max(1, Number(roll.below) || 1), refill_size: Number(roll.refill) || 0 } : null;
+  const rollingOk = !rolling || (rolling.batch_size >= 1 && rolling.refill_size >= 1);
+
   const submit = async () => {
     const r = await run(() => api.post('/dialer/lists', {
-      name: f.name, project_id: f.project_id ? Number(f.project_id) : null, agent_ids: agents, rows, consent_source: f.consent || undefined,
-      counts: Object.fromEntries(agents.filter((a) => Number(counts[a]) > 0).map((a) => [a, Number(counts[a])])),
+      name: f.name, kind: f.kind, project_id: f.project_id ? Number(f.project_id) : null, agent_ids: agents, rows, consent_source: f.consent || undefined,
+      counts: share === 'all' ? Object.fromEntries(agents.filter((a) => Number(counts[a]) > 0).map((a) => [a, Number(counts[a])])) : undefined,
+      rolling, idle_hours: Number(f.idle),
     }));
     if (r) setReport(r);
   };
 
-  const callers = people?.users.filter((u: any) => isLeadRole(u.role)) ?? [];
+  const callers = (people?.users ?? []).filter((u: any) => isLeadRole(u.role) && (!people?.team_ids || people.team_ids.includes(u.id)));
   const typed = agents.reduce((s, a) => s + (Number(counts[a]) || 0), 0);
   if (report) {
     return (
       <Modal title="List ready" onClose={onClose}>
         <ul className="space-y-1 text-sm">
-          <li><b className="text-ink">{report.added}</b> contacts added and shared out</li>
+          <li><b className="text-ink">{report.added}</b> contacts shared out now</li>
+          {report.rolling && <li><b className="text-ink">{report.waiting}</b> waiting, handed out automatically as people work through theirs</li>}
           <li><b className="text-ink">{report.repeated_in_file}</b> repeats removed from the file</li>
-          <li><b className="text-ink">{report.already_in_crm}</b> already in the CRM, left with their current owner</li>
+          <li><b className="text-ink">{report.already_in_crm}</b> already in the CRM: owner kept, a new enquiry added to their lead</li>
           <li><b className="text-ink">{report.invalid}</b> invalid numbers removed</li>
         </ul>
+        {report.rejected > 0 && (
+          <a className="mt-3 inline-flex items-center gap-1.5 text-sm font-medium text-brand-ink underline" href={`/api/dialer/lists/${report.id}/rejected.csv`}>
+            <Download size={15} />Download the {report.rejected} rows that were not added
+          </a>
+        )}
         {!!Object.keys(report.per_agent).length && (
           <ul className="mt-3 divide-y divide-line rounded-xl border border-line text-sm">
             {Object.entries(report.per_agent).map(([id, n]) => (
@@ -69,20 +122,101 @@ function NewListModal({ onClose }: { onClose: () => void }) {
     );
   }
   return (
-    <Modal title="New calling list" onClose={onClose}>
-      <div className="space-y-3">
+    <Modal title="New calling list" onClose={onClose} wide>
+      <div className="space-y-4">
         <TextField label="List name" required placeholder="e.g. Property expo contacts" value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} />
-        <Select aria-label="Project" value={f.project_id} onChange={(e) => setF({ ...f, project_id: e.target.value })}>
-          <option value="">No project</option>
-          {projects?.projects.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
-        </Select>
-        <input type="file" accept=".csv,.xlsx" aria-label="Excel or CSV file" className="block w-full text-sm" onChange={(e) => read(e.target.files?.[0])} />
-        <p className="text-xs text-muted">Use a "phone" column. Repeats and invalid numbers are removed automatically.</p>
-        {fileError && <ErrorNote>{fileError}</ErrorNote>}
-        {!!rows.length && <p className="text-sm text-ink">{rows.length} rows ready.</p>}
+        <div className="space-y-3">
+          <div>
+            <p className="mb-1 text-[13px] font-medium">Type of list</p>
+            <Segmented label="Type of list" value={f.kind} onChange={(v) => setF({ ...f, kind: v })} options={KINDS} />
+          </div>
+          <div>
+            <p className="mb-1 text-[13px] font-medium">Project</p>
+            <Select aria-label="Project" value={f.project_id} onChange={(e) => setF({ ...f, project_id: e.target.value })}>
+              <option value="">No project</option>
+              {projects?.projects.map((p: any) => <option key={p.id} value={p.id}>{p.name}</option>)}
+            </Select>
+          </div>
+        </div>
+
+        <fieldset className="space-y-2">
+          <legend className="mb-1 text-[13px] font-medium">File</legend>
+          <input type="file" accept=".csv,.xlsx" aria-label="Excel or CSV file" className="block w-full text-sm" onChange={(e) => read(e.target.files?.[0])} />
+          <p className="text-xs text-muted">Excel or CSV, up to 20,000 rows. Repeats and invalid numbers are removed and listed for download.</p>
+          {fileError && <ErrorNote>{fileError}</ErrorNote>}
+        </fieldset>
+
+        {!!raw.length && (
+          <fieldset>
+            <legend className="mb-1 text-[13px] font-medium">Match the columns</legend>
+            <p className="mb-2 text-xs text-muted">{raw.length} rows found. Pick which column holds each detail. Only Phone is needed.</p>
+            <div className="grid gap-2 sm:grid-cols-2">
+              {LIST_FIELDS.map((x) => (
+                <label key={x.key} className="flex items-center gap-2 text-sm">
+                  <span className="w-32 shrink-0 text-muted">{x.label}{x.required && <span className="text-danger-ink"> *</span>}</span>
+                  <Select aria-label={`Column for ${x.label}`} value={map[x.key] ?? ''} onChange={(e) => setMap({ ...map, [x.key]: e.target.value })}>
+                    <option value="">{x.required ? 'Choose a column' : 'Not in this file'}</option>
+                    {columns.map((c) => <option key={c} value={c}>{c}</option>)}
+                  </Select>
+                </label>
+              ))}
+            </div>
+            {!map.phone ? <p className="mt-2 text-sm text-danger-ink">Choose the column that holds the phone numbers.</p> : (
+              <>
+                <div className="scroll-thin mt-3 overflow-x-auto rounded-xl border border-line">
+                  <table className="w-full text-left text-[13px]">
+                    <thead className="bg-surface-2 text-muted"><tr>{LIST_FIELDS.filter((x) => map[x.key]).map((x) => <th key={x.key} className="px-3 py-1.5 font-medium">{x.label}</th>)}</tr></thead>
+                    <tbody className="divide-y divide-line">
+                      {rows.slice(0, 5).map((r, i) => (
+                        <tr key={i}>{LIST_FIELDS.filter((x) => map[x.key]).map((x) => (
+                          <td key={x.key} className={cx('max-w-48 truncate px-3 py-1.5', x.key === 'phone' && !looksValid(r.phone ?? '') && 'text-danger-ink')}>{r[x.key] || '—'}</td>
+                        ))}</tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+                <p className="mt-2 text-xs text-muted">
+                  First 5 rows shown. About {badInPreview} invalid number{badInPreview === 1 ? '' : 's'} and {repeats} repeat{repeats === 1 ? '' : 's'} in the file. Numbers already in the CRM keep their owner and get a new enquiry note.
+                </p>
+              </>
+            )}
+          </fieldset>
+        )}
+
+        <fieldset>
+          <legend className="mb-1 text-[13px] font-medium">How to share the numbers</legend>
+          <div className="space-y-2 text-sm">
+            <label className="flex items-start gap-2">
+              <input type="radio" name="share" className="mt-1 accent-[var(--brand)]" checked={share === 'rolling'} onChange={() => setShare('rolling')} />
+              <span><b className="text-ink">Rolling (recommended).</b> Everyone starts with a batch and gets more as they work through it, so fast callers never wait and nobody sits on a pile.</span>
+            </label>
+            {share === 'rolling' && (
+              <div className="ml-6 flex flex-wrap items-center gap-x-2 gap-y-2 text-sm text-muted">
+                Start with <input type="number" min="1" aria-label="Numbers each person starts with" className={numberBox} value={roll.batch} onChange={(e) => setRoll({ ...roll, batch: e.target.value })} /> each.
+                Top up <input type="number" min="1" aria-label="Numbers added in each top-up" className={numberBox} value={roll.refill} onChange={(e) => setRoll({ ...roll, refill: e.target.value })} />
+                when someone has fewer than <input type="number" min="1" aria-label="Top up when untouched numbers fall below" className={numberBox} value={roll.below} onChange={(e) => setRoll({ ...roll, below: e.target.value })} /> untouched.
+              </div>
+            )}
+            <label className="flex items-start gap-2">
+              <input type="radio" name="share" className="mt-1 accent-[var(--brand)]" checked={share === 'all'} onChange={() => setShare('all')} />
+              <span><b className="text-ink">All at once.</b> Every number is shared out now, by the counts you type or equally.</span>
+            </label>
+          </div>
+        </fieldset>
+
+        <label className="flex flex-wrap items-center gap-2 text-sm">
+          <span className="text-[13px] font-medium">If someone stops working the list</span>
+          <Select aria-label="Move untouched numbers when someone is idle" value={f.idle} onChange={(e) => setF({ ...f, idle: e.target.value })} className="w-auto">
+            <option value="0">Move their untouched numbers only when switched off</option>
+            <option value="2">Also after 2 idle office hours</option>
+            <option value="4">Also after 4 idle office hours</option>
+            <option value="8">Also after a full idle office day</option>
+          </Select>
+        </label>
+
         <fieldset>
           <legend className="mb-1 text-[13px] font-medium">Who gets these numbers</legend>
-          <p className="mb-2 text-xs text-muted">Type how many each person gets, or leave it empty. Anything beyond the counts is shared equally.</p>
+          <p className="mb-2 text-xs text-muted">{share === 'all' ? 'Type how many each person gets, or leave it empty. Anything beyond the counts is shared equally.' : 'Tick the people working this list. You can add or take people off later.'}</p>
           <div className="scroll-thin max-h-60 space-y-1 overflow-y-auto">
             {callers.map((u: any) => {
               const on = agents.includes(u.id);
@@ -92,21 +226,25 @@ function NewListModal({ onClose }: { onClose: () => void }) {
                     <input type="checkbox" className="accent-[var(--brand)]" checked={on} onChange={(e) => setAgents(e.target.checked ? [...agents, u.id] : agents.filter((a) => a !== u.id))} />
                     <span className="truncate">{u.name}</span>
                   </label>
-                  <input type="number" min="0" inputMode="numeric" aria-label={`How many numbers for ${u.name}`} placeholder="Equal share" disabled={!on}
-                    className="h-8 w-28 rounded-lg border border-line bg-surface px-2 text-right text-sm tabular-nums disabled:opacity-40"
-                    value={counts[u.id] ?? ''} onChange={(e) => setCounts({ ...counts, [u.id]: e.target.value })} />
+                  {share === 'all' && (
+                    <input type="number" min="0" inputMode="numeric" aria-label={`How many numbers for ${u.name}`} placeholder="Equal share" disabled={!on}
+                      className="h-8 w-28 rounded-lg border border-line bg-surface px-2 text-right text-sm tabular-nums disabled:opacity-40"
+                      value={counts[u.id] ?? ''} onChange={(e) => setCounts({ ...counts, [u.id]: e.target.value })} />
+                  )}
                 </div>
               );
             })}
           </div>
           {!!rows.length && !!agents.length && (
-            <p className="mt-2 text-xs text-muted">{typed ? `${Math.min(typed, rows.length)} by count, about ${Math.max(0, rows.length - typed)} shared equally (before repeats and invalid numbers are removed).` : `About ${Math.ceil(rows.length / agents.length)} each.`}</p>
+            <p className="mt-2 text-xs text-muted">{share === 'rolling'
+              ? `${Math.min(rows.length, agents.length * (rolling?.batch_size ?? 0))} numbers shared out now, the rest wait in the list and go out as people work.`
+              : typed ? `${Math.min(typed, rows.length)} by count, about ${Math.max(0, rows.length - typed)} shared equally (before repeats and invalid numbers are removed).` : `About ${Math.ceil(rows.length / agents.length)} each.`}</p>
           )}
         </fieldset>
         <TextField label="WhatsApp consent source (optional)" hint="Fill this in only if these people agreed to WhatsApp messages." value={f.consent} onChange={(e) => setF({ ...f, consent: e.target.value })} />
         <div className="flex justify-end gap-2">
           <Button onClick={onClose}>Cancel</Button>
-          <Button variant="primary" busy={busy} disabled={!rows.length || !agents.length || f.name.trim().length < 2} onClick={submit}>Create list</Button>
+          <Button variant="primary" busy={busy} disabled={!rows.length || !agents.length || f.name.trim().length < 2 || !rollingOk} onClick={submit}>Create list</Button>
         </div>
       </div>
     </Modal>
@@ -130,6 +268,101 @@ function DeleteListModal({ list, onClose }: { list: any; onClose: () => void }) 
             <span><b className="text-ink">Also move the {data.uncalled} uncalled numbers to Deleted leads.</b> They can be restored from Settings, Deleted leads. Called numbers stay.</span></label>
           <Notice>Deleting the list cannot be undone. It is written to the audit log.</Notice>
           <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="danger" busy={busy} onClick={go}>Delete list</Button></div>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+/** Who is on a list, what each holds (untouched, worked), and how numbers go out: rolling top-ups, pause, idle hand-over. */
+function SharingModal({ list, onClose }: { list: any; onClose: () => void }) {
+  const { data, error, reload } = useApi(`/dialer/lists/${list.id}/setup`);
+  const { data: people } = useApi('/directory');
+  const [form, setForm] = useState<any>(null);
+  const [adding, setAdding] = useState('');
+  const { busy, run } = useAction();
+  useEffect(() => {
+    if (data && !form) setForm({ rolling: data.list.rolling, paused: data.list.paused, idle: String(data.list.idle_hours),
+      batch: String(data.list.batch_size), below: String(data.list.refill_below), refill: String(data.list.refill_size) });
+  }, [data]);
+  const members = data?.members ?? [];
+  const callers = (people?.users ?? []).filter((u: any) => isLeadRole(u.role) && (!people?.team_ids || people.team_ids.includes(u.id)) && !members.some((m: any) => m.id === u.id));
+  const rows = data?.rows ?? {};
+  const send = async (body: Record<string, unknown>, done: string) => {
+    const r = await run(() => api.patch(`/dialer/lists/${list.id}`, body), done);
+    if (r) void reload();
+    return r;
+  };
+  const save = () => send({
+    rolling: form.rolling ? { batch_size: Number(form.batch) || 1, refill_below: Math.max(1, Number(form.below) || 1), refill_size: Number(form.refill) || 1 } : null,
+    paused: form.paused, idle_hours: Number(form.idle),
+  }, 'Saved');
+  // Adding or taking off a person sends only that change, never unsaved settings.
+  const toggleMember = (id: number, active: boolean) => send({ members: [{ user_id: id, active }] }, active ? 'Added to the list' : 'Taken off the list; their untouched numbers move to the others');
+
+  return (
+    <Modal title={`Sharing: ${list.name}`} onClose={onClose} wide>
+      {error ? <ErrorNote>{error}</ErrorNote> : !data || !form ? <InlineLoader label="Loading list" /> : (
+        <div className="space-y-4">
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+            {[
+              ['Shared out', rows.assigned ?? 0], ['Waiting', rows.waiting ?? 0], ['Already in CRM', rows.existing ?? 0], ['Rejected', (rows.invalid ?? 0) + (rows.repeat ?? 0)],
+            ].map(([label, n]) => (
+              <div key={label as string} className="rounded-xl border border-line px-3 py-2"><p className="text-xs text-muted">{label}</p><p className="num text-lg font-semibold text-ink">{n as number}</p></div>
+            ))}
+          </div>
+          {(rows.invalid || rows.repeat || rows.existing) ? (
+            <a className="inline-flex items-center gap-1.5 text-sm font-medium text-brand-ink underline" href={`/api/dialer/lists/${list.id}/rejected.csv`}><Download size={15} />Download rows not added, with the reason</a>
+          ) : null}
+
+          <fieldset className="space-y-2 text-sm">
+            <legend className="mb-1 text-[13px] font-medium">How numbers go out</legend>
+            <label className="flex items-center gap-2"><input type="checkbox" className="accent-[var(--brand)]" checked={form.rolling} onChange={(e) => setForm({ ...form, rolling: e.target.checked })} />Rolling top-ups</label>
+            {!form.rolling && data.list.rolling && (rows.waiting ?? 0) > 0 && (
+              <Notice>Saving with Rolling off shares the {rows.waiting} waiting numbers out now, equally among the people on this list.</Notice>
+            )}
+            {form.rolling && (
+              <div className="ml-6 flex flex-wrap items-center gap-2 text-muted">
+                Top up <input type="number" min="1" aria-label="Numbers added in each top-up" className={numberBox} value={form.refill} onChange={(e) => setForm({ ...form, refill: e.target.value })} />
+                when someone has fewer than <input type="number" min="1" aria-label="Top up when untouched numbers fall below" className={numberBox} value={form.below} onChange={(e) => setForm({ ...form, below: e.target.value })} /> untouched.
+              </div>
+            )}
+            <label className="flex items-center gap-2"><input type="checkbox" className="accent-[var(--brand)]" checked={form.paused} onChange={(e) => setForm({ ...form, paused: e.target.checked })} />Pause top-ups (numbers already given out stay)</label>
+            <label className="flex flex-wrap items-center gap-2">
+              <span>If someone stops working the list</span>
+              <Select aria-label="Move untouched numbers when someone is idle" value={form.idle} onChange={(e) => setForm({ ...form, idle: e.target.value })} className="w-auto">
+                <option value="0">Move only when switched off or taken off</option>
+                <option value="2">Also after 2 idle office hours</option>
+                <option value="4">Also after 4 idle office hours</option>
+                <option value="8">Also after a full idle office day</option>
+              </Select>
+            </label>
+            <div className="flex justify-end"><Button variant="primary" size="sm" busy={busy} onClick={() => save()}>Save settings</Button></div>
+          </fieldset>
+
+          <fieldset>
+            <legend className="mb-1 text-[13px] font-medium">People on this list</legend>
+            <p className="mb-2 text-xs text-muted">Untouched: given out but not called yet. Taking someone off moves their untouched numbers to the others; numbers they already called stay with them.</p>
+            <ul className="divide-y divide-line rounded-xl border border-line text-sm">
+              {members.map((m: any) => (
+                <li key={m.id} className="flex flex-wrap items-center gap-2 px-3 py-2">
+                  <span className={cx('min-w-0 flex-1 truncate', !m.active && 'text-muted line-through')}>{m.name}</span>
+                  {m.account !== 'active' && <Badge tone="amber">Switched off</Badge>}
+                  <span className="text-xs text-muted tabular-nums">{m.untouched} untouched · {m.worked} worked{m.last_seen ? ` · seen ${timeAgo(m.last_seen)}` : ''}</span>
+                  <Button size="sm" busy={busy} onClick={() => toggleMember(m.id, !m.active)}>{m.active ? 'Take off' : 'Put back'}</Button>
+                </li>
+              ))}
+            </ul>
+            {!!callers.length && (
+              <div className="mt-2 flex gap-2">
+                <Select aria-label="Add a person to this list" value={adding} onChange={(e) => setAdding(e.target.value)}>
+                  <option value="">Add a person…</option>
+                  {callers.map((u: any) => <option key={u.id} value={u.id}>{u.name}</option>)}
+                </Select>
+                <Button disabled={!adding} busy={busy} onClick={async () => { if (await toggleMember(Number(adding), true)) setAdding(''); }}>Add</Button>
+              </div>
+            )}
+          </fieldset>
         </div>
       )}
     </Modal>
@@ -420,6 +653,7 @@ export default function Dialer() {
   }, []);
   const [creating, setCreating] = useState(false);
   const [resplitting, setResplitting] = useState<any>(null);
+  const [sharing, setSharing] = useState<any>(null);
   const [deleting, setDeleting] = useState<any>(null);
   const { user } = useAuth();
   const { f, set, clear, activeCount } = useFilters(['q', 'project', 'progress', 'sort'] as const);
@@ -450,15 +684,20 @@ export default function Dialer() {
       <div className="grid gap-3 md:grid-cols-2">
         {lists.map((l: any) => {
           const worked = l.total - l.untouched;
-          const percent = l.total ? Math.round((worked / l.total) * 100) : 0;
-          const finished = l.total > 0 && l.untouched === 0;
+          const all = l.total + (l.waiting ?? 0); // numbers still waiting in a rolling list count too
+          const percent = all ? Math.round((worked / all) * 100) : 0;
+          const finished = l.total > 0 && l.untouched === 0 && !l.waiting;
           return (
           <CardLink key={l.id} onOpen={() => setActive({ list: l.id })} label={`Open calling list ${l.name}`} className={cx('card-accent p-4 pr-6', toneClass(finished ? 'ok' : 'brand'))}>
             <div className="flex items-start justify-between gap-2">
               <button type="button" onClick={() => setActive({ list: l.id })} className="min-w-0 text-left font-semibold text-ink hover:text-brand-ink hover:underline">{l.name}</button>
-              {finished && <Badge tone="green">Finished</Badge>}
+              <div className="flex shrink-0 flex-wrap justify-end gap-1">
+                {l.kind && l.kind !== 'Database' && <Badge tone="violet">{l.kind === 'CP' ? 'CP list' : l.kind}</Badge>}
+                {!!l.rolling && <Badge tone={l.paused ? 'amber' : 'info'}>{l.paused ? 'Paused' : 'Rolling'}</Badge>}
+                {finished && <Badge tone="green">Finished</Badge>}
+              </div>
             </div>
-            <p className="text-[13px] text-muted">{l.project_name ?? 'No project'} · {l.total} contacts</p>
+            <p className="text-[13px] text-muted">{l.project_name ?? 'No project'} · {all} contacts{l.waiting ? ` · ${l.waiting} waiting to go out` : ''}</p>
             <div className="mt-2 flex items-center gap-2">
               <div className="min-w-0 flex-1"><Progress value={percent} tone={finished ? 'ok' : 'brand'} label={`${l.name}: ${percent} percent worked`} /></div>
               <span className="num w-10 text-right text-[13px] font-semibold text-ink">{percent}%</span>
@@ -466,6 +705,7 @@ export default function Dialer() {
             <p className="mt-1 text-[13px]">{worked} worked · {l.interested} interested</p>
             <div className="mt-2 flex flex-wrap gap-2">
               <Button size="sm" onClick={() => setActive({ list: l.id })}><Phone size={14} />Call this list</Button>
+              {can('lead.reassign') && <Button size="sm" onClick={() => setSharing(l)}><Users size={14} />Sharing</Button>}
               {can('lead.reassign') && <Button size="sm" onClick={() => setResplitting(l)}><Shuffle size={14} />Re-split</Button>}
               {user!.role === 'admin' && <EraseButton label="Delete list" onClick={() => setDeleting(l)} />}
             </div>
@@ -475,6 +715,7 @@ export default function Dialer() {
       </div>
       {creating && <NewListModal onClose={() => { setCreating(false); void reload(); }} />}
       {resplitting && <ResplitModal list={resplitting} onClose={() => { setResplitting(null); void reload(); }} />}
+      {sharing && <SharingModal list={sharing} onClose={() => { setSharing(null); void reload(); }} />}
       {deleting && <DeleteListModal list={deleting} onClose={() => { setDeleting(null); void reload(); }} />}
     </Page>
   );

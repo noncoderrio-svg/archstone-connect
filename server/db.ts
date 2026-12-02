@@ -949,6 +949,44 @@ addColumn('phone_calls', 'callback_task_id', 'INTEGER');
 addColumn('leads', 'sla_warned', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('leads', 'sla_escalated', 'INTEGER NOT NULL DEFAULT 0');
 
+// ---------- Campaign lists (CP and database calling): every uploaded row, rolling top-ups, list members. Additive only. ----------
+addColumn('call_lists', 'kind', `TEXT NOT NULL DEFAULT 'Database'`);
+addColumn('call_lists', 'rolling', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('call_lists', 'batch_size', 'INTEGER NOT NULL DEFAULT 50');
+addColumn('call_lists', 'refill_below', 'INTEGER NOT NULL DEFAULT 10');
+addColumn('call_lists', 'refill_size', 'INTEGER NOT NULL DEFAULT 25');
+addColumn('call_lists', 'idle_hours', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('call_lists', 'paused', 'INTEGER NOT NULL DEFAULT 0');
+addColumn('call_lists', 'consent_source', `TEXT NOT NULL DEFAULT ''`);
+db.exec(`
+CREATE TABLE IF NOT EXISTS call_list_rows (
+  id INTEGER PRIMARY KEY,
+  list_id INTEGER NOT NULL REFERENCES call_lists(id) ON DELETE CASCADE,
+  row_no INTEGER NOT NULL,
+  name TEXT NOT NULL DEFAULT '',
+  phone TEXT NOT NULL DEFAULT '',
+  raw TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  lead_id INTEGER,
+  assigned_to INTEGER,
+  assigned_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_call_list_rows ON call_list_rows(list_id, status, id);
+CREATE INDEX IF NOT EXISTS idx_leads_call_list ON leads(call_list_id, owner_id);
+CREATE INDEX IF NOT EXISTS idx_call_list_rows_person ON call_list_rows(assigned_to, assigned_at);
+CREATE INDEX IF NOT EXISTS idx_calls_lead ON calls(lead_id);
+CREATE INDEX IF NOT EXISTS idx_audit_actor ON audit_log(actor_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_activities_actor ON activities(actor_id, created_at);
+CREATE TABLE IF NOT EXISTS call_list_members (
+  list_id INTEGER NOT NULL REFERENCES call_lists(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL,
+  active INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (list_id, user_id)
+);
+`);
+
 // ---------- Unusual-activity flags (Security alerts). Additive only. ----------
 db.exec(`
 CREATE TABLE IF NOT EXISTS activity_flags (

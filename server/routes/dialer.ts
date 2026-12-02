@@ -10,6 +10,7 @@ import { teamOf } from '../services/hierarchy.ts';
 import { ingestLead, logActivity, markResponded } from '../services/leads.ts';
 import { istDayStart } from '../services/phoneCalls.ts';
 import { NOT_PROTECTED_SQL } from '../services/protection.ts';
+import { LIST_KINDS, UNCALLED, UNTOUCHED, giveRows, lastSeen, recordRows, redistributeIdle, refillForUser, refillList, rejectedCsv } from '../services/callLists.ts';
 
 export const dialer = Router();
 
@@ -33,6 +34,7 @@ dialer.post('/dialer/start/:leadId', (req, res) => {
 });
 
 dialer.get('/dialer/next', (req, res) => {
+  refillForUser(req.user.id); // rolling lists: top up first, so nobody runs dry mid-session
   const open = openCall(req.user.id);
   const pendingId = open && enforced() ? open.lead_id : null;
   const list = Number(req.query.list) || null;
@@ -142,7 +144,8 @@ dialer.get('/dialer/lists', (req, res) => {
   const scope = leadScope(req.user);
   res.json({
     lists: all(
-      `SELECT c.id, c.name, c.created_at, p.name AS project_name,
+      `SELECT c.id, c.name, c.created_at, c.kind, c.rolling, c.paused, p.name AS project_name,
+        (SELECT COUNT(*) FROM call_list_rows r WHERE r.list_id = c.id AND r.status = 'waiting') AS waiting,
         COUNT(l.id) AS total,
         SUM(l.stage = 'Not Contacted') AS untouched,
         SUM(l.stage IN ('Qualified','Site Visit Scheduled','Site Visit Done','Working Deal','Booked')) AS interested
@@ -187,69 +190,168 @@ function assignablePeople(user: import('../auth.ts').SessionUser, ids: number[])
   return limited ? active.filter((id) => id === user.id || team.includes(id)) : active;
 }
 
+/** Shares every waiting number of a list out now: by the counts given, then equally. Returns how many each person got. */
+function shareAll(list: { id: number; name: string; project_id: number | null; consent_source: string }, people: number[], counts: Record<string, number> = {}, actorId: number | null = null) {
+  const waiting = get<{ n: number }>(`SELECT COUNT(*) n FROM call_list_rows WHERE list_id = ? AND status = 'waiting'`, list.id)!.n;
+  const next = splitter(people, counts);
+  const share = new Map<number, number>();
+  for (let i = 0; i < waiting; i++) { const id = next(); share.set(id, (share.get(id) ?? 0) + 1); }
+  const got: Record<string, number> = {};
+  tx(() => { for (const [id, n] of share) got[id] = giveRows(list, id, n, actorId); });
+  return got;
+}
+
+const rollingSchema = z.object({
+  batch_size: z.number().int().min(1).max(1000),
+  refill_below: z.number().int().min(1).max(1000),
+  refill_size: z.number().int().min(1).max(1000),
+});
+
 /**
- * Cleans an uploaded file, then shares it out by the counts typed in, and equally after that.
- * Repeats and bad numbers are removed and counted. Numbers already in the CRM keep their current owner.
+ * Cleans an uploaded file (the columns are already matched on screen), keeps every row with what happened to it, then shares the
+ * numbers out. Rolling: each person starts with a batch and is topped up as they work through it. All at once: shared by the
+ * counts typed in, and equally after that. Numbers already in the CRM keep their owner and get an enquiry note.
  * Each person is told once about their share, not once per number.
  */
 dialer.post('/dialer/lists', requirePermission('lead.import'), (req, res) => {
   const b = z.object({
     name: z.string().trim().min(2).max(80),
+    kind: z.enum(LIST_KINDS).default('Database'),
     project_id: z.number().int().nullish(),
     agent_ids: z.array(z.number().int()).min(1, 'Choose at least one person.').max(100),
-    rows: z.array(z.record(z.string(), z.string())).min(1).max(10000),
+    rows: z.array(z.record(z.string(), z.string())).min(1).max(20000),
     consent_source: z.string().trim().max(120).optional(),
-    counts: z.record(z.string(), z.number().int().min(0).max(10000)).optional(),
+    counts: z.record(z.string(), z.number().int().min(0).max(20000)).optional(),
+    rolling: rollingSchema.nullish(),
+    idle_hours: z.number().int().min(0).max(72).default(0),
   }).parse(req.body);
-  const agents = [...new Set(activeCallers(b.agent_ids))];
+  const agents = [...new Set(assignablePeople(req.user, b.agent_ids))];
   if (!agents.length) throw new HttpError(400, 'Choose at least one active person who works leads.');
-  const next = splitter(agents, b.counts);
 
-  const report = { added: 0, repeated_in_file: 0, already_in_crm: 0, invalid: 0, per_agent: {} as Record<string, number> };
-  const seen = new Set<string>();
-  const list = run('INSERT INTO call_lists(name, project_id, created_by) VALUES(?, ?, ?)', b.name, b.project_id ?? null, req.user.id);
+  const r = b.rolling;
+  // One transaction for the whole upload: it is fast, and a failure leaves no half-shared list behind.
+  const { list, sorted, per_agent } = tx(() => {
+    const created = run(
+      `INSERT INTO call_lists(name, project_id, created_by, kind, rolling, batch_size, refill_below, refill_size, idle_hours, consent_source)
+       VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      b.name, b.project_id ?? null, req.user.id, b.kind, r ? 1 : 0, r?.batch_size ?? 50, r?.refill_below ?? 10, r?.refill_size ?? 25, b.idle_hours, b.consent_source ?? '',
+    );
+    const list = { id: created.id as number, name: b.name, project_id: b.project_id ?? null, consent_source: b.consent_source ?? '' };
+    for (const id of agents) run('INSERT INTO call_list_members(list_id, user_id) VALUES(?, ?)', list.id, id);
+    const sorted = recordRows(list, b.rows, req.user.id);
+    const per_agent: Record<string, number> = r
+      ? Object.fromEntries(agents.map((id) => [id, giveRows(list, id, r.batch_size, req.user.id)]))
+      : shareAll(list, agents, b.counts, req.user.id); // all at once: by the counts typed in, then equally
+    return { list, sorted, per_agent };
+  });
+  const added = Object.values(per_agent).reduce((s, n) => s + n, 0);
+  const waiting = get<{ n: number }>(`SELECT COUNT(*) n FROM call_list_rows WHERE list_id = ? AND status = 'waiting'`, list.id)!.n;
+  const existing = get<{ n: number }>(`SELECT COUNT(*) n FROM call_list_rows WHERE list_id = ? AND status = 'existing'`, list.id)!.n;
+  for (const id of agents) notify(id, 'New calling list', `${b.name}: ${per_agent[id] ?? 0} contacts${r ? ', more as you work through them' : ''}`, '/dial');
+  audit(req, 'calllist.create', 'call_list', list.id,
+    `${b.kind}: ${added} given out, ${waiting} waiting, ${existing} already in CRM, ${sorted.invalid} invalid, ${sorted.repeated_in_file} repeated${r ? ` (rolling ${r.batch_size}/${r.refill_below}/${r.refill_size})` : ''}`);
+  broadcast('leads');
+  res.status(201).json({
+    id: list.id, added, waiting, repeated_in_file: sorted.repeated_in_file, already_in_crm: existing, invalid: sorted.invalid, per_agent,
+    rejected: sorted.invalid + sorted.repeated_in_file + existing, rolling: Boolean(r),
+  });
+});
+
+/** The rows that were not added (invalid, repeated, already in the CRM), with the reason, as a file to download and fix. */
+dialer.get('/dialer/lists/:id/rejected.csv', requirePermission('lead.import'), (req, res) => {
+  const list = get<any>('SELECT id, name, created_by FROM call_lists WHERE id = ?', Number(req.params.id));
+  if (!list) throw new HttpError(404, 'List not found.');
+  // The uploader and admins always; anyone else only for a list they can see (a list whose rows were all rejected has no leads).
+  if (list.created_by !== req.user.id && req.user.role !== 'admin' && req.user.role !== 'site_head') visibleList(req.user, list.id);
+  audit(req, 'calllist.rejected_export', 'call_list', list.id, '');
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="rejected-${list.id}.csv"`);
+  res.send(`﻿${rejectedCsv(list.id)}`);
+});
+
+/** A list's sharing settings, its rows by result, and each member's numbers: untouched, worked, total. */
+dialer.get('/dialer/lists/:id/setup', requirePermission('lead.reassign'), (req, res) => {
+  const list = visibleList(req.user, Number(req.params.id));
+  const rows = Object.fromEntries(all<{ status: string; n: number }>(
+    'SELECT status, COUNT(*) n FROM call_list_rows WHERE list_id = ? GROUP BY status', list.id,
+  ).map((r) => [r.status, r.n]));
+  const members = all<any>(
+    `SELECT u.id, u.name, u.status AS account, m.active,
+       (SELECT COUNT(*) FROM leads l WHERE l.call_list_id = m.list_id AND l.owner_id = u.id AND l.deleted_at IS NULL) AS total,
+       (SELECT COUNT(*) FROM leads l WHERE l.call_list_id = m.list_id AND l.owner_id = u.id AND l.deleted_at IS NULL AND ${UNTOUCHED}) AS untouched
+     FROM call_list_members m JOIN users u ON u.id = m.user_id WHERE m.list_id = ? ORDER BY u.name`, list.id,
+  ).map((m) => ({ ...m, active: Boolean(m.active), worked: m.total - m.untouched, last_seen: lastSeen(m.id) }));
+  res.json({
+    list: { id: list.id, name: list.name, kind: list.kind, rolling: Boolean(list.rolling), paused: Boolean(list.paused),
+      batch_size: list.batch_size, refill_below: list.refill_below, refill_size: list.refill_size, idle_hours: list.idle_hours },
+    rows, members,
+  });
+});
+
+/** Changes how a list is shared: rolling top-ups, pause, idle hours, and who is on it. Takes effect straight away. */
+dialer.patch('/dialer/lists/:id', requirePermission('lead.reassign'), (req, res) => {
+  const list = visibleList(req.user, Number(req.params.id));
+  const b = z.object({
+    rolling: rollingSchema.nullish(),
+    paused: z.boolean().optional(),
+    idle_hours: z.number().int().min(0).max(72).optional(),
+    members: z.array(z.object({ user_id: z.number().int(), active: z.boolean() })).max(100).optional(),
+  }).parse(req.body);
+  // A manager who leads a team changes only themselves and their team; admins and site heads anyone.
+  const team = teamOf(req.user.id);
+  const limited = req.user.role !== 'admin' && req.user.role !== 'site_head'
+    && (team.length > 0 || req.user.role === 'sourcing_manager' || req.user.role === 'closing_manager');
+  // List-wide settings move or hold everyone's numbers, so on a list shared with other teams only an admin changes them.
+  if (limited && (b.rolling !== undefined || b.paused !== undefined || b.idle_hours !== undefined)
+    && all<{ user_id: number }>('SELECT user_id FROM call_list_members WHERE list_id = ?', list.id).some((m) => m.user_id !== req.user.id && !team.includes(m.user_id))) {
+    throw new HttpError(403, 'This list is shared with other teams. Ask an admin to change its settings.');
+  }
+  if (b.members) {
+    if (limited && b.members.some((m) => m.user_id !== req.user.id && !team.includes(m.user_id))) throw new HttpError(403, 'Change only yourself and people in your team.');
+    // Taking someone off: only people already on this list, so nobody's other numbers can be pulled in.
+    if (b.members.some((m) => !m.active && !get('SELECT 1 AS x FROM call_list_members WHERE list_id = ? AND user_id = ?', list.id, m.user_id))) {
+      throw new HttpError(400, 'That person is not on this list.');
+    }
+    const adding = b.members.filter((m) => m.active).map((m) => m.user_id);
+    const allowed = new Set(assignablePeople(req.user, adding));
+    if (adding.some((id) => !allowed.has(id))) throw new HttpError(400, 'Add only active people you may assign leads to.');
+  }
+  let sharedOut = 0;
   tx(() => {
-    for (const row of b.rows) {
-      let phone: string;
-      try {
-        phone = normalizePhone(row.phone ?? row.mobile ?? '');
-      } catch {
-        report.invalid++;
-        continue;
+    if (b.rolling !== undefined) {
+      if (b.rolling) run('UPDATE call_lists SET rolling = 1, batch_size = ?, refill_below = ?, refill_size = ? WHERE id = ?', b.rolling.batch_size, b.rolling.refill_below, b.rolling.refill_size, list.id);
+      else run('UPDATE call_lists SET rolling = 0 WHERE id = ?', list.id);
+    }
+    if (b.paused !== undefined) run('UPDATE call_lists SET paused = ? WHERE id = ?', b.paused ? 1 : 0, list.id);
+    if (b.idle_hours !== undefined) run('UPDATE call_lists SET idle_hours = ? WHERE id = ?', b.idle_hours, list.id);
+    if (b.members) {
+      for (const m of b.members) {
+        run(`INSERT INTO call_list_members(list_id, user_id, active) VALUES(?, ?, ?) ON CONFLICT(list_id, user_id) DO UPDATE SET active = excluded.active`, list.id, m.user_id, m.active ? 1 : 0);
       }
-      if (seen.has(phone)) { report.repeated_in_file++; continue; }
-      seen.add(phone);
-      if (get('SELECT 1 AS x FROM leads WHERE phone = ?', phone)) { report.already_in_crm++; continue; }
-      const owner = next();
-      const budget = Number(row.budget_lakhs);
-      const r = ingestLead({
-        name: row.name?.trim() || 'Cold list contact',
-        phone,
-        email: row.email,
-        source: 'Sheet Upload',
-        project_id: b.project_id,
-        configuration: row.configuration,
-        budget_lakhs: budget > 0 ? budget : null,
-        notes: row.notes,
-        owner_id: owner,
-        wa_opt_in: Boolean(b.consent_source),
-        wa_opt_in_source: b.consent_source,
-      }, req.user.id, { quiet: true });
-      run('UPDATE leads SET call_list_id = ?, presales_id = ? WHERE id = ?', list.id, owner, r.id);
-      report.added++;
-      report.per_agent[owner] = (report.per_agent[owner] ?? 0) + 1;
     }
   });
-  for (const id of agents) notify(id, 'New calling list', `${b.name}: ${report.per_agent[id] ?? 0} contacts`, '/dial');
-  audit(req, 'calllist.create', 'call_list', list.id, `${report.added} added, ${report.invalid} invalid, ${report.repeated_in_file} repeated`);
+  audit(req, 'calllist.settings', 'call_list', list.id, JSON.stringify(b).slice(0, 500));
+  const moved = redistributeIdle(list.id);
+  const topped = refillList(list.id);
+  // Rolling switched off: numbers still waiting would never go out, so they are shared out now among the people on the list.
+  if (b.rolling === null) {
+    const people = all<{ user_id: number }>(
+      `SELECT m.user_id FROM call_list_members m JOIN users u ON u.id = m.user_id WHERE m.list_id = ? AND m.active = 1 AND u.status = 'active' ORDER BY m.user_id`, list.id,
+    ).map((m) => m.user_id);
+    if (people.length) {
+      const got = shareAll({ id: list.id, name: list.name, project_id: list.project_id, consent_source: list.consent_source ?? '' }, people, {}, req.user.id);
+      for (const [id, n] of Object.entries(got)) {
+        if (!n) continue;
+        sharedOut += n;
+        notify(Number(id), 'More numbers for you', `${list.name}: ${n} number${n > 1 ? 's' : ''} added to your calling`, '/dial', { push: false });
+      }
+    }
+  }
   broadcast('leads');
-  res.status(201).json({ id: list.id, ...report });
+  res.json({ ok: true, moved, topped, shared_out: sharedOut });
 });
 
 // ---------- Re-splitting a list ----------
-/** A number nobody has called yet: no call logged on the lead, and no call placed. */
-const UNCALLED = `NOT EXISTS (SELECT 1 FROM activities a WHERE a.lead_id = l.id AND a.type = 'call') AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.lead_id = l.id)`;
-
 function visibleList(user: import('../auth.ts').SessionUser, id: number) {
   const list = get<any>('SELECT * FROM call_lists WHERE id = ?', id);
   const scope = leadScope(user);

@@ -59,7 +59,7 @@ insights.get('/leads/export.xlsx', requirePermission('lead.export'), async (req,
 insights.post('/leads/parse-xlsx', requirePermission('lead.import'), express.raw({ type: () => true, limit: 20 * 1024 * 1024 }), async (req, res) => {
   const data = req.body as Buffer;
   if (!Buffer.isBuffer(data) || data[0] !== 0x50 || data[1] !== 0x4b) throw new HttpError(415, 'Please choose an .xlsx file.');
-  res.json({ rows: (await readWorkbook(data)).slice(0, 10000) });
+  res.json({ rows: (await readWorkbook(data)).slice(0, 20000) });
 });
 
 // ---------- Performance ----------

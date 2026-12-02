@@ -21,6 +21,7 @@ import { callAiTick } from './callAi.ts';
 import { purgeOldTrash } from './callTrash.ts';
 import { featureOn } from './workplace.ts';
 import { scanActivity } from './watch.ts';
+import { callListTick } from './callLists.ts';
 
 export function releaseExpiredHolds() {
   const expired = all<any>(`SELECT id FROM units WHERE status = 'Hold' AND hold_until <= ?`, nowIso());
@@ -87,9 +88,12 @@ export function checkResponseSla() {
   }
   const late = all<any>(
     `SELECT id, name, owner_id FROM leads
-     WHERE first_response_at IS NULL AND sla_alerted = 0 AND deleted_at IS NULL AND stage = 'Not Contacted' AND created_at <= ?`,
+     WHERE first_response_at IS NULL AND sla_alerted = 0 AND deleted_at IS NULL AND stage = 'Not Contacted' AND created_at <= ?
+       AND call_list_id IS NULL`,
     minutesFromNow(-minutes),
   );
+  // Calling-list numbers are not enquiries: nobody is waiting on them, so they never raise "new lead is waiting".
+  run(`UPDATE leads SET sla_alerted = 1 WHERE sla_alerted = 0 AND call_list_id IS NOT NULL AND created_at <= ?`, minutesFromNow(-minutes));
   const managers = all<any>(`SELECT id FROM users WHERE role IN ('admin','sourcing_manager') AND status = 'active'`);
   for (const lead of late) {
     run('UPDATE leads SET sla_alerted = 1 WHERE id = ?', lead.id);
@@ -411,6 +415,7 @@ export async function tick() {
   void sendFeedback().catch((e) => console.error('Meta feedback failed:', e.message));
   try { purgeOldRecordings(); } catch (e) { console.error('Recording clean-up failed:', (e as Error).message); }
   try { scanActivity(); } catch (e) { console.error('Security alert check failed:', (e as Error).message); }
+  if (featureOn('dialer')) try { callListTick(); } catch (e) { console.error('Calling list top-up failed:', (e as Error).message); }
   try { rematchUnmatched(); } catch (e) { console.error('Call re-match failed:', (e as Error).message); }
   try { purgeOldTrash(); } catch (e) { console.error('Call trash clean-up failed:', (e as Error).message); }
   try { checkOfflinePhones(); } catch (e) { console.error('Phone health check failed:', (e as Error).message); }
