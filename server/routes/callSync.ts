@@ -73,30 +73,64 @@ const policyFor = (deviceId: number): Policy => {
   return policy;
 };
 
+/**
+ * The CRM's own Android app, already signed in, asks for a one-time code to sign its built-in call sync in, so staff
+ * sign in once. The code lasts 5 minutes, works once, and is kept only as a hash. (Session route: see pairing below.)
+ */
+export const PAIR_MINUTES = 5;
+export function issuePairCode(userId: number) {
+  const code = randomBytes(24).toString('base64url');
+  run('DELETE FROM call_pair_codes WHERE user_id = ? OR expires_at < ?', userId, nowIso());
+  run('INSERT INTO call_pair_codes(code_hash, user_id, expires_at) VALUES(?, ?, ?)', hashToken(code), userId, minutesFromNow(PAIR_MINUTES));
+  return code;
+}
+/** The user a pairing code belongs to, used up in the same step. Null if unknown, used or expired. */
+function usePairCode(code: string): number | null {
+  const row = get<{ user_id: number }>('SELECT user_id FROM call_pair_codes WHERE code_hash = ? AND expires_at > ?', hashToken(code), nowIso());
+  run('DELETE FROM call_pair_codes WHERE code_hash = ?', hashToken(code));
+  return row?.user_id ?? null;
+}
+
 callSync.post('/login', async (req, res) => {
-  const b = z.object({ email: z.string().trim().toLowerCase(), password: z.string().max(200), code: z.string().trim().max(20).optional(), v: z.unknown().optional(), device: deviceInfo }).parse(req.body);
-  const key = `${req.ip}|${b.email}`;
-  assertNotLocked(key);
-  const row = get<any>('SELECT id, password_hash, status, totp_enabled, totp_secret, totp_last_step, recovery_codes FROM users WHERE email = ?', b.email);
-  const valid = row ? await verifyPassword(b.password, row.password_hash) : false;
-  if (!row || !valid || row.status !== 'active') {
-    recordFailure(key);
-    recordLogin(req, 'callsync.login_failed', null, b.email);
-    throw new HttpError(401, 'Incorrect email or password.');
-  }
-  if (row.totp_enabled) {
-    if (!b.code) return res.json({ needs_code: true });
-    if (!acceptSecondFactor(row, b.code)) {
+  const b = z.object({
+    email: z.string().trim().toLowerCase().default(''), password: z.string().max(200).default(''), code: z.string().trim().max(20).optional(),
+    pair_code: z.string().trim().min(20).max(64).optional(), v: z.unknown().optional(), device: deviceInfo,
+  }).parse(req.body);
+  let userId: number;
+  if (b.pair_code) {
+    // Signed in already in the CRM app on this phone (password and two-factor were checked there). The code is
+    // 192 random bits, used once, for 5 minutes: it cannot be guessed, so a stale one never locks anyone out.
+    const owner = usePairCode(b.pair_code);
+    const active = owner ? get<any>(`SELECT id FROM users WHERE id = ? AND status = 'active'`, owner) : null;
+    if (!active) throw new HttpError(401, 'This sign-in link has expired. Open Call sync from the CRM app again.');
+    userId = active.id;
+  } else {
+    const key = `${req.ip}|${b.email}`;
+    assertNotLocked(key);
+    const row = get<any>('SELECT id, password_hash, status, totp_enabled, totp_secret, totp_last_step, recovery_codes FROM users WHERE email = ?', b.email);
+    const valid = row && b.password ? await verifyPassword(b.password, row.password_hash) : false;
+    if (!row || !valid || row.status !== 'active') {
       recordFailure(key);
-      throw new HttpError(401, 'That code is not correct.');
+      recordLogin(req, 'callsync.login_failed', null, b.email);
+      throw new HttpError(401, 'Incorrect email or password.');
     }
+    if (row.totp_enabled) {
+      if (!b.code) return res.json({ needs_code: true });
+      if (!acceptSecondFactor(row, b.code)) {
+        recordFailure(key);
+        throw new HttpError(401, 'That code is not correct.');
+      }
+    }
+    clearFailures(key);
+    userId = row.id;
   }
-  const user = userById(row.id)!;
+  const user = userById(userId)!;
   if (user.must_change_password) throw new HttpError(403, 'Set a new password on the CRM website first, then sign in here.');
   if (adminNeedsTwoFactor(user)) throw new HttpError(403, 'Set up two-factor login on the CRM website first.');
-  clearFailures(key);
 
   const d = b.device;
+  // Call sync built into the CRM app gets its own phone id (a different signing key from the separate app). Calls the
+  // separate app on the same handset already sent are recognised as the same calls when they arrive (see ingestOne).
   const uid = phoneUid(user.id, d.key, d.android_id);
   // One phone, one employee. Checked only after the password, so nothing about phones leaks to a stranger.
   if (get(`SELECT 1 AS x FROM call_devices WHERE phone_uid = ? AND status = 'disabled'`, uid)) {
@@ -129,7 +163,7 @@ callSync.post('/login', async (req, res) => {
     user.id, d.key, d.name, d.manufacturer, d.model, d.android_version, d.app_version, hashToken(token), minutesFromNow(TOKEN_DAYS * 1440), now,
     d.android_id, uid, now, d.sdk_int, d.app_version_code, d.dialer_package, d.dialer_label,
   );
-  recordLogin(req, 'callsync.login', user.id, `${d.manufacturer} ${d.model}`.trim());
+  recordLogin(req, 'callsync.login', user.id, `${d.manufacturer} ${d.model}${b.pair_code ? ' (from the CRM app)' : ''}`.trim());
   const base = { token, user: { id: user.id, name: user.name, role: user.role }, expires_days: TOKEN_DAYS };
   if (!isV2(b.v)) return res.json(base);
   const device = get<any>('SELECT id, name, status, compat_status FROM call_devices WHERE user_id = ? AND device_key = ?', user.id, d.key)!;
@@ -305,7 +339,7 @@ callSync.post('/heartbeat', (req: DeviceRequest, res) => {
   }
 
   const policy = policyFor(d.id);
-  const row = get<any>('SELECT id, status, compat_status, app_version_code FROM call_devices WHERE id = ?', d.id)!;
+  const row = get<any>('SELECT id, status, compat_status, app_version, app_version_code FROM call_devices WHERE id = ?', d.id)!;
   const app = callApp();
   const since = istDayStart();
   res.json({
@@ -322,7 +356,8 @@ callSync.post('/heartbeat', (req: DeviceRequest, res) => {
     app: {
       latest_version_code: app?.version_code ?? 0,
       latest_version_name: app?.version_name ?? '',
-      update_required: row.app_version_code < policy.min_app_version_code,
+      // Call sync built into the CRM app is updated with the CRM app, not held to the separate app's version.
+      update_required: !String(row.app_version ?? '').endsWith('-in-crm-app') && row.app_version_code < policy.min_app_version_code,
     },
   });
 });

@@ -17,6 +17,8 @@ android {
         versionName = "2.5"
         // The CRM address staff sign in to. They can change it on the sign-in screen.
         buildConfigField("String", "DEFAULT_SERVER", "\"https://crm.pyunoraomkar.com\"")
+        // The separate app. Inside the CRM app (mobile/android/callsync-lib) this is true and updates come with the CRM app.
+        buildConfigField("boolean", "IN_CRM_APP", "false")
     }
 
     buildFeatures {

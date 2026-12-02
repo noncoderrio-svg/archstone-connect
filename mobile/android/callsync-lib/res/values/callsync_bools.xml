@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Call sync needs Android 8 or later: its service and start-up receiver stay off on Android 7. -->
+<resources>
+    <bool name="callsync_enabled">false</bool>
+</resources>

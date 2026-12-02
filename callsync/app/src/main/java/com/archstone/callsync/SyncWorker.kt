@@ -305,7 +305,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 store.latestVersionName = app.optString("latest_version_name")
                 store.latestVersionCode = app.optInt("latest_version_code")
             }
-            if (store.updateRequired) {
+            if (store.updateRequired && !BuildConfig.IN_CRM_APP) { // inside the CRM app, updates come with the CRM app
                 Notifier.show(context, Notifier.UPDATE, "Update CRM Call Sync", "Your admin needs a newer version of this app on this phone. Open the app and tap Update this app.")
             } else {
                 Notifier.clear(context, Notifier.UPDATE)

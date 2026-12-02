@@ -14,6 +14,7 @@ import { getSetting, nowIso, setSetting } from '../db.ts';
 import { audit } from '../services/core.ts';
 import { dataDir } from '../services/secrets.ts';
 import { featureOn } from '../services/workplace.ts';
+import { PAIR_MINUTES, issuePairCode } from './callSync.ts';
 
 export const mobileApp = Router();
 export const appPublic = Router();
@@ -48,6 +49,17 @@ export function publicAppInfo() {
 }
 
 // ---------- Admin ----------
+/**
+ * The CRM's Android app has call sync built in. It asks here, while signed in, for a one-time code that signs its
+ * call sync in as the same person, so staff sign in once. Nothing is sent from the phone until they accept the notice.
+ */
+mobileApp.post('/mobile-app/call-sync-code', (req, res) => {
+  if (!featureOn('calls')) throw new HttpError(403, 'Call sync is switched off in Settings, Features.');
+  const code = issuePairCode(req.user.id);
+  audit(req, 'callsync.pair_code', 'user', req.user.id, '');
+  res.json({ code, server: config.appUrl, minutes: PAIR_MINUTES });
+});
+
 mobileApp.get('/mobile-app', (req, res) => {
   adminOnly(req);
   res.json({ apk: apkInfo(), links: links(), download_page: `${config.appUrl}/app`, max_size: MAX_APK });

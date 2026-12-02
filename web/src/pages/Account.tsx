@@ -1,4 +1,4 @@
-import { Bell, BellRing, CalendarDays, Check, History, KeyRound, ShieldCheck, UserRound } from 'lucide-react';
+import { Bell, BellRing, CalendarDays, Check, History, KeyRound, PhoneCall, ShieldCheck, UserRound } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { ALERT_KINDS } from '../../../shared/domain.ts';
 import { MySounds } from '../components/SoundSettings.tsx';
@@ -161,6 +161,56 @@ function AppPushSection({ ready, devices, reload }: { ready: boolean; devices: n
   );
 }
 
+/**
+ * App 1.3 and later have call sync built in. This shows whether it is on for this phone, and opens it: the first time,
+ * it signs in as you with a one-time code (no password), then shows the company's notice and the set-up steps.
+ */
+function CallSyncSection() {
+  const app = window.ArchstoneApp;
+  const read = () => { try { return JSON.parse(app?.callSyncStatus?.() ?? '{}'); } catch { return {}; } };
+  const [status, setStatus] = useState<any>(read);
+  const { busy, run } = useAction();
+  // Back from the call sync screens: show the new state.
+  useEffect(() => {
+    const again = () => { if (!document.hidden) setStatus(read()); };
+    document.addEventListener('visibilitychange', again);
+    return () => document.removeEventListener('visibilitychange', again);
+  }, []);
+  const open = () => run(async () => {
+    if (status.signed_in) { app?.openCallSync?.('', ''); return; }
+    const r = await api.post('/mobile-app/call-sync-code', {});
+    app?.openCallSync?.(r.code, r.server);
+  });
+  const on = Boolean(status.signed_in) && !status.waiting_for_notice;
+  if (status.available === false) {
+    return (
+      <Section id="call-sync" tone="muted" icon={<PhoneCall size={20} />} title="Call sync on this phone"
+        hint={status.reason === 'android'
+          ? 'Call sync needs Android 8 or later. This phone is older, so calls are not sent automatically from it.'
+          : 'Call sync built into this app works with the company CRM address only. Ask your admin for help.'}
+        status={<Badge tone="neutral">Not available</Badge>} />
+    );
+  }
+  return (
+    <Section id="call-sync" tone="ok" icon={<PhoneCall size={20} />} title="Call sync on this phone"
+      hint="Sends this phone's calls, and the recordings your phone's own dialer makes, to the CRM automatically. It does not record anything itself."
+      status={<Badge tone={on ? 'green' : status.signed_in ? 'amber' : 'neutral'}>{on ? 'On' : status.signed_in ? 'Needs you' : 'Off'}</Badge>}>
+      <p className="text-sm text-muted">
+        {on ? `On, as ${status.name || 'you'}. Nothing to do: it runs by itself.`
+          : status.signed_in ? 'Read and accept the company notice to start.'
+          : 'Turn it on once. You will not need your password again.'}
+      </p>
+      <Button className="mt-2" variant={on ? 'secondary' : 'primary'} busy={busy} onClick={open}>{on ? 'Open call sync' : status.signed_in ? 'Finish setting up' : 'Turn on call sync'}</Button>
+      {status.separate_app && (
+        <p className="mt-2 text-xs text-warn-ink">
+          {on ? 'The separate "CRM Call Sync" app is still on this phone. Uninstall it now: this app does its job.'
+            : 'The separate "CRM Call Sync" app is on this phone. Turn this on first, then uninstall the separate app.'}
+        </p>
+      )}
+    </Section>
+  );
+}
+
 function PushSection({ enabled, publicKey, onChange }: { enabled: boolean; publicKey: string; onChange: () => void }) {
   const { busy, run } = useAction();
   const supported = webPushSupported();
@@ -191,7 +241,7 @@ function PushSection({ enabled, publicKey, onChange }: { enabled: boolean; publi
 }
 
 export default function Account() {
-  const { user, refresh } = useAuth();
+  const { user, refresh, on } = useAuth();
   const { data, error, loading, reload } = useApi('/account');
   const { data: history } = useApi('/account/logins');
   const [settingUp, setSettingUp] = useState(false);
@@ -279,6 +329,7 @@ export default function Account() {
           ? <AppPushSection ready={data.app_push_ready} devices={data.app_devices} reload={reload} />
           : <PushSection enabled={data.push_enabled} publicKey={data.push_key} onChange={reload} />}
         <QuietNote quiet={data.quiet} />
+        {window.ArchstoneApp?.openCallSync && on('calls') && <CallSyncSection />}
 
         <Section id="google" tone="info" icon={<CalendarDays size={20} />} title="Google account" hint="Adds your site visits to Calendar, and lets you save contacts and copy documents to Drive."
           status={<Badge tone={data.google_connected ? 'green' : 'neutral'}>{data.google_connected ? 'Connected' : 'Not connected'}</Badge>}>

@@ -3,7 +3,11 @@ import { api } from './api.ts';
 /** The Android app adds these to the page. They do not exist in a normal browser. */
 declare global {
   interface Window {
-    ArchstoneApp?: { pushToken: () => string; takeLink: () => string; configureFirebase?: (json: string) => void; setScreenProtection?: (on: boolean) => void };
+    ArchstoneApp?: {
+      pushToken: () => string; takeLink: () => string; configureFirebase?: (json: string) => void; setScreenProtection?: (on: boolean) => void;
+      // App 1.3 and later: call sync is built in.
+      callSyncStatus?: () => string; openCallSync?: (code: string, server: string) => void;
+    };
     archstoneOpen?: (link: string) => void;
     /** Called by the Android app when Android reports a screenshot or a screen recording of it. */
     archstoneCapture?: (kind: string) => void;

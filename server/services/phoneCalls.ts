@@ -373,9 +373,11 @@ function ingestOne(device: DeviceRef, call: CallIn, policy: Policy): { row: any 
   const userId = employeeFor(device.phone_uid, startedAt, device.user_id);
 
   // The same call sent again. A call whose lead was erased keeps its row, with the number scrubbed.
+  // Also the same person's call sent by a second app on the same handset (the separate Call Sync app and the one built
+  // into the CRM app have different phone ids): same second, type, length and number cannot be two real calls.
   const same = get<any>(
-    `SELECT * FROM phone_calls WHERE phone_uid = ? AND started_s = ? AND type = ? AND duration_seconds = ? AND (number_raw = ? OR number_raw LIKE 'erased%') LIMIT 1`,
-    device.phone_uid, startedS, call.type, duration, raw,
+    `SELECT * FROM phone_calls WHERE (phone_uid = ? OR user_id = ?) AND started_s = ? AND type = ? AND duration_seconds = ? AND (number_raw = ? OR number_raw LIKE 'erased%') LIMIT 1`,
+    device.phone_uid, device.user_id, startedS, call.type, duration, raw,
   );
   if (same) return { row: same, outcome: 'duplicate' };
 

@@ -100,7 +100,8 @@ class MainActivity : AppCompatActivity() {
         ui.notice.text = store.notice.ifBlank { LoginActivity.FALLBACK_NOTICE }
         ui.understand.visibility = if (store.noticeAcknowledged) View.GONE else View.VISIBLE
 
-        ui.updateCard.visibility = if (store.updateRequired) View.VISIBLE else View.GONE
+        // Built into the CRM app: it is updated with the CRM app, so the separate app's update card never shows.
+        ui.updateCard.visibility = if (store.updateRequired && !BuildConfig.IN_CRM_APP) View.VISIBLE else View.GONE
         ui.updateText.text = "Your admin needs version ${store.latestVersionName.ifBlank { "a newer one" }} or later on this phone. You have ${BuildConfig.VERSION_NAME}. " +
             "The button opens the CRM in your browser. Sign in there and the download starts. Call lists keep syncing meanwhile."
         ui.setupCard.visibility = if (store.compatStatus == "unknown" && store.lastReport.isBlank()) View.VISIBLE else View.GONE

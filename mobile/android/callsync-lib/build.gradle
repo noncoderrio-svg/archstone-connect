@@ -1,0 +1,54 @@
+// CRM Call Sync, built into the Archstone Connect app so staff install one app.
+// The code is the same as the standalone app's (callsync/ at the top of the repository): there is one copy to maintain.
+apply plugin: 'com.android.library'
+apply plugin: 'org.jetbrains.kotlin.android'
+
+// Where the shared Call Sync source lives. In the repository it is ../../../callsync; when building from a
+// space-free copy (D:\crmapp), copy callsync to D:\callsync as well, which is the same relative path.
+def callSyncSrc = file('../../../callsync/app/src/main')
+
+android {
+    namespace = "com.archstone.callsync"
+    compileSdk = rootProject.ext.compileSdkVersion
+
+    defaultConfig {
+        minSdkVersion 26
+        targetSdkVersion rootProject.ext.targetSdkVersion
+        // What the CRM is told about this phone's call sync. Ahead of the standalone app (2.5, build 7),
+        // so the CRM never asks a phone with the built-in sync to install the old separate app.
+        buildConfigField "String", "VERSION_NAME", "\"2.6-in-crm-app\""
+        buildConfigField "int", "VERSION_CODE", "8"
+        buildConfigField "String", "DEFAULT_SERVER", "\"https://crm.pyunoraomkar.com\""
+        // Built into the CRM app: updates come with the CRM app, never the separate Call Sync app.
+        buildConfigField "boolean", "IN_CRM_APP", "true"
+    }
+
+    buildFeatures {
+        viewBinding = true
+        buildConfig = true
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs = [new File(callSyncSrc, 'java')]
+            res.srcDirs = [new File(callSyncSrc, 'res'), 'res'] // + callsync_enabled (off below Android 8)
+            // Its own manifest: no launcher icon, no app-wide settings (the CRM app owns those).
+            manifest.srcFile 'AndroidManifest.xml'
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+}
+
+dependencies {
+    implementation "androidx.core:core-ktx:1.17.0"
+    implementation "androidx.appcompat:appcompat:$androidxAppCompatVersion"
+    implementation "com.google.android.material:material:1.13.0"
+    implementation "androidx.work:work-runtime-ktx:2.10.0"
+}

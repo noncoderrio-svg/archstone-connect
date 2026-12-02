@@ -24,6 +24,25 @@ class Api(private val server: String, private val token: String? = null) {
         if (!server.startsWith("https://")) throw ApiError(-1, "The CRM address must start with https://")
     }
 
+    /** Signs in with a one-time code from the CRM app on this phone (already signed in there), instead of a password. */
+    fun pair(pairCode: String, deviceKey: String, info: DeviceInfo): JSONObject {
+        val body = JSONObject().put("v", 2).put("pair_code", pairCode).put("device", deviceJson(deviceKey, info))
+        return request("POST", "/api/call-sync/login", body)
+    }
+
+    private fun deviceJson(deviceKey: String, info: DeviceInfo) = JSONObject()
+        .put("key", deviceKey)
+        .put("android_id", info.androidId())
+        .put("name", info.name.take(80))
+        .put("manufacturer", info.manufacturer.take(60))
+        .put("model", info.model.take(60))
+        .put("android_version", info.androidVersion.take(20))
+        .put("sdk_int", info.sdkInt)
+        .put("app_version", BuildConfig.VERSION_NAME)
+        .put("app_version_code", BuildConfig.VERSION_CODE)
+        .put("dialer_package", info.dialerPackage().take(120))
+        .put("dialer_label", info.dialerLabel())
+
     fun login(email: String, password: String, code: String?, deviceKey: String, info: DeviceInfo): JSONObject {
         val device = JSONObject()
             .put("key", deviceKey)

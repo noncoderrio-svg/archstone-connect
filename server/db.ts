@@ -949,6 +949,17 @@ addColumn('phone_calls', 'callback_task_id', 'INTEGER');
 addColumn('leads', 'sla_warned', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('leads', 'sla_escalated', 'INTEGER NOT NULL DEFAULT 0');
 
+// ---------- One-time codes that sign the CRM app's built-in call sync in. Additive only. ----------
+db.exec(`
+CREATE INDEX IF NOT EXISTS idx_phone_calls_user_s ON phone_calls(user_id, started_s);
+CREATE TABLE IF NOT EXISTS call_pair_codes (
+  code_hash TEXT PRIMARY KEY,
+  user_id INTEGER NOT NULL,
+  expires_at TEXT NOT NULL,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+`);
+
 // ---------- Lead score with reasons, temperatures set by a person, AI suggestions, hot board. Additive only. ----------
 addColumn('leads', 'score_factors', 'TEXT');
 addColumn('leads', 'temperature_set_by', 'INTEGER');

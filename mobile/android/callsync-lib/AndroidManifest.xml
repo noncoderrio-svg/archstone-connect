@@ -1,0 +1,51 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  CRM Call Sync inside the Archstone Connect app. The same screens, service and permissions as the standalone app
+  (callsync/app/src/main/AndroidManifest.xml), minus its launcher icon and app-wide settings.
+  Deliberately NOT requested: READ_PHONE_STATE, RECORD_AUDIO, MANAGE_EXTERNAL_STORAGE, contacts, SMS, accessibility.
+  Call sync does not record and does not listen to calls; it reads the call list and the dialer's own recording files.
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
+    <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.DIAL" />
+        </intent>
+    </queries>
+
+    <application>
+        <activity android:name=".MainActivity" android:exported="false" android:launchMode="singleTask" android:theme="@style/Theme.CallSync" android:label="Call sync" />
+        <activity android:name=".LoginActivity" android:exported="false" android:windowSoftInputMode="adjustResize" android:theme="@style/Theme.CallSync" android:label="Call sync" />
+        <activity android:name=".PermissionsActivity" android:exported="false" android:theme="@style/Theme.CallSync" android:label="Call sync" />
+        <activity android:name=".SetupWizardActivity" android:exported="false" android:launchMode="singleTop" android:theme="@style/Theme.CallSync" android:label="Call sync" />
+        <activity android:name=".DiagnosticsActivity" android:exported="false" android:theme="@style/Theme.CallSync" android:label="Call sync" />
+
+        <service
+            android:name=".SyncService"
+            android:enabled="@bool/callsync_enabled"
+            android:exported="false"
+            android:foregroundServiceType="specialUse">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Sends the company phone's call list and the dialer's own recording files to the company CRM automatically after each call." />
+        </service>
+
+        <receiver android:name=".BootReceiver" android:enabled="@bool/callsync_enabled" android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+    </application>
+</manifest>

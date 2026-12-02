@@ -1,5 +1,8 @@
 include ':app'
 include ':capacitor-cordova-android-plugins'
+// CRM Call Sync, built in (see callsync-lib/build.gradle)
+include ':callsync'
+project(':callsync').projectDir = new File('./callsync-lib/')
 project(':capacitor-cordova-android-plugins').projectDir = new File('./capacitor-cordova-android-plugins/')
 
 apply from: 'capacitor.settings.gradle'

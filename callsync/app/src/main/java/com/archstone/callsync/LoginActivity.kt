@@ -27,6 +27,10 @@ class LoginActivity : AppCompatActivity() {
         ui.signIn.setOnClickListener { signIn() }
         ui.understand.setOnClickListener { understood() }
         ui.decline.setOnClickListener { decline() }
+        // Opened from the CRM app, which is signed in already: sign in with its one-time code, no password needed.
+        val pairCode = intent.getStringExtra(EXTRA_PAIR_CODE).orEmpty()
+        val pairServer = intent.getStringExtra(EXTRA_SERVER).orEmpty().trimEnd('/')
+        if (pairCode.isNotBlank() && pairServer.startsWith("https://") && !(store.signedIn && store.token != null)) { pair(pairCode, pairServer); return }
         // Signed in already but the notice was never acknowledged (for example the app was closed at that point).
         if (store.signedIn && store.noticeGate && store.token != null) showNotice()
         // Signed out by the CRM (an admin switched this phone off, unlinked it, or the sign-in ran out): say why.
@@ -67,42 +71,7 @@ class LoginActivity : AppCompatActivity() {
                     }
                     return@Thread
                 }
-                val user = result.optJSONObject("user")
-                val token = result.optString("token")
-                // Not the CRM's sign-in answer: most likely the address is not the CRM.
-                if (user == null || token.isBlank()) throw ApiError(-1, "That address did not answer like the CRM. Check the CRM address.")
-                // The gate goes on before the token is saved, so there is never a moment when the app is signed in without it.
-                store.server = server
-                store.notice = result.optString("notice").ifBlank { FALLBACK_NOTICE }
-                store.noticeAckText = ""
-                store.noticeToldText = ""
-                store.noticeGate = true
-                store.userName = user.optString("name")
-                store.userId = user.optLong("id")
-                result.optJSONObject("device")?.let { device ->
-                    store.deviceId = device.optLong("id")
-                    store.deviceName = device.optString("name")
-                    store.compatStatus = device.optString("compat_status", "unknown").ifBlank { "unknown" }
-                }
-                result.optJSONObject("policy")?.let { store.policyJson = it.toString() }
-                try {
-                    store.token = token
-                } catch (e: Exception) {
-                    // The phone's key store could not protect the sign-in. It is not kept unprotected: sign out again, here and in the CRM.
-                    store.token = null
-                    store.signOut()
-                    try { Api(server, token).logout() } catch (_: Exception) { }
-                    throw ApiError(-1, "This phone could not save the sign-in safely. Restart the phone and try again.")
-                }
-                store.tokenMisses = 0
-                store.lastError = ""
-                Notifier.clear(this, Notifier.SIGNED_OUT)
-                Notifier.clear(this, Notifier.NOTICE)
-                runOnUiThread {
-                    ui.password.setText("") // the password is not kept, not even on the screen
-                    ui.code.setText("")
-                    showNotice()
-                }
+                signedIn(result, server)
             } catch (e: ApiError) {
                 // The CRM's own words: wrong password, phone switched off by an admin, phone assigned to someone else.
                 runOnUiThread { showError(e.message ?: "Sign-in failed.") }
@@ -112,6 +81,67 @@ class LoginActivity : AppCompatActivity() {
                 runOnUiThread { ui.signIn.isEnabled = true }
             }
         }.start()
+    }
+
+    /** Sign-in with the CRM app's one-time code. Only the company CRM's own address is accepted. */
+    private fun pair(pairCode: String, server: String) {
+        ui.signIn.isEnabled = false
+        ui.error.visibility = View.GONE
+        val info = DeviceInfo(this)
+        Thread {
+            try {
+                if (!server.equals(BuildConfig.DEFAULT_SERVER, ignoreCase = true) && !(store.signedInBefore && server.equals(store.server, ignoreCase = true))) {
+                    throw ApiError(-1, "The CRM app sent an address this phone does not know. Sign in below instead.")
+                }
+                signedIn(Api(server).pair(pairCode, store.deviceKey, info), server)
+            } catch (e: ApiError) {
+                runOnUiThread { showError(e.message ?: "Sign-in failed. Sign in below instead.") }
+            } catch (e: Exception) {
+                runOnUiThread { showError("Sign-in failed: ${e.message ?: "something went wrong on this phone."} Sign in below instead.") }
+            } finally {
+                runOnUiThread { ui.signIn.isEnabled = true }
+            }
+        }.start()
+    }
+
+    /** Keeps the CRM's sign-in answer and shows the monitoring notice. Runs on a background thread. */
+    private fun signedIn(result: org.json.JSONObject, server: String) {
+        val user = result.optJSONObject("user")
+        val token = result.optString("token")
+        // Not the CRM's sign-in answer: most likely the address is not the CRM.
+        if (user == null || token.isBlank()) throw ApiError(-1, "That address did not answer like the CRM. Check the CRM address.")
+        // The gate goes on before the token is saved, so there is never a moment when the app is signed in without it.
+        store.server = server
+        store.notice = result.optString("notice").ifBlank { FALLBACK_NOTICE }
+        store.noticeAckText = ""
+        store.noticeToldText = ""
+        store.noticeGate = true
+        store.userName = user.optString("name")
+        store.userId = user.optLong("id")
+        result.optJSONObject("device")?.let { device ->
+            store.deviceId = device.optLong("id")
+            store.deviceName = device.optString("name")
+            store.compatStatus = device.optString("compat_status", "unknown").ifBlank { "unknown" }
+        }
+        result.optJSONObject("policy")?.let { store.policyJson = it.toString() }
+        try {
+            store.token = token
+        } catch (e: Exception) {
+            // The phone's key store could not protect the sign-in. It is not kept unprotected: sign out again, here and in the CRM.
+            store.token = null
+            store.signOut()
+            try { Api(server, token).logout() } catch (_: Exception) { }
+            throw ApiError(-1, "This phone could not save the sign-in safely. Restart the phone and try again.")
+        }
+        store.tokenMisses = 0
+        store.lastError = ""
+        Notifier.clear(this, Notifier.SIGNED_OUT)
+        Notifier.clear(this, Notifier.NOTICE)
+        runOnUiThread {
+            ui.password.setText("") // the password is not kept, not even on the screen
+            ui.code.setText("")
+            showNotice()
+        }
     }
 
     private fun showNotice() {
@@ -153,6 +183,9 @@ class LoginActivity : AppCompatActivity() {
 
     companion object {
         /** Used only if a CRM that has not been updated yet sends no notice text. */
+        /** Set by the CRM app when it opens call sync: a one-time sign-in code and the CRM's address. */
+        const val EXTRA_PAIR_CODE = "com.archstone.callsync.PAIR_CODE"
+        const val EXTRA_SERVER = "com.archstone.callsync.SERVER"
         const val FALLBACK_NOTICE = "This is a company phone. Calls made with it, and their recordings when the phone makes them, are sent to the company CRM under company policy."
     }
 }

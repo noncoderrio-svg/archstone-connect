@@ -27,6 +27,8 @@ object CaptureWatch : Application.ActivityLifecycleCallbacks {
     }
 
     override fun onActivityStarted(a: Activity) {
+        // Only call sync's own screens. Inside the CRM app, the CRM's screens report their own screenshots.
+        if (!a.javaClass.name.startsWith("com.archstone.callsync.")) return
         try {
             if (Build.VERSION.SDK_INT >= 34) {
                 val cb = Activity.ScreenCaptureCallback { report(a, "screenshot") }

@@ -43,10 +43,80 @@ public class MainActivity extends BridgeActivity {
             return link;
         }
 
+        /** Whether the built-in call sync is signed in on this phone, and as whom. Read by the CRM's Account page only. */
+        @JavascriptInterface
+        public String callSyncStatus() {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return "{\"available\":false,\"reason\":\"android\"}";
+            // Built-in call sync works with the company CRM only. Another address (set on the app's start screen) is told so.
+            if (!onCrmPage()) return "{\"available\":false,\"reason\":\"address\"}";
+            try {
+                com.archstone.callsync.Store store = new com.archstone.callsync.Store(MainActivity.this);
+                boolean on = store.getSignedIn() && store.getToken() != null;
+                return new JSONObject()
+                    .put("available", true)
+                    .put("signed_in", on)
+                    .put("waiting_for_notice", on && store.getNoticeGate())
+                    .put("name", on ? store.getUserName() : "")
+                    .put("separate_app", separateAppInstalled())
+                    .toString();
+            } catch (Exception e) {
+                return "{\"available\":true,\"signed_in\":false}";
+            }
+        }
+
+        /**
+         * Opens the built-in call sync. Not signed in yet: it signs in with the one-time code the CRM just issued,
+         * then shows the monitoring notice and the set-up steps. Signed in: its dashboard.
+         */
+        @JavascriptInterface
+        public void openCallSync(String code, String server) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return; // call sync needs Android 8 or later
+            runOnUiThread(() -> {
+                // Only the CRM's own pages may do this, never another site opened inside the app.
+                if (!isCrm(getBridge().getWebView().getUrl())) return;
+                String crm = com.archstone.callsync.BuildConfig.DEFAULT_SERVER; // never an address the page supplies
+                com.archstone.callsync.Store store = new com.archstone.callsync.Store(MainActivity.this);
+                boolean signedIn = store.getSignedIn() && store.getToken() != null;
+                Intent intent;
+                if (!signedIn && code != null && !code.isEmpty()) {
+                    intent = new Intent(MainActivity.this, com.archstone.callsync.LoginActivity.class);
+                    intent.putExtra(com.archstone.callsync.LoginActivity.EXTRA_PAIR_CODE, code);
+                    intent.putExtra(com.archstone.callsync.LoginActivity.EXTRA_SERVER, crm);
+                } else {
+                    intent = new Intent(MainActivity.this, com.archstone.callsync.MainActivity.class);
+                }
+                startActivity(intent);
+            });
+        }
+
         /** The admin's screenshot switch (Settings, Security), sent by the web app after sign-in. */
         @JavascriptInterface
         public void setScreenProtection(boolean on) {
             runOnUiThread(() -> applyScreenProtection(on));
+        }
+    }
+
+    /** The page showing now, kept for the bridge, which runs off the main thread and cannot ask the WebView itself. */
+    private volatile String currentPage = "";
+
+    private static boolean isCrm(String url) {
+        if (url == null) return false;
+        android.net.Uri page = android.net.Uri.parse(url);
+        android.net.Uri crm = android.net.Uri.parse(com.archstone.callsync.BuildConfig.DEFAULT_SERVER);
+        return "https".equalsIgnoreCase(page.getScheme()) && crm.getHost() != null && crm.getHost().equalsIgnoreCase(page.getHost());
+    }
+
+    private boolean onCrmPage() {
+        return isCrm(currentPage);
+    }
+
+    /** The separate CRM Call Sync app is still on this phone (it should be uninstalled once the built-in sync is on). */
+    private boolean separateAppInstalled() {
+        try {
+            getPackageManager().getPackageInfo("com.archstone.callsync", 0);
+            return true;
+        } catch (PackageManager.NameNotFoundException e) {
+            return false;
         }
     }
 
@@ -114,6 +184,13 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         pendingLink = linkFrom(getIntent());
         getBridge().getWebView().addJavascriptInterface(new ArchstoneApp(), "ArchstoneApp");
+        // Which page is showing, so the call sync bridge answers the CRM only.
+        getBridge().addWebViewListener(new com.getcapacitor.WebViewListener() {
+            @Override
+            public void onPageLoaded(WebView webView) { currentPage = String.valueOf(webView.getUrl()); }
+            @Override
+            public void onPageStarted(WebView webView) { currentPage = String.valueOf(webView.getUrl()); }
+        });
         keepContentClearOfSystemBars();
         handleBackButton();
         ArchstoneMessagingService.createChannel(this);
