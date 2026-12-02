@@ -14,6 +14,7 @@ import { audit, leadScope, presentLead, visibleLead } from '../services/core.ts'
 import { agentPerformance } from '../services/performance.ts';
 import { clauseSql, leadFilters, leadSort } from '../services/filters.ts';
 import { nextBestAction } from '../services/insight.ts';
+import { managementView } from '../services/management.ts';
 import { buildReport, currentMonth, leadsWorkbook, readWorkbook, reportPdf, reportWorkbook, targetProgress } from '../services/reports.ts';
 import { windowOpen } from '../services/whatsapp.ts';
 import { featureOn } from '../services/workplace.ts';
@@ -25,6 +26,11 @@ const days = (v: unknown) => Math.min(365, Math.max(1, Number(v) || 30));
 // ---------- Reports ----------
 insights.get('/reports', requirePermission('reports.view'), (req, res) => {
   res.json(buildReport(req.user, days(req.query.days), req.query));
+});
+
+/** Management view: source, campaign, calling list and employee numbers, unique contacts and SLA, with the period before. */
+insights.get('/reports/management', requirePermission('reports.view'), (req, res) => {
+  res.json(managementView(req.user, req.query as Record<string, string>));
 });
 
 insights.get('/reports/export', requirePermission('reports.view'), async (req, res) => {

@@ -5,7 +5,8 @@ import { ROLE_LABELS, SOURCES, isLeadRole } from '../../../shared/domain.ts';
 import { BarList, Funnel } from '../components/Charts.tsx';
 import { DatePill, FilterBar, FilterPill, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Button, Card, CardHeader, Chip, Empty, ErrorNote, Input, Modal, PageHeader, SelectField, Spinner, Stat, TextField, useAction } from '../components/ui.tsx';
+import { Button, Card, CardHeader, Chip, Empty, ErrorNote, Input, Modal, PageHeader, SelectField, Spinner, Stat, Tabs, TextField, useAction } from '../components/ui.tsx';
+import { ManagementView } from '../components/ManagementView.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { inr, lakhs } from '../lib/format.ts';
@@ -37,7 +38,8 @@ export default function Reports() {
   const [answer, setAnswer] = useState('');
   const ai = useAction();
   const { aiEnabled, can: allowed } = useAuth();
-  const { f, set, clear, activeCount } = useFilters(['date', 'from', 'to', 'project', 'owner', 'source'] as const, { defaults: { date: 'last_30' } });
+  const { f, set, clear, activeCount } = useFilters(['date', 'from', 'to', 'project', 'owner', 'source', 'tab'] as const, { defaults: { date: 'last_30' } });
+  const management = f.tab === 'management';
   const { data: projects } = useApi('/projects');
   const { data: directory } = useApi('/directory');
   const query = new URLSearchParams();
@@ -47,7 +49,24 @@ export default function Reports() {
   if (bounds.from) query.set('created_from', bounds.from);
   if (bounds.to) query.set('created_to', bounds.to);
   for (const k of ['project', 'owner', 'source'] as const) if (f[k]) query.set(k, f[k]);
-  const { data, error, loading, reload } = useApi(`/reports?${query}`, ['leads']);
+  const { data, error, loading, reload } = useApi(management ? null : `/reports?${query}`, ['leads']);
+  const tabs = <div className="mb-3"><Tabs label="Report view" value={management ? 'management' : 'overview'} onChange={(t) => set({ tab: t === 'management' ? 'management' : '' })}
+    tabs={[{ value: 'overview', label: 'Overview' }, { value: 'management', label: 'Management' }]} /></div>;
+  if (management) {
+    // India dates for the chosen period. "All time" has no dates, so the view uses its default: the last 30 days.
+    const istDate = (iso?: string) => (iso ? new Date(Date.parse(iso) + 330 * 60000).toISOString().slice(0, 10) : undefined);
+    return (
+      <Page>
+        <PageHeader band icon={<BarChart3 size={22} />} title="Reports" subtitle="Who is responding, who is converting, and where leads are lost" />
+        {tabs}
+        <FilterBar activeCount={(f.date && f.date !== 'last_30' ? 1 : 0) + (f.project ? 1 : 0)} onClear={() => clear({ keep: ['tab'] })}>
+          <DatePill label="Period" preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => set({ date, from, to })} />
+          <FilterPill label="Project" value={f.project} options={projects?.projects.map((p: any) => ({ value: String(p.id), label: p.name })) ?? []} onChange={(project) => set({ project })} />
+        </FilterBar>
+        <ManagementView from={istDate(bounds.from)} to={istDate(bounds.to)} project={f.project} />
+      </Page>
+    );
+  }
   if (loading && !data) return <Spinner />;
   if (error || !data) return <Page><ErrorNote>{error}</ErrorNote></Page>;
   const totalLeads: number = data.sources.reduce((n: number, s: any) => n + (s.leads || 0), 0);
@@ -60,7 +79,8 @@ export default function Reports() {
         <a href={`/api/reports/export?format=pdf&${query}`}><Button><Download size={15} />PDF</Button></a>
         {can('campaign.create') && data.canSeeSpend && <Button onClick={() => setSpending(true)}>Record ad spend</Button>}
       </>} />
-      <FilterBar activeCount={activeCount} onClear={clear}>
+      {tabs}
+      <FilterBar activeCount={activeCount - (f.tab ? 1 : 0)} onClear={clear}>
         <DatePill label="Period" preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => set({ date, from, to })} />
         <FilterPill label="Project" value={f.project} options={projects?.projects.map((p: any) => ({ value: String(p.id), label: p.name })) ?? []} onChange={(project) => set({ project })} />
         <FilterPill label="Assigned to" value={f.owner} options={directory?.users.filter((u: any) => isLeadRole(u.role)).map((u: any) => ({ value: String(u.id), label: u.name })) ?? []} onChange={(owner) => set({ owner })} />

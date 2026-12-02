@@ -24,7 +24,7 @@ export function activityScore(onTime: number | null, connect: number | null, res
 
 
 /** Who this person may compare. Sales staff and telecallers see only themselves. */
-function visibleAgents(user: SessionUser, q: Record<string, string>) {
+export function visibleAgents(user: SessionUser, q: Record<string, string>) {
   const where = [`u.status = 'active'`, `u.role IN (${LEAD_ROLES.map((r) => `'${r}'`).join(',')})`];
   const params: (string | number)[] = [];
   if (!isManager(user.role)) {

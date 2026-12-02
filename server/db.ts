@@ -984,6 +984,8 @@ CREATE INDEX IF NOT EXISTS idx_lead_suggestions ON lead_suggestions(lead_id, sta
 CREATE INDEX IF NOT EXISTS idx_leads_temperature ON leads(temperature, stage);
 CREATE INDEX IF NOT EXISTS idx_tasks_lead ON tasks(lead_id, completed_at, due_at);
 CREATE INDEX IF NOT EXISTS idx_site_visits_lead ON site_visits(lead_id, status);
+CREATE INDEX IF NOT EXISTS idx_calls_time ON calls(created_at);
+CREATE INDEX IF NOT EXISTS idx_bookings_lead ON bookings(lead_id, status);
 `);
 
 // ---------- Campaign lists (CP and database calling): every uploaded row, rolling top-ups, list members. Additive only. ----------

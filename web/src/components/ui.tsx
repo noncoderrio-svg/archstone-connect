@@ -385,14 +385,14 @@ export function StatusDot({ tone, label }: { tone: Tone; label?: string }) {
 }
 
 /** Change against an earlier number, as a signed percent. Green when the move is good. */
-export function Delta({ value, goodWhen = 'up', label }: { value: number; goodWhen?: 'up' | 'down'; label?: string }) {
+export function Delta({ value, goodWhen = 'up', label, unit = '%' }: { value: number; goodWhen?: 'up' | 'down'; label?: string; unit?: string }) {
   const flat = value === 0;
   const good = goodWhen === 'up' ? value > 0 : value < 0;
   return (
     <span className="delta num inline-flex items-center gap-1.5 text-xs">
       <span className={cx('delta-pill inline-flex items-center gap-0.5 rounded-full px-1.5 py-px font-semibold', flat ? 'bg-surface-2 text-muted' : good ? 'bg-ok-soft text-ok-ink' : 'bg-danger-soft text-danger-ink')}>
         {!flat && (value > 0 ? <ArrowUpRight size={13} aria-hidden="true" /> : <ArrowDownRight size={13} aria-hidden="true" />)}
-        <span>{value > 0 ? '+' : ''}{value}%</span>
+        <span>{value > 0 ? '+' : ''}{value}{unit}</span>
       </span>
       {label && <span className="delta-label text-muted">{label}</span>}
     </span>
@@ -514,7 +514,7 @@ export const Kbd = ({ children }: { children: ReactNode }) => (
  */
 export function Stat({ label, value, hint, tone, to, onClick, active, icon, delta, spark, variant }: {
   label: string; value: ReactNode; hint?: string; tone?: 'alert' | Accent; to?: string; onClick?: () => void; active?: boolean; icon?: ReactNode;
-  delta?: { value: number; label?: string; goodWhen?: 'up' | 'down' }; spark?: number[]; variant?: 'hero';
+  delta?: { value: number; label?: string; goodWhen?: 'up' | 'down'; unit?: string }; spark?: number[]; variant?: 'hero';
 }) {
   const opens = to !== undefined || !!onClick;
   const alert = tone === 'alert';
@@ -542,7 +542,7 @@ export function Stat({ label, value, hint, tone, to, onClick, active, icon, delt
       </span>
       {(hint || delta) && (
         <span className="stat-sub mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
-          {delta && <Delta value={delta.value} label={delta.label} goodWhen={delta.goodWhen} />}
+          {delta && <Delta value={delta.value} label={delta.label} goodWhen={delta.goodWhen} unit={delta.unit} />}
           {hint && <span>{hint}</span>}
         </span>
       )}
