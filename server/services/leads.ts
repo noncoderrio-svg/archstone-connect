@@ -5,6 +5,7 @@ import { broadcast, normalizePhone, notify } from './core.ts';
 import { matchRoute, nextFromRoute } from './routing.ts';
 import { assignmentExclusions, featureOn } from './workplace.ts';
 import { runWorkflows } from './workflows.ts';
+import { rescore } from './scoring.ts';
 
 export interface LeadInput {
   name: string;
@@ -33,36 +34,8 @@ export function logActivity(leadId: number, type: string, title: string, body = 
   run('UPDATE leads SET last_activity_at = ?, updated_at = ?, inactive_alerted = 0 WHERE id = ?', nowIso(), nowIso(), leadId);
 }
 
-/** Rule-based score, so every lead has an explainable score with or without AI. */
-export function rescore(leadId: number) {
-  const l = get<any>('SELECT * FROM leads WHERE id = ?', leadId);
-  if (!l) return;
-  const counts = get<any>(
-    `SELECT
-      (SELECT COUNT(*) FROM site_visits WHERE lead_id = ? AND status IN ('Checked In','Completed')) AS visits,
-      (SELECT COUNT(*) FROM wa_messages WHERE lead_id = ? AND direction = 'in') AS replies,
-      (SELECT COUNT(*) FROM activities WHERE lead_id = ? AND type = 'call' AND title LIKE '%Connected%') AS connects`,
-    leadId, leadId, leadId,
-  )!;
-  const reasons: string[] = [];
-  let score = 0;
-  const add = (points: number, reason: string) => {
-    score += points;
-    reasons.push(reason);
-  };
-  if (l.budget_lakhs) add(15, 'budget shared');
-  if (l.configuration) add(10, 'configuration known');
-  if (l.project_id) add(10, 'project chosen');
-  if (['Immediately', 'Within 3 months'].includes(l.timeline)) add(15, `buying ${l.timeline.toLowerCase()}`);
-  if (['Referral', 'Walk-in', 'Channel Partner'].includes(l.source)) add(10, `${l.source.toLowerCase()} source`);
-  if (counts.connects) add(10, 'spoke on call');
-  if (counts.replies) add(Math.min(15, counts.replies * 5), 'replied on WhatsApp');
-  if (counts.visits) add(25, 'visited site');
-  if (['Unqualified', 'Lost', 'Did Not Respond'].includes(l.stage)) score = Math.min(score, 20);
-  score = Math.min(100, score);
-  const temperature = score >= 60 ? 'Hot' : score >= 30 ? 'Warm' : 'Cold';
-  run('UPDATE leads SET score = ?, temperature = ?, score_reason = ? WHERE id = ?', score, temperature, reasons.join(', '), leadId);
-}
+/** The score, with a reason, source and time for every change: see services/scoring.ts. */
+export { rescore } from './scoring.ts';
 
 /**
  * Picks a telecaller: on this project and speaking this language where possible,

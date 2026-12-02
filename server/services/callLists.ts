@@ -7,7 +7,7 @@ import { ingestLead, logActivity } from './leads.ts';
 import { NOT_PROTECTED_SQL } from './protection.ts';
 
 /** A number nobody has called yet: no call logged on the lead, and no call placed. */
-export const UNCALLED = `NOT EXISTS (SELECT 1 FROM activities a WHERE a.lead_id = l.id AND a.type = 'call') AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.lead_id = l.id)`;
+export const UNCALLED = `NOT EXISTS (SELECT 1 FROM activities a WHERE a.lead_id = l.id AND a.type IN ('call','phone_call')) AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.lead_id = l.id)`; // phone_call: calls on the company phone, from Call Sync
 /** Untouched: still "Not Contacted" and never called. Only these count towards someone's open share. */
 export const UNTOUCHED = `l.stage = 'Not Contacted' AND ${UNCALLED}`;
 

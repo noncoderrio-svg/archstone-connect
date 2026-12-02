@@ -306,6 +306,15 @@ dialer.patch('/dialer/lists/:id', requirePermission('lead.reassign'), (req, res)
     && all<{ user_id: number }>('SELECT user_id FROM call_list_members WHERE list_id = ?', list.id).some((m) => m.user_id !== req.user.id && !team.includes(m.user_id))) {
     throw new HttpError(403, 'This list is shared with other teams. Ask an admin to change its settings.');
   }
+  // Rolling switched off on a list that still has numbers waiting: they are shared out at once, so someone must be on it.
+  const rollingAfter = b.rolling === undefined ? Boolean(list.rolling) : Boolean(b.rolling);
+  const pausedNow = b.paused ?? Boolean(list.paused);
+  // Shared out now when the list stops rolling, or a non-rolling list is un-paused, and it is not paused.
+  const shareNow = !rollingAfter && !pausedNow && ((Boolean(list.rolling) && b.rolling === null) || (Boolean(list.paused) && b.paused === false));
+  if (shareNow && get(`SELECT 1 AS x FROM call_list_rows WHERE list_id = ? AND status = 'waiting' LIMIT 1`, list.id)
+    && !get(`SELECT 1 AS x FROM call_list_members m JOIN users u ON u.id = m.user_id WHERE m.list_id = ? AND m.active = 1 AND u.status = 'active'`, list.id)) {
+    throw new HttpError(400, 'Nobody is on this list, so its waiting numbers could not go out. Pause the list instead, or add someone first.');
+  }
   if (b.members) {
     if (limited && b.members.some((m) => m.user_id !== req.user.id && !team.includes(m.user_id))) throw new HttpError(403, 'Change only yourself and people in your team.');
     // Taking someone off: only people already on this list, so nobody's other numbers can be pulled in.
@@ -334,7 +343,7 @@ dialer.patch('/dialer/lists/:id', requirePermission('lead.reassign'), (req, res)
   const moved = redistributeIdle(list.id);
   const topped = refillList(list.id);
   // Rolling switched off: numbers still waiting would never go out, so they are shared out now among the people on the list.
-  if (b.rolling === null) {
+  if (shareNow) {
     const people = all<{ user_id: number }>(
       `SELECT m.user_id FROM call_list_members m JOIN users u ON u.id = m.user_id WHERE m.list_id = ? AND m.active = 1 AND u.status = 'active' ORDER BY m.user_id`, list.id,
     ).map((m) => m.user_id);

@@ -10,6 +10,7 @@ import { account, publicGoogle } from './routes/account.ts';
 import { admin, publicAuth } from './routes/admin.ts';
 import { control, publicMedia } from './routes/control.ts';
 import { crm } from './routes/crm.ts';
+import { scoring } from './routes/scoring.ts';
 import { dialer } from './routes/dialer.ts';
 import { growth } from './routes/growth.ts';
 import { partners } from './routes/partners.ts';
@@ -100,7 +101,7 @@ export function createApp() {
   app.use('/api', rateLimit(600), publicRecordingStream);
   app.use('/public', rateLimit(600), publicMedia, publicBuyer);
   // featureGate: a part switched off in Settings → Features answers 404 here, before any of its routes.
-  app.use('/api', requireAuth, featureGate, erase, admin, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, sales, messaging, workplace, mobileApp, sounds, marketing, recordings, callMonitor, callDelete, callAi);
+  app.use('/api', requireAuth, featureGate, erase, admin, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, scoring, sales, messaging, workplace, mobileApp, sounds, marketing, recordings, callMonitor, callDelete, callAi);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found.')));
 
   const dist = resolve('dist');

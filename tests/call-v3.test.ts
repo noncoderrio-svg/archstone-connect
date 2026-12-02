@@ -459,5 +459,14 @@ test('v3.0 Real Estate AI intelligence extraction, manager-editable summaries, a
   assert.equal(updatedLead.budget_lakhs, 125);
   assert.equal(updatedLead.configuration, '3 BHK');
   assert.equal(updatedLead.preferred_location, 'Baner');
-  assert.equal(updatedLead.temperature, 'Hot');
+  // The AI never sets the temperature itself: it waits as a suggestion until a person confirms it.
+  assert.ok(applyRes.data.updated_fields.some((f: string) => f.startsWith('Temperature suggested: Hot')));
+  assert.notEqual(updatedLead.temperature_set_by, h.ids.seller);
+  const suggestion = h.db.get(`SELECT id, value, source FROM lead_suggestions WHERE lead_id = ? AND status = 'pending'`, lead.A);
+  assert.equal(suggestion.value, 'Hot');
+  assert.equal(suggestion.source, 'Call AI');
+  assert.equal((await web('POST', `/suggestions/${suggestion.id}/accept`, 'seller', {})).status, 200);
+  const confirmed = h.db.get('SELECT temperature, temperature_set_by FROM leads WHERE id = ?', lead.A);
+  assert.equal(confirmed.temperature, 'Hot');
+  assert.equal(confirmed.temperature_set_by, h.ids.seller, 'set by the person who confirmed');
 });

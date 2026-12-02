@@ -319,7 +319,9 @@ function SharingModal({ list, onClose }: { list: any; onClose: () => void }) {
             <legend className="mb-1 text-[13px] font-medium">How numbers go out</legend>
             <label className="flex items-center gap-2"><input type="checkbox" className="accent-[var(--brand)]" checked={form.rolling} onChange={(e) => setForm({ ...form, rolling: e.target.checked })} />Rolling top-ups</label>
             {!form.rolling && data.list.rolling && (rows.waiting ?? 0) > 0 && (
-              <Notice>Saving with Rolling off shares the {rows.waiting} waiting numbers out now, equally among the people on this list.</Notice>
+              <Notice>{form.paused
+                ? `The list is paused, so its ${rows.waiting} waiting numbers stay waiting. Un-pausing shares them out.`
+                : `Saving with Rolling off shares the ${rows.waiting} waiting numbers out now, equally among the people on this list.`}</Notice>
             )}
             {form.rolling && (
               <div className="ml-6 flex flex-wrap items-center gap-2 text-muted">

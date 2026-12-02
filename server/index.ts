@@ -3,6 +3,7 @@ import { createApp } from './app.ts';
 import { ensureBaseData } from './seed.ts';
 import { applyConnections } from './services/connections.ts';
 import { startScheduler } from './services/scheduler.ts';
+import { keepExistingHotOnce } from './services/scoring.ts';
 
 /** A live system with these wrong would expose logins, so it refuses to start. */
 function checkProductionSettings() {
@@ -17,6 +18,7 @@ function checkProductionSettings() {
 
 checkProductionSettings();
 applyConnections();
+keepExistingHotOnce(); // before anything can rescore a lead under the new Hot line
 await ensureBaseData();
 const server = createApp().listen(config.port, () => {
   console.log(config.production ? `Archstone Connect is running at ${config.appUrl}` : `Archstone Connect is running at http://localhost:${config.port}`);

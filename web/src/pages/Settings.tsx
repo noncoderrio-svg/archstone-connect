@@ -466,6 +466,49 @@ function Rules({ initial }: { initial: any }) {
   );
 }
 
+/** Admin: how many points each fact is worth, and where Hot and Warm start. Saving works every lead's score out again. */
+function ScoringCard() {
+  const { data, reload } = useApi('/scoring');
+  const [f, setF] = useState<any>(null);
+  const [saved, setSaved] = useState('');
+  const { busy, run } = useAction();
+  useEffect(() => { if (data) setF(data.rules); }, [data]);
+  if (!data || !f) return null;
+  const n = (v: string) => Math.max(0, Math.round(Number(v) || 0));
+  const save = async () => {
+    const r = await run(() => api.put('/scoring', f));
+    if (r) { setSaved(`Saved. ${r.rescoring} lead scores are being worked out again in the background; each change shows in the lead's score history.`); void reload(); }
+  };
+  return (
+    <Card className="mt-4 max-w-2xl">
+      <CardHeader tone="gold" icon={<Sparkles size={16} />} title="Lead scoring" hint="Points for each fact about a lead. The score decides Hot, Warm and Cold unless a person sets it. AI only suggests." />
+      <div className="space-y-4 px-4 pb-4">
+        <div className="grid gap-2 sm:grid-cols-2">
+          {data.factors.map((x: any) => (
+            <label key={x.key} className="flex items-center justify-between gap-2 text-sm">
+              <span className="min-w-0"><span className="block truncate text-ink">{x.label}</span><span className="text-xs text-muted">{x.source}</span></span>
+              <Input aria-label={`Points for ${x.label}`} type="number" min="0" max="100" className="w-20 text-right" value={f.weights[x.key]}
+                onChange={(e) => setF({ ...f, weights: { ...f.weights, [x.key]: n(e.target.value) } })} />
+            </label>
+          ))}
+        </div>
+        <div className="grid gap-3 sm:grid-cols-4">
+          <TextField label="Hot from" type="number" min="2" max="100" value={f.hot} onChange={(e) => setF({ ...f, hot: n(e.target.value) })} />
+          <TextField label="Warm from" type="number" min="1" max="99" value={f.warm} onChange={(e) => setF({ ...f, warm: n(e.target.value) })} />
+          <TextField label="WhatsApp replies, most" type="number" min="0" max="100" value={f.replies_max} onChange={(e) => setF({ ...f, replies_max: n(e.target.value) })} />
+          <TextField label="Lost or unqualified, at most" type="number" min="0" max="100" value={f.low_stage_cap} onChange={(e) => setF({ ...f, low_stage_cap: n(e.target.value) })} />
+        </div>
+        {f.warm >= f.hot && <p className="text-sm text-danger-ink">Warm must start below Hot.</p>}
+        {saved && <p className="text-sm text-ok-ink">{saved}</p>}
+        <div className="flex flex-wrap gap-2">
+          <Button variant="primary" busy={busy} disabled={f.warm >= f.hot} onClick={save}>Save and rescore</Button>
+          <Button onClick={() => setF({ ...data.defaults })}>Back to the defaults</Button>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
 function ReportSchedule({ settings, runs, onSaved }: { settings: any; runs: any[]; onSaved: () => void }) {
   const [s, setS] = useState(settings.report_schedule);
   const { busy, run } = useAction();
@@ -1339,7 +1382,7 @@ export default function Settings() {
       </div>
       {current === 'Features' && <FeatureSwitches />}
       {current === 'Mobile app' && <MobileAppSettings />}
-      {current === 'Rules' && <Rules initial={data.settings} />}
+      {current === 'Rules' && <><Rules initial={data.settings} />{data.is_admin && <ScoringCard />}</>}
       {current === 'Calls and AI' && <CallsAndAi onSaved={reload} openConnections={() => setTab('Integrations')} />}
       {current === 'Alerts' && <AlertRules initial={data.settings.alert_rules} onSaved={reload} />}
       {current === 'Sounds' && <AdminSounds />}

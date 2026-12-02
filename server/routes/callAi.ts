@@ -12,6 +12,7 @@ import {
   type Analysis, type Transcript,
 } from '../services/callAi.ts';
 import { logActivity } from '../services/leads.ts';
+import { suggestTemperature } from '../services/scoring.ts';
 import { sendText } from '../services/whatsapp.ts';
 
 export const callAi = Router();
@@ -169,8 +170,9 @@ callAi.post('/call-ai/recordings/:id/apply-to-lead', (req, res) => {
   put('configuration', (analysis.unit_type || '').slice(0, 60), lead.configuration, 'Configuration');
   put('preferred_location', (analysis.location_preference || '').slice(0, 120), lead.preferred_location, 'Location');
   put('timeline', (analysis.purchase_timeline || re.possession_timeline || '').slice(0, 120), lead.timeline, 'Timeline');
-  if (re.lead_temperature && (!only_empty || !lead.temperature || lead.temperature === 'Cold')) {
-    put('temperature', re.lead_temperature, lead.temperature, 'Temperature');
+  // The AI never sets the temperature itself: it is left as a suggestion for a person to confirm on the lead page.
+  if (re.lead_temperature && suggestTemperature(lead.id, re.lead_temperature, `From the call on ${String(rec.created_at ?? '').slice(0, 10)}`, 'Call AI')) {
+    changedFields.push(`Temperature suggested: ${re.lead_temperature} (confirm it on the lead page)`);
   }
 
   const profile = parse<Record<string, string>>(lead.profile, {});

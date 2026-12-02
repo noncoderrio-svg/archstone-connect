@@ -230,6 +230,28 @@ test('a team manager changes only their own team on a list, and the rejected fil
   assert.equal(res.status, 404, 'a list the manager cannot see');
 });
 
+test('a number called on the company phone (Call Sync) counts as called and never moves in a hand-over', async () => {
+  const r = await h.call('POST', '/api/dialer/lists', 'admin', { name: 'Phone calls', agent_ids: [h.ids.a1, h.ids.a2], rows: rows(4), rolling: { batch_size: 2, refill_below: 1, refill_size: 1 } });
+  const mine = h.db.all('SELECT id FROM leads WHERE call_list_id = ? AND owner_id = ?', r.data.id, h.ids.a1) as any[];
+  h.db.run(`INSERT INTO activities(lead_id, type, title, actor_id) VALUES(?, 'phone_call', 'Outgoing call, 2 min', ?)`, mine[0].id, h.ids.a1);
+  await h.call('PATCH', `/api/dialer/lists/${r.data.id}`, 'admin', { members: [{ user_id: h.ids.a1, active: false }] });
+  assert.equal((h.db.get('SELECT owner_id FROM leads WHERE id = ?', mine[0].id) as any).owner_id, h.ids.a1, 'the called one stays');
+  assert.notEqual((h.db.get('SELECT owner_id FROM leads WHERE id = ?', mine[1].id) as any).owner_id, h.ids.a1, 'the untouched one moves');
+});
+
+test('switching Rolling off with nobody on the list is refused, so waiting numbers are never stranded', async () => {
+  const r = await h.call('POST', '/api/dialer/lists', 'admin', { name: 'Empty roll', agent_ids: [h.ids.a1], rows: rows(6), rolling: { batch_size: 1, refill_below: 1, refill_size: 1 } });
+  await h.call('PATCH', `/api/dialer/lists/${r.data.id}`, 'admin', { members: [{ user_id: h.ids.a1, active: false }] });
+  assert.equal((await h.call('PATCH', `/api/dialer/lists/${r.data.id}`, 'admin', { rolling: null })).status, 400);
+  // Paused and not rolling: numbers wait; un-pausing shares them out.
+  await h.call('PATCH', `/api/dialer/lists/${r.data.id}`, 'admin', { members: [{ user_id: h.ids.a1, active: true }] });
+  assert.equal((await h.call('PATCH', `/api/dialer/lists/${r.data.id}`, 'admin', { rolling: null, paused: true })).data.shared_out, 0);
+  assert.ok(waiting(r.data.id) > 0);
+  const un = await h.call('PATCH', `/api/dialer/lists/${r.data.id}`, 'admin', { paused: false });
+  assert.ok(un.data.shared_out > 0);
+  assert.equal(waiting(r.data.id), 0);
+});
+
 test('only people allowed to reassign can change a list, and only active lead workers can be added', async () => {
   const r = await h.call('POST', '/api/dialer/lists', 'admin', { name: 'Perms', agent_ids: [h.ids.a1], rows: rows(2) });
   assert.equal((await h.call('PATCH', `/api/dialer/lists/${r.data.id}`, 'a1', { paused: true })).status, 403);

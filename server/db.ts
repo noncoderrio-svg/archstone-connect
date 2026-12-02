@@ -949,6 +949,43 @@ addColumn('phone_calls', 'callback_task_id', 'INTEGER');
 addColumn('leads', 'sla_warned', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('leads', 'sla_escalated', 'INTEGER NOT NULL DEFAULT 0');
 
+// ---------- Lead score with reasons, temperatures set by a person, AI suggestions, hot board. Additive only. ----------
+addColumn('leads', 'score_factors', 'TEXT');
+addColumn('leads', 'temperature_set_by', 'INTEGER');
+addColumn('leads', 'temperature_set_at', 'TEXT');
+addColumn('leads', 'temperature_note', `TEXT NOT NULL DEFAULT ''`);
+addColumn('leads', 'hot_at', 'TEXT');
+db.exec(`
+CREATE TABLE IF NOT EXISTS score_events (
+  id INTEGER PRIMARY KEY,
+  lead_id INTEGER NOT NULL,
+  points INTEGER NOT NULL DEFAULT 0,
+  reason TEXT NOT NULL,
+  source TEXT NOT NULL,
+  score_after INTEGER,
+  temperature_after TEXT,
+  actor_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_score_events_lead ON score_events(lead_id, id);
+CREATE TABLE IF NOT EXISTS lead_suggestions (
+  id INTEGER PRIMARY KEY,
+  lead_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  value TEXT NOT NULL,
+  reason TEXT NOT NULL DEFAULT '',
+  source TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'pending',
+  decided_by INTEGER,
+  decided_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_lead_suggestions ON lead_suggestions(lead_id, status);
+CREATE INDEX IF NOT EXISTS idx_leads_temperature ON leads(temperature, stage);
+CREATE INDEX IF NOT EXISTS idx_tasks_lead ON tasks(lead_id, completed_at, due_at);
+CREATE INDEX IF NOT EXISTS idx_site_visits_lead ON site_visits(lead_id, status);
+`);
+
 // ---------- Campaign lists (CP and database calling): every uploaded row, rolling top-ups, list members. Additive only. ----------
 addColumn('call_lists', 'kind', `TEXT NOT NULL DEFAULT 'Database'`);
 addColumn('call_lists', 'rolling', 'INTEGER NOT NULL DEFAULT 0');

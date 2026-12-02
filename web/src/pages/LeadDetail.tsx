@@ -10,6 +10,7 @@ import { CallHistory } from '../components/CallHistory.tsx';
 import { ConfirmErase, EraseButton } from '../components/Erase.tsx';
 import { openAssistant } from '../components/Assistant.tsx';
 import { RichText } from '../components/RichText.tsx';
+import { ScoreCard } from '../components/ScoreCard.tsx';
 import { LabelButton, LabelChip, useLabels } from '../components/Labels.tsx';
 import { Page } from '../components/Layout.tsx';
 import {
@@ -624,6 +625,8 @@ export default function LeadDetail() {
             )}
             {project && !project.rera_number && <p className="mt-2 text-[13px] text-warn-ink">This project's MahaRERA number is missing.</p>}
           </Card>
+
+          <ScoreCard leadId={id} canEdit={!isViewOnly(user!.role)} />
 
           <MatchingHomes leadId={id} />
 
