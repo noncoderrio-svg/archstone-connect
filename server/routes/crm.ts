@@ -4,7 +4,7 @@ import { BUYER_FIELDS, CLOSING_ROLES, DEFAULT_LABELS, DISPOSITIONS, SOURCES, STA
 import { HttpError, assertCan, requirePermission, type SessionUser } from '../auth.ts';
 import { all, get, getSetting, minutesFromNow, nowIso, run, setSetting, tx } from '../db.ts';
 import { audit, broadcast, leadScope, maskPhone, normalizePhone, phoneMasked, presentLead, visibleLead, workableLead } from '../services/core.ts';
-import { clauseSql, leadFilters, leadSort } from '../services/filters.ts';
+import { CAMPAIGN_ONLY_SQL, clauseSql, leadFilters, leadSort } from '../services/filters.ts';
 import { teamOf } from '../services/hierarchy.ts';
 import { buyersFor, homesFor } from '../services/matching.ts';
 import { assignLead, changeStage, ingestLead, logActivity, markResponded, nextTelecaller, rescore } from '../services/leads.ts';
@@ -70,9 +70,9 @@ crm.get('/leads', (req, res) => {
        l.utm_campaign, l.adset, l.ad, l.last_disposition,
        (SELECT a.body FROM activities a WHERE a.lead_id = l.id AND a.body != '' AND a.hidden_at IS NULL AND a.type != 'manager_note' ORDER BY a.id DESC LIMIT 1) AS last_comment,
        (SELECT u2.name FROM activities a JOIN users u2 ON u2.id = a.actor_id WHERE a.lead_id = l.id AND a.hidden_at IS NULL AND a.type != 'manager_note' ORDER BY a.id DESC LIMIT 1) AS last_actor,
-       p.name AS project_name, u.name AS owner_name,
+       p.name AS project_name, u.name AS owner_name, cl.name AS call_list_name, cl.kind AS call_list_kind,
        (SELECT MIN(t.due_at) FROM tasks t WHERE t.lead_id = l.id AND t.completed_at IS NULL) AS next_task_at
-     FROM leads l LEFT JOIN projects p ON p.id = l.project_id LEFT JOIN users u ON u.id = l.owner_id
+     FROM leads l LEFT JOIN projects p ON p.id = l.project_id LEFT JOIN users u ON u.id = l.owner_id LEFT JOIN call_lists cl ON cl.id = l.call_list_id
      WHERE ${whereSql} ORDER BY ${leadSort(q)} LIMIT ? OFFSET ?`,
     ...params, pageSize, (page - 1) * pageSize,
   );
@@ -82,8 +82,17 @@ crm.get('/leads', (req, res) => {
     `SELECT l.last_disposition AS result, COUNT(*) n FROM leads l WHERE ${scope.sql}${clauseSql(otherResults)} AND l.last_disposition != '' GROUP BY l.last_disposition`,
     ...scope.params, ...otherResults.params,
   );
-  const unassigned = get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE ${scope.sql} AND l.owner_id IS NULL`, ...scope.params)!.n;
+  // Counted among the same kind of leads as the page (and list), so the Unassigned chip matches what it opens.
+  const sameKind = leadFilters({ kind: q.kind, list: q.list });
+  const unassigned = get<{ n: number }>(
+    `SELECT COUNT(*) n FROM leads l WHERE ${scope.sql}${clauseSql(sameKind)} AND l.owner_id IS NULL`, ...scope.params, ...sameKind.params,
+  )!.n;
+  // On the Leads page: how many calling-list numbers are kept on the Campaign leads page instead.
+  const campaignHidden = q.kind === 'enquiries' && featureOn('dialer')
+    ? get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE ${scope.sql} AND ${CAMPAIGN_ONLY_SQL}`, ...scope.params)!.n
+    : null;
   res.json({
+    campaign_hidden: campaignHidden,
     leads: rows.map((r) => presentLead(req.user, r)),
     total, page, pageSize,
     stage_counts: Object.fromEntries(stageCounts.map((s) => [s.stage, s.n])),
@@ -321,7 +330,8 @@ crm.post('/leads/:id/call', (req, res) => {
        WHERE lead_id = ? AND user_id = ? AND pending = 1`,
       body.duration_seconds ?? null, lead.id, req.user.id,
     );
-    if (body.disposition === 'Qualified') {
+    // "Interested" on a calling-list number makes it a real lead (Qualified), so it moves onto the Leads page and stays.
+    if (body.disposition === 'Qualified' || (body.disposition === 'Interested' && lead.call_list_id != null)) {
       if (['Not Contacted', 'Contacted'].includes(lead.stage)) changeStage(lead, 'Qualified', req.user.id);
     } else if (lead.stage === 'Not Contacted') {
       changeStage(lead, body.disposition === 'Wrong Number' ? 'Unqualified' : 'Contacted', req.user.id);

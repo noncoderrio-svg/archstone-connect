@@ -21,7 +21,8 @@ const istDateOf = (stored: string) => {
 /** One report for every use: the screen, exports, schedules and AI answers. Always limited to what this user may see. */
 export function buildReport(user: SessionUser, days: number, q: Record<string, unknown> = {}) {
   const base = leadScope(user);
-  const filter = leadFilters({ project: q.project, owner: q.owner, source: q.source, created_to: q.created_to });
+  // Real enquiries, like the Leads page these numbers open. Calling-list numbers are on the Campaign leads page.
+  const filter = leadFilters({ project: q.project, owner: q.owner, source: q.source, created_to: q.created_to, kind: 'enquiries' });
   const scope = { sql: base.sql + clauseSql(filter), params: [...base.params, ...filter.params] };
   const since = typeof q.created_from === 'string' && q.created_from ? q.created_from.slice(0, 19).replace('T', ' ') : sinceDays(days);
   // The end of the chosen range as a stored time, or null for "up to now".

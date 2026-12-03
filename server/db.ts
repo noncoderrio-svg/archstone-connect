@@ -949,6 +949,9 @@ addColumn('phone_calls', 'callback_task_id', 'INTEGER');
 addColumn('leads', 'sla_warned', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('leads', 'sla_escalated', 'INTEGER NOT NULL DEFAULT 0');
 
+// ---------- A calling-list number that later enquired through a real channel (Meta, website, WhatsApp...). Additive. ----------
+addColumn('leads', 'enquired_at', 'TEXT');
+
 // ---------- One-time codes that sign the CRM app's built-in call sync in. Additive only. ----------
 db.exec(`
 CREATE INDEX IF NOT EXISTS idx_phone_calls_user_s ON phone_calls(user_id, started_s);

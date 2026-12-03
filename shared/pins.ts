@@ -3,7 +3,7 @@ import type { Role } from './domain.ts';
 
 /** Every menu page that can be pinned. Must match the paths in the menu (web/src/components/Layout.tsx); a test checks it. */
 export const PIN_PATHS = [
-  '/', '/dial', '/leads', '/inbox', '/followups', '/performance',
+  '/', '/dial', '/leads', '/campaign-leads', '/inbox', '/followups', '/performance',
   '/visits', '/calendar', '/projects', '/files', '/approvals', '/bookings', '/payments',
   '/routing', '/marketing', '/campaigns', '/partners', '/redevelopment',
   '/reports', '/monitor', '/calls', '/team', '/workplace', '/security', '/queue', '/hot', '/settings',

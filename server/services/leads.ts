@@ -85,6 +85,8 @@ export function ingestLead(input: LeadInput, actorId: number | null = null, opti
       if (input.wa_opt_in) grantOptIn(existing.id, input.wa_opt_in_source || input.source);
       if (input.email) run(`UPDATE leads SET email = ? WHERE id = ? AND email = ''`, input.email, existing.id); // Never overwrites one a person may have corrected.
       logActivity(existing.id, 'enquiry', `Enquired again via ${input.source}`, input.notes ?? '', actorId);
+      // A calling-list number that enquires through a real channel is a real enquiry now: it shows on the Leads page.
+      run('UPDATE leads SET enquired_at = COALESCE(enquired_at, ?) WHERE id = ? AND call_list_id IS NOT NULL', nowIso(), existing.id);
       const owner = existing.owner_id ?? existing.presales_id;
       alertUser(owner, 'new_lead', 'Existing lead enquired again', `${input.name} via ${input.source}`, `/leads/${existing.id}`);
       broadcast('leads');

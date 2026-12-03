@@ -16,6 +16,7 @@ document.addEventListener('visibilitychange', () => document.documentElement.cla
 
 const Dashboard = lazyPage(() => import('./pages/Dashboard.tsx'));
 const Leads = lazyPage(() => import('./pages/Leads.tsx'));
+const CampaignLeads = lazyPage(() => import('./pages/Leads.tsx').then((m) => ({ default: m.CampaignLeads })));
 const LeadDetail = lazyPage(() => import('./pages/LeadDetail.tsx'));
 const Inbox = lazyPage(() => import('./pages/Inbox.tsx'));
 const Campaigns = lazyPage(() => import('./pages/Campaigns.tsx'));
@@ -116,6 +117,7 @@ function Screens() {
         <Route element={<Layout />}>
           <Route index element={<Lazy><Dashboard /></Lazy>} />
           <Route path="leads" element={<Lazy><Leads /></Lazy>} />
+          <Route path="campaign-leads" element={<FeatureGuard feature="dialer"><Lazy><CampaignLeads /></Lazy></FeatureGuard>} />
           <Route path="leads/:id" element={<Lazy><LeadDetail /></Lazy>} />
           <Route path="inbox" element={<Lazy><Inbox /></Lazy>} />
           <Route path="inbox/:id" element={<Lazy><Inbox /></Lazy>} />

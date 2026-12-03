@@ -1,4 +1,5 @@
 /** Lead filters shared by the list, its exports, the inbox, the dashboard and reports. */
+import { featureOn } from './workplace.ts';
 
 type Query = Record<string, unknown>;
 export interface Clause { where: string[]; params: (string | number)[] }
@@ -34,6 +35,21 @@ const SORTS: Record<string, string> = {
 
 export const leadSort = (q: Query) => SORTS[text(q, 'sort')] ?? SORTS.activity;
 
+/**
+ * A number from a calling list (CP or old database) that has not turned into a real enquiry yet: not interested,
+ * no site visit, not Hot. These live on the Campaign leads page. Once one becomes interested, gets a visit or turns Hot,
+ * it shows on the main Leads page as well, marked with its list.
+ */
+export const CAMPAIGN_ONLY_SQL = `(l.call_list_id IS NOT NULL AND l.enquired_at IS NULL AND COALESCE(l.temperature, '') != 'Hot'
+  AND l.stage NOT IN ('Qualified','Site Visit Scheduled','Site Visit Done','Working Deal','Booked')
+  AND NOT EXISTS (SELECT 1 FROM site_visits sv WHERE sv.lead_id = l.id AND sv.status != 'Cancelled'))`;
+
+/**
+ * "Real enquiries only", as SQL. With Calling switched off in Settings there is no Campaign leads page, so nothing is
+ * kept apart: every lead shows on the Leads page and in the counts, as before.
+ */
+export const enquiriesSql = () => (featureOn('dialer') ? `NOT ${CAMPAIGN_ONLY_SQL}` : '1 = 1');
+
 /** A dropped filter must never widen what someone sees, so this only ever adds conditions. */
 export function leadFilters(q: Query, options: { skipStage?: boolean } = {}): Clause {
   const where: string[] = [];
@@ -49,6 +65,11 @@ export function leadFilters(q: Query, options: { skipStage?: boolean } = {}): Cl
     where.push(`(l.name LIKE ? OR l.phone LIKE ? OR l.email LIKE ?${byId ? ' OR l.id = ?' : ''})`);
     params.push(`%${search}%`, `%${search}%`, `%${search}%`, ...(byId ? [Number(search)] : []));
   }
+  // Which leads: real enquiries (the Leads page), calling-list numbers (the Campaign leads page), or all (searches).
+  const kind = text(q, 'kind');
+  if (kind === 'enquiries') where.push(enquiriesSql());
+  else if (kind === 'campaign') where.push('l.call_list_id IS NOT NULL');
+  equal('l.call_list_id', text(q, 'list'));
   equal('l.utm_campaign', text(q, 'campaign'));
   equal('l.adset', text(q, 'adset'));
   equal('l.ad', text(q, 'ad'));

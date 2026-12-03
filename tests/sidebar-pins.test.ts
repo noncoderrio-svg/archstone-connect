@@ -23,7 +23,7 @@ const put = (who: string, pins: unknown) => h.call('PUT', '/api/account/pins', w
 
 test('every pinnable path is a page in the menu, and every menu page can be pinned', () => {
   const layout = readFileSync(new URL('../web/src/components/Layout.tsx', import.meta.url), 'utf8');
-  const menu = [...layout.matchAll(/\{ to: '(\/[a-z]*)', label:/g)].map((m) => m[1]).sort();
+  const menu = [...layout.matchAll(/\{ to: '(\/[a-z-]*)', label:/g)].map((m) => m[1]).sort();
   assert.deepEqual([...PIN_PATHS].sort(), menu);
 });
 

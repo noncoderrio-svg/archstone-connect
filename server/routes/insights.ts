@@ -12,7 +12,7 @@ import { all, get, nowIso, run } from '../db.ts';
 import { answerFromReport, polishBrief } from '../services/ai.ts';
 import { audit, leadScope, presentLead, visibleLead } from '../services/core.ts';
 import { agentPerformance } from '../services/performance.ts';
-import { clauseSql, leadFilters, leadSort } from '../services/filters.ts';
+import { clauseSql, enquiriesSql, leadFilters, leadSort } from '../services/filters.ts';
 import { nextBestAction } from '../services/insight.ts';
 import { managementView } from '../services/management.ts';
 import { buildReport, currentMonth, leadsWorkbook, readWorkbook, reportPdf, reportWorkbook, targetProgress } from '../services/reports.ts';
@@ -91,7 +91,7 @@ function briefList(userId: number, userScope: ReturnType<typeof leadScope>): { t
   const role = get<{ role: string }>('SELECT role FROM users WHERE id = ?', userId)?.role ?? '';
   const person = userById(userId);
   if (isManager(role) && person) {
-    const waiting = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.first_response_at IS NULL AND l.stage = 'Not Contacted'`, ...userScope.params);
+    const waiting = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.first_response_at IS NULL AND l.stage = 'Not Contacted' AND ${enquiriesSql()}`, ...userScope.params);
     if (waiting) items.push(`${waiting} lead${waiting > 1 ? 's are' : ' is'} still waiting for a first response.`, waitingLink);
     // Only the approvals the Approvals page shows this person.
     const shown = approvalsShownSql(person);
@@ -103,7 +103,7 @@ function briefList(userId: number, userScope: ReturnType<typeof leadScope>): { t
   }
   const overdue = count(`SELECT COUNT(*) n FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE t.owner_id = ? AND t.completed_at IS NULL AND t.due_at < ? AND l.deleted_at IS NULL`, userId, now);
   if (overdue) items.push(`Clear ${overdue} overdue follow-up${overdue > 1 ? 's' : ''}.`, isManager(role) ? `/followups?owner=${userId}` : '/followups');
-  const unanswered = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.first_response_at IS NULL AND l.stage = 'Not Contacted'`, ...userScope.params, userId);
+  const unanswered = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.first_response_at IS NULL AND l.stage = 'Not Contacted' AND ${enquiriesSql()}`, ...userScope.params, userId);
   if (unanswered) items.push(`Call ${unanswered} new lead${unanswered > 1 ? 's' : ''} waiting for a first response.`, `${waitingLink}&owner=${userId}`);
   const unread = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.unread_count > 0`, ...userScope.params, userId);
   if (unread) items.push(`Reply to ${unread} WhatsApp conversation${unread > 1 ? 's' : ''}.`, '/inbox?view=unread');

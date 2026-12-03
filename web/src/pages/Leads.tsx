@@ -1,4 +1,4 @@
-import { AlarmClock, Columns3, CopyCheck, Download, Flame, Hourglass, MessageCircle, Plus, Rows3, Shuffle, Sparkles, Upload, UserCheck, UserX, Users } from 'lucide-react';
+import { AlarmClock, Columns3, CopyCheck, Download, Flame, Hourglass, ListOrdered, MessageCircle, Plus, Rows3, Shuffle, Sparkles, Upload, UserCheck, UserX, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CountTabs, DatePill, FilterBar, FilterPill, MultiPill, RangePill, SearchBox, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
@@ -172,7 +172,7 @@ function Board({ leads, onMoved }: { leads: any[]; onMoved: () => void }) {
   );
 }
 
-const FILTER_KEYS = ['q', 'stage', 'source', 'temperature', 'project', 'owner', 'label', 'date', 'from', 'to', 'task', 'action', 'budget', 'budget_max', 'configuration', 'overdue', 'sort', 'campaign', 'adset', 'ad', 'disposition', 'unread', 'waiting'] as const;
+const FILTER_KEYS = ['q', 'stage', 'source', 'temperature', 'project', 'owner', 'label', 'date', 'from', 'to', 'task', 'action', 'budget', 'budget_max', 'configuration', 'overdue', 'sort', 'campaign', 'adset', 'ad', 'disposition', 'unread', 'waiting', 'list'] as const;
 
 const TASK_STATES = [{ value: 'overdue', label: 'Overdue' }, { value: 'today', label: 'Due today' }, { value: 'upcoming', label: 'Upcoming' }, { value: 'none', label: 'No follow-up' }];
 const BUDGETS = [{ value: 'lt100', label: 'Under ₹1 Cr' }, { value: '100-200', label: '₹1 to 2 Cr' }, { value: '200-500', label: '₹2 to 5 Cr' }, { value: 'gt500', label: 'Above ₹5 Cr' }];
@@ -231,8 +231,19 @@ function DuplicatesModal({ onClose, onDone }: { onClose: () => void; onDone: () 
   );
 }
 
+/** Real enquiries: Meta, Google, website, WhatsApp, walk-ins, referrals. CP and database numbers are on Campaign leads. */
 export default function Leads() {
-  const { can, user } = useAuth();
+  return <LeadsPage key="enquiries" mode="enquiries" />;
+}
+
+/** Numbers from calling lists (CP lists and old databases), by list. Interested ones also show on the Leads page. */
+export function CampaignLeads() {
+  return <LeadsPage key="campaign" mode="campaign" />;
+}
+
+function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
+  const campaign = mode === 'campaign';
+  const { can, user, on } = useAuth();
   const [params, setParams] = useSearchParams();
   // These three live in the address but are never sent to the server or to an export, so they stay out of the filters.
   const view: 'table' | 'board' = params.get('view') === 'board' ? 'board' : params.get('view') === 'table' ? 'table' : localStorage.getItem('leadsView') === 'board' ? 'board' : 'table';
@@ -271,8 +282,11 @@ export default function Leads() {
     const bounds = dateBounds(date, from, to);
     if (bounds.from) p.set('created_from', bounds.from);
     if (bounds.to) p.set('created_to', bounds.to);
+    // Which leads: calling-list numbers here, or real enquiries. A search on the Leads page finds every lead.
+    p.set('kind', campaign ? 'campaign' : f.q ? 'all' : 'enquiries');
+    if (!campaign) p.delete('list');
     return p.toString();
-  }, [filterKey]);
+  }, [filterKey, campaign]);
 
   const query = useMemo(() => {
     const p = new URLSearchParams(filterQuery);
@@ -288,6 +302,7 @@ export default function Leads() {
   const canAdd = can('lead.create');
   const { data: saved, reload: reloadSaved } = useApi('/saved-filters');
   const { data: ads } = useApi(`/leads-campaigns?${new URLSearchParams(Object.entries({ campaign: f.campaign, adset: f.adset }).filter(([, v]) => v))}`);
+  const { data: callLists } = useApi(campaign ? '/dialer/lists' : null);
   const assignToMe = async () => {
     const ok = await run(() => assignLeads({ lead_ids: selected, owner_id: user!.id }, askName), `${selected.length} leads assigned to you`);
     if (ok) { setSelected([]); void reload(); }
@@ -341,16 +356,29 @@ export default function Leads() {
     <Page>
       <PageHeader
         band
-        icon={<Users size={22} />}
-        title="Leads"
-        subtitle={data ? `${data.total} ${data.total === 1 ? 'lead' : 'leads'}` : undefined}
-        actions={<>
+        icon={campaign ? <ListOrdered size={22} /> : <Users size={22} />}
+        title={campaign ? 'Campaign leads' : 'Leads'}
+        subtitle={data
+          ? campaign
+            ? `${data.total} ${data.total === 1 ? 'number' : 'numbers'} from CP lists and old databases. Interested ones also show on the Leads page.`
+            : `${data.total} ${data.total === 1 ? 'enquiry' : 'enquiries'}`
+          : undefined}
+        actions={campaign ? <>
+          <Menu label="More lead actions" items={moreItems}>More</Menu>
+          {can('lead.import') && <Link to="/dial"><Button><Upload size={16} />New calling list</Button></Link>}
+        </> : <>
           {can('lead.reassign') && f.owner === 'none' && !!data?.total && <Button busy={busy} onClick={distribute}><Shuffle size={16} />Auto distribute</Button>}
           <Menu label="More lead actions" items={moreItems}>More</Menu>
           {can('lead.import') && <Button onClick={() => setModal('import')}><Upload size={16} />Import</Button>}
           {canAdd && <Button variant="primary" onClick={() => setModal('add')}><Plus size={16} />Add lead</Button>}
         </>}
       />
+      {!campaign && !!data?.campaign_hidden && on('dialer') && (
+        <p className="-mt-1 mb-3 text-[13px] text-muted">
+          {data.campaign_hidden} number{data.campaign_hidden === 1 ? '' : 's'} from CP lists and old databases {data.campaign_hidden === 1 ? 'is' : 'are'} on the{' '}
+          <Link to="/campaign-leads" className="font-medium text-brand-ink hover:underline">Campaign leads</Link> page. They show here once they are interested, book a visit or turn Hot.
+        </p>
+      )}
 
       {!firstRun && (
         <div className="scroll-thin -mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label="Quick filters">
@@ -365,6 +393,7 @@ export default function Leads() {
         search={<SearchBox label="Search leads" placeholder="Name, phone, email or lead ID" value={f.q} onChange={(v) => setFilter('q', v)} />}
         activeCount={activeCount} onClear={clear} shown={data?.total} noun={data?.total === 1 ? 'lead' : 'leads'}
       >
+        {campaign && <FilterPill label="List" value={f.list} options={(callLists?.lists ?? []).map((x: any) => ({ value: String(x.id), label: `${x.name}${x.kind && x.kind !== 'Database' ? ` (${x.kind === 'CP' ? 'CP list' : x.kind})` : ''}` }))} onChange={(v) => setFilter('list', v)} />}
         <DatePill label="Created" preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => setF({ date, from, to })} />
         <MultiPill label="Task status" value={f.task} options={TASK_STATES} onChange={(v) => setFilter('task', v)} />
         <FilterPill label="Action" value={f.action} options={toOptions(data?.actions ?? [])} onChange={(v) => setFilter('action', v)} />
@@ -436,6 +465,7 @@ export default function Leads() {
                         <span className="block truncate text-[13px] text-muted">{l.last_disposition ? `${l.last_disposition} · ` : ''}{l.project_name ?? 'No project'} · {ago(l.last_activity_at)}</span>
                         {l.email && !l.phone_masked && <span className="block truncate text-[13px] text-muted">{l.email}</span>}
                         {l.utm_campaign && <span className="block truncate text-xs text-muted">{l.utm_campaign}</span>}
+                        {l.call_list_name && <span className="block truncate text-xs text-muted">From campaign: {l.call_list_name}</span>}
                       </span>
                     </Link>
                   </li>
@@ -482,6 +512,7 @@ export default function Leads() {
                         <td className="px-3 py-2 whitespace-nowrap tabular-nums">{lakhs(l.budget_lakhs)}</td>
                         <td className="px-3 py-2">
                           <span className="block whitespace-nowrap">{l.source}</span>
+                          {l.call_list_name && <span className="block max-w-44 truncate text-xs text-muted" title={`From calling list: ${l.call_list_name}`}>From campaign: {l.call_list_name}</span>}
                           {l.utm_campaign && <button type="button" className="block max-w-44 truncate text-left text-xs text-muted hover:underline" title={[l.utm_campaign, l.adset, l.ad].filter(Boolean).join(' › ')} onClick={() => setF({ campaign: l.utm_campaign, adset: '', ad: '' })}>{l.utm_campaign}</button>}
                         </td>
                         <td className="px-3 py-2 whitespace-nowrap">{l.owner_name ?? <Badge tone="amber">Unassigned</Badge>}</td>

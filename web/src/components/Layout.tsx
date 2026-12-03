@@ -1,6 +1,6 @@
 import {
   Check, Palette, Activity, AlarmClock, Award, BadgeCheck, Bell, Building2, CalendarCheck, CalendarDays, ChartColumn, FolderOpen, Handshake, Landmark, LayoutDashboard, LogOut, Megaphone, Menu, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, ReceiptIndianRupee, Route, Search, Settings, Sparkles, Sun, Users, UserCog, Wallet, WifiOff, X,
-  CalendarClock, Ellipsis, UserPlus, ArrowDown, ArrowUp, GripVertical, Pin, PinOff, ShieldAlert, ListChecks, Flame,
+  CalendarClock, Ellipsis, UserPlus, ArrowDown, ArrowUp, GripVertical, Pin, PinOff, ShieldAlert, ListChecks, Flame, ListOrdered,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -31,6 +31,7 @@ const NAV: NavItem[] = [
   { to: '/hot', label: 'Hot leads', icon: <Flame size={19} />, group: 'Daily work', mobile: true, roles: ['admin', 'site_head', ...LEAD_ROLES] },
   { to: '/dial', label: 'Calling', icon: <Phone size={19} />, group: 'Daily work', mobile: true, roles: ['admin', ...LEAD_ROLES], feature: 'dialer' },
   { to: '/leads', label: 'Leads', icon: <Users size={19} />, group: 'Daily work', mobile: true },
+  { to: '/campaign-leads', label: 'Campaign leads', icon: <ListOrdered size={19} />, group: 'Daily work', roles: ['admin', ...LEAD_ROLES], feature: 'dialer' },
   { to: '/inbox', label: 'WhatsApp Inbox', icon: <MessageCircle size={19} />, group: 'Daily work', mobile: true },
   { to: '/followups', label: 'Follow-ups', icon: <AlarmClock size={19} />, group: 'Daily work', roles: ['admin', ...LEAD_ROLES] },
   { to: '/performance', label: 'Performance', icon: <Award size={19} />, group: 'Daily work', roles: ['admin', ...LEAD_ROLES], feature: 'performance' },

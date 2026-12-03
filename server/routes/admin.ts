@@ -29,7 +29,7 @@ import { pushToUser } from '../services/push.ts';
 import { istDayStart, signOutPhones, storedTime } from '../services/phoneCalls.ts';
 import { assertManager, teamOf } from '../services/hierarchy.ts';
 import { topTelecallers } from '../services/targets.ts';
-import { clauseSql, leadFilters } from '../services/filters.ts';
+import { clauseSql, enquiriesSql, leadFilters } from '../services/filters.ts';
 import { inboxNumberSql } from './messaging.ts';
 import { approvalsShownSql } from './sales.ts';
 import { emailLive } from '../services/mail.ts';
@@ -301,9 +301,12 @@ function countsFor(req: Request) {
   const { project, owner, source, created_from, created_to } = req.query;
   const filter = leadFilters({ project, owner, source, created_from, created_to });
   const scope = { sql: base.sql + clauseSql(filter), params: [...base.params, ...filter.params] };
+  // Lead counts are real enquiries only, like the Leads page they open: calling-list numbers (CP and old database)
+  // are counted on the Campaign leads page. Calls, visits and bookings still count every lead.
+  const enquiries = { sql: `${scope.sql} AND ${enquiriesSql()}`, params: scope.params };
   const count = (extra: string, ...p: (string | number)[]) =>
-    get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE ${scope.sql} AND ${extra}`, ...scope.params, ...p)!.n;
-  return { scope, count };
+    get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE ${enquiries.sql} AND ${extra}`, ...enquiries.params, ...p)!.n;
+  return { scope, enquiries, count };
 }
 
 // The office works on Indian days. Times are stored in UTC, so "today" and "this month" start at midnight
@@ -319,7 +322,7 @@ const monthStart = () => {
 const istDate = (column: string) => `date(${column}, '+330 minutes')`;
 
 admin.get('/dashboard', (req, res) => {
-  const { scope, count } = countsFor(req);
+  const { scope, enquiries, count } = countsFor(req);
   const user = req.user;
   const today = dayStart();
   const month = monthStart();
@@ -361,8 +364,8 @@ admin.get('/dashboard', (req, res) => {
   }));
 
   const bySource = all(
-    `SELECT l.source AS label, COUNT(*) AS value FROM leads l WHERE ${scope.sql} GROUP BY l.source ORDER BY value DESC LIMIT 7`,
-    ...scope.params,
+    `SELECT l.source AS label, COUNT(*) AS value FROM leads l WHERE ${enquiries.sql} GROUP BY l.source ORDER BY value DESC LIMIT 7`,
+    ...enquiries.params,
   );
 
   const reports = user.role === 'admin' ? [] : teamOf(user.id);
@@ -370,7 +373,7 @@ admin.get('/dashboard', (req, res) => {
   const leaderboard = isManager(user.role)
     ? all(
         `SELECT u.id, u.name, u.role,
-           (SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.deleted_at IS NULL) AS leads,
+           (SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.deleted_at IS NULL AND ${enquiriesSql()}) AS leads,
            (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.created_at >= ?) AS calls_today,
            (SELECT COUNT(*) FROM site_visits v JOIN leads l ON l.id = v.lead_id
               WHERE v.host_id = u.id AND l.deleted_at IS NULL AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ?) AS visits_month,
@@ -410,7 +413,7 @@ admin.get('/dashboard', (req, res) => {
   // Unassigned leads ignore the "Assigned to" choice: a lead cannot both belong to someone and to no one,
   // and the link opens every unassigned lead in the dashboard's project and dates.
   const { project, source, created_from, created_to } = req.query;
-  const noOwnerFilter = leadFilters({ project, source, created_from, created_to });
+  const noOwnerFilter = leadFilters({ project, source, created_from, created_to, kind: 'enquiries' });
   const unassignedBase = leadScope(user);
 
   // Admins see every telecaller; a Site Head sees results on their own projects.
@@ -435,7 +438,7 @@ admin.get('/dashboard', (req, res) => {
     return dayList.map((d) => found.get(d) ?? 0);
   };
   const trend = {
-    leads: perDay(`SELECT ${istDate('l.created_at')} d, COUNT(*) n FROM leads l WHERE ${scope.sql} AND l.created_at >= ? GROUP BY d`, since),
+    leads: perDay(`SELECT ${istDate('l.created_at')} d, COUNT(*) n FROM leads l WHERE ${enquiries.sql} AND l.created_at >= ? GROUP BY d`, since),
     calls: perDay(
       `SELECT ${istDate('a.created_at')} d, COUNT(*) n FROM activities a JOIN leads l ON l.id = a.lead_id
        WHERE ${scope.sql} AND a.type = 'call' AND a.created_at >= ? ${!isManager(user.role) ? `AND a.actor_id = ${Number(user.id)}` : ''} GROUP BY d`,
@@ -483,9 +486,9 @@ admin.get('/dashboard', (req, res) => {
     },
     funnel,
     bySource,
-    channels: all(`SELECT CASE WHEN l.source IN ('99acres','MagicBricks','Housing.com') THEN 'Portals' WHEN l.source IN ('Manual','Walk-in','Referral','Channel Partner') THEN 'Manual and referrals' WHEN l.source = 'Sheet Upload' THEN 'Sheets' ELSE l.source END AS label, COUNT(*) AS value, SUM(l.created_at >= ?) AS today FROM leads l WHERE ${scope.sql} GROUP BY label ORDER BY value DESC`, today, ...scope.params),
+    channels: all(`SELECT CASE WHEN l.source IN ('99acres','MagicBricks','Housing.com') THEN 'Portals' WHEN l.source IN ('Manual','Walk-in','Referral','Channel Partner') THEN 'Manual and referrals' WHEN l.source = 'Sheet Upload' THEN 'Sheets' ELSE l.source END AS label, COUNT(*) AS value, SUM(l.created_at >= ?) AS today FROM leads l WHERE ${enquiries.sql} GROUP BY label ORDER BY value DESC`, today, ...enquiries.params),
     // Leads by the result of their last call, the same way the leads list filters by call result.
-    callOutcomes: all(`SELECT l.last_disposition AS label, COUNT(*) AS value FROM leads l WHERE ${scope.sql} AND l.last_disposition != '' GROUP BY l.last_disposition ORDER BY value DESC LIMIT 6`, ...scope.params),
+    callOutcomes: all(`SELECT l.last_disposition AS label, COUNT(*) AS value FROM leads l WHERE ${enquiries.sql} AND l.last_disposition != '' GROUP BY l.last_disposition ORDER BY value DESC LIMIT 6`, ...enquiries.params),
     visitsToday,
     myTasks,
     queue,
