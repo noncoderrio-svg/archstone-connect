@@ -1,4 +1,4 @@
-import { ArrowLeft, Building2, CircleCheck, Hourglass, KeyRound, Pencil, Plus, QrCode, Users } from 'lucide-react';
+import { ArrowLeft, Building2, CircleCheck, Hourglass, KeyRound, Pencil, Plus, QrCode, Upload, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate, useParams } from 'react-router-dom';
 import { CustomerSearch, type Customer } from '../components/CustomerSearch.tsx';
@@ -9,6 +9,7 @@ import {
   Badge, Button, Card, Empty, ErrorNote, IconChip, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, TextField, TextareaField, cx, toneClass, useAction, useCardLink, useToast,
 } from '../components/ui.tsx';
 import { useMediaOpener } from './Media.tsx';
+import { BulkEditModal, EditUnitForm, FloorPlanModal, UploadSheetModal } from '../components/InventoryTools.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, lakhs } from '../lib/format.ts';
@@ -18,6 +19,7 @@ const UNIT_STYLE: Record<string, string> = {
   Hold: 'border-amber-300 bg-amber-50 text-amber-900 hover:border-amber-600 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200',
   Booked: 'border-line bg-surface-2 text-muted hover:border-muted',
   Sold: 'border-line bg-surface-2 text-muted hover:border-muted',
+  'Not for sale': 'border-dashed border-line bg-surface text-muted/70 hover:border-muted',
 };
 
 function ProjectModal({ project, onClose }: { project: any | null; onClose: () => void }) {
@@ -108,7 +110,7 @@ function AddUnitsModal({ projectId, onClose }: { projectId: number; onClose: () 
   );
 }
 
-type UnitAction = '' | 'hold' | 'book' | 'customer';
+type UnitAction = '' | 'hold' | 'book' | 'customer' | 'edit';
 
 function UnitModal({ unit, onClose }: { unit: any; onClose: () => void }) {
   const { user, can } = useAuth();
@@ -146,6 +148,9 @@ function UnitModal({ unit, onClose }: { unit: any; onClose: () => void }) {
         <div><dt className="text-muted">Configuration</dt><dd className="font-medium text-ink">{unit.configuration || '—'}</dd></div>
         <div><dt className="text-muted">Price</dt><dd className="font-medium text-ink">{lakhs(unit.price_lakhs)}</dd></div>
         <div><dt className="text-muted">Carpet area</dt><dd className="font-medium text-ink">{unit.carpet_sqft ? `${unit.carpet_sqft} sq ft` : '—'}</dd></div>
+        <div><dt className="text-muted">Saleable area</dt><dd className="font-medium text-ink">{unit.saleable_sqft ? `${unit.saleable_sqft} sq ft` : '—'}</dd></div>
+        {unit.facing && <div><dt className="text-muted">Facing</dt><dd className="font-medium text-ink">{unit.facing}</dd></div>}
+        {unit.note && <div className="col-span-2"><dt className="text-muted">Note</dt><dd className="text-ink">{unit.note}</dd></div>}
         {unit.lead_name && <div><dt className="text-muted">Customer</dt><dd className="font-medium text-ink">{unit.lead_name}</dd></div>}
         {unit.hold_until && <div><dt className="text-muted">Held until</dt><dd className="font-medium text-ink">{dateTime(unit.hold_until)}</dd></div>}
       </dl>
@@ -156,6 +161,7 @@ function UnitModal({ unit, onClose }: { unit: any; onClose: () => void }) {
         <div className="mt-4 flex flex-wrap gap-2">
           {canBook && <Button variant="primary" onClick={() => open('book')}>Book flat</Button>}
           {canHold && <Button onClick={() => open('hold')}>Hold flat</Button>}
+          {can('inventory.manage') && <Button onClick={() => setAction('edit')}><Pencil size={14} />Edit flat</Button>}
           {canChangeCustomer && <Button onClick={() => open('customer')}>{unit.lead_id ? 'Change customer' : 'Set customer'}</Button>}
           {unit.status === 'Hold' && (can('inventory.manage') || holder) && <Button busy={busy} onClick={release}>Release hold</Button>}
           {isAdmin && unit.booking_id && <EraseButton label="Erase booking" onClick={() => setErasing('booking')} />}
@@ -172,7 +178,8 @@ function UnitModal({ unit, onClose }: { unit: any; onClose: () => void }) {
         </ConfirmErase>
       )}
 
-      {action && (
+      {action === 'edit' && <EditUnitForm unit={unit} onDone={onClose} onCancel={() => setAction('')} />}
+      {action && action !== 'edit' && (
         <div className="mt-4 space-y-3 border-t border-line pt-4">
           <CustomerSearch value={customer} onChange={setCustomer} label={action === 'hold' ? 'Hold for customer' : 'Customer'} />
           {action === 'book' && (
@@ -197,6 +204,8 @@ function Inventory({ project, onEdit }: { project: any; onEdit: () => void }) {
   const { user, can } = useAuth();
   const { data, reload } = useApi(`/projects/${project.id}/units`, ['inventory']);
   const [adding, setAdding] = useState(false);
+  const [uploading, setUploading] = useState(false);
+  const [bulk, setBulk] = useState(false);
   const [unit, setUnit] = useState<any>(null);
   const [qr, setQr] = useState<any>(null);
   const { data: media } = useApi(`/media?project=${project.id}`);
@@ -240,7 +249,9 @@ function Inventory({ project, onEdit }: { project: any; onEdit: () => void }) {
         <Button onClick={() => setShowBuyers(true)}><Users size={15} />Matching buyers</Button>
         <Button onClick={showQr}><QrCode size={15} />WhatsApp QR</Button>
         {canEdit && <Button onClick={onEdit}><Pencil size={15} />Edit project</Button>}
-        {canManage && <Button variant="primary" onClick={() => setAdding(true)}><Plus size={16} />Add units</Button>}
+        {canManage && <Button onClick={() => setUploading(true)}><Upload size={15} />Upload sheet</Button>}
+        {canManage && !!shownUnits.length && <Button onClick={() => setBulk(true)}><Pencil size={15} />Change flats</Button>}
+        {canManage && <Button variant="primary" onClick={() => setAdding(true)}><Plus size={16} />Floor plan</Button>}
         {isAdmin && <EraseButton size="md" label="Delete project" onClick={startDeleteProject} />}
       </>} />
       <div className="mb-3 space-y-2">
@@ -281,7 +292,7 @@ function Inventory({ project, onEdit }: { project: any; onEdit: () => void }) {
                   <span className="w-14 shrink-0 text-xs text-muted">Floor {floor}</span>
                   {units.map((u: any) => (
                     <button key={u.id} onClick={() => setUnit(u)} aria-label={`Unit ${u.number}, ${u.status}`} title={`${u.configuration} · ${lakhs(u.price_lakhs)}`}
-                      className={cx('h-11 min-w-16 rounded-lg border px-2 text-[13px] font-medium tabular-nums transition-colors', UNIT_STYLE[u.status])}>{u.number}</button>
+                      className={cx('flex h-12 min-w-16 flex-col items-center justify-center rounded-lg border px-2 text-[13px] font-medium tabular-nums leading-tight transition-colors', UNIT_STYLE[u.status])}>{u.number}<span className="text-[10px] font-normal opacity-75">{u.configuration?.replace(' BHK', 'B')}</span></button>
                   ))}
                 </div>
               ))}
@@ -319,7 +330,9 @@ function Inventory({ project, onEdit }: { project: any; onEdit: () => void }) {
           </ul>
         </Modal>
       )}
-      {adding && <AddUnitsModal projectId={project.id} onClose={() => { setAdding(false); void reload(); }} />}
+      {adding && <FloorPlanModal projectId={project.id} onClose={() => { setAdding(false); void reload(); }} />}
+      {uploading && <UploadSheetModal projectId={project.id} onClose={() => { setUploading(false); void reload(); }} />}
+      {bulk && <BulkEditModal projectId={project.id} units={shownUnits} onClose={() => { setBulk(false); void reload(); }} />}
       {unit && <UnitModal unit={unit} onClose={() => { setUnit(null); void reload(); }} />}
       {bulkDelete && (
         <ConfirmErase title={`Delete ${bulkDelete.count} flats`} word="DELETE" onClose={() => setBulkDelete(null)} onDone={() => { setBulkDelete(null); void reload(); }}

@@ -10,6 +10,7 @@ import { managerChain } from '../services/hierarchy.ts';
 import { changeStage, logActivity, rescore } from '../services/leads.ts';
 import { formatIst, sendAutomation } from '../services/whatsapp.ts';
 import { assertFeature, featureOn } from '../services/workplace.ts';
+import { MANUAL_STATUSES, importSheet, lockedReason, makeFromPlan, splitLocked } from '../services/inventory.ts';
 
 export const sales = Router();
 
@@ -83,7 +84,7 @@ sales.put('/projects/:id', (req, res) => {
 sales.get('/projects/:id/units', (req, res) => {
   res.json({
     units: all(
-      `SELECT u.id, u.tower, u.floor, u.number, u.configuration, u.carpet_sqft, u.price_lakhs, u.status, u.hold_until,
+      `SELECT u.id, u.tower, u.floor, u.number, u.configuration, u.carpet_sqft, u.saleable_sqft, u.facing, u.note, u.price_lakhs, u.status, u.hold_until,
         u.held_by, u.lead_id, h.name AS held_by_name, l.name AS lead_name,
         EXISTS (SELECT 1 FROM bookings b WHERE b.unit_id = u.id AND b.status = 'active') AS has_booking,
         (SELECT b.id FROM bookings b WHERE b.unit_id = u.id ORDER BY b.id DESC LIMIT 1) AS booking_id,
@@ -93,6 +94,115 @@ sales.get('/projects/:id/units', (req, res) => {
       Number(req.params.id),
     ),
   });
+});
+
+const inventoryProject = (req: { user: SessionUser; params: Record<string, unknown> }) => {
+  const projectId = Number(String(req.params.id));
+  if (!managesProject(req.user, projectId)) throw new HttpError(403, 'You cannot edit this project.');
+  if (!get('SELECT 1 AS x FROM projects WHERE id = ?', projectId)) throw new HttpError(404, 'Project not found.');
+  return projectId;
+};
+const area = z.number().positive().max(100000).nullish();
+const priceL = z.number().positive().max(100000).nullish();
+
+/** Floor plan: the flats on a typical floor (01 2 BHK, 02 2 BHK, 03 3 BHK...), made for every floor of a tower. */
+sales.post('/projects/:id/units/layout', requirePermission('inventory.manage'), (req, res) => {
+  const projectId = inventoryProject(req);
+  const b = z.object({
+    tower: z.string().trim().min(1).max(10),
+    from_floor: z.number().int().min(0).max(150), to_floor: z.number().int().min(0).max(150),
+    skip_floors: z.array(z.number().int().min(0).max(150)).max(150).default([]),
+    positions: z.array(z.object({
+      pos: z.string().trim().regex(/^\d{1,3}$/, 'Use flat positions like 01, 02.'), configuration: z.string().trim().min(1).max(40),
+      carpet_sqft: area, saleable_sqft: area, price_lakhs: priceL, facing: z.string().trim().max(30).default(''),
+    })).min(1).max(40),
+  }).refine((x) => x.to_floor >= x.from_floor, { message: 'The last floor must be at or above the first.' }).parse(req.body);
+  const created = makeFromPlan(projectId, b);
+  audit(req, 'inventory.layout', 'project', projectId, `Tower ${b.tower}, floors ${b.from_floor}-${b.to_floor}, ${b.positions.length} per floor: ${created} flats`);
+  broadcast('inventory');
+  res.status(201).json({ created });
+});
+
+/** Edit one flat by hand. Status here is Available / Sold / Not for sale; holds and bookings have their own flow. */
+sales.patch('/units/:unitId', requirePermission('inventory.manage'), (req, res) => {
+  const unit = get<any>('SELECT * FROM units WHERE id = ?', Number(req.params.unitId));
+  if (!unit) throw new HttpError(404, 'Flat not found.');
+  inventoryProject({ user: req.user, params: { id: String(unit.project_id) } });
+  const b = z.object({
+    number: z.string().trim().min(1).max(12).optional(), configuration: z.string().trim().max(40).optional(),
+    carpet_sqft: area, saleable_sqft: area, price_lakhs: priceL, facing: z.string().trim().max(30).optional(),
+    note: z.string().trim().max(300).optional(), status: z.enum(MANUAL_STATUSES).optional(),
+  }).parse(req.body);
+  const locked = lockedReason(unit.id);
+  if (locked && (b.status !== undefined && b.status !== unit.status || b.number !== undefined && b.number !== unit.number)) {
+    throw new HttpError(409, `This flat is ${locked}. Change its status from the hold or booking instead.`);
+  }
+  const next = {
+    number: b.number ?? unit.number, configuration: b.configuration ?? unit.configuration,
+    carpet_sqft: b.carpet_sqft === undefined ? unit.carpet_sqft : b.carpet_sqft, saleable_sqft: b.saleable_sqft === undefined ? unit.saleable_sqft : b.saleable_sqft,
+    price_lakhs: b.price_lakhs === undefined ? unit.price_lakhs : b.price_lakhs, facing: b.facing ?? unit.facing, note: b.note ?? unit.note,
+    status: b.status ?? unit.status,
+  };
+  if (next.number !== unit.number && get('SELECT 1 AS x FROM units WHERE project_id = ? AND tower = ? AND number = ? AND id != ?', unit.project_id, unit.tower, next.number, unit.id)) {
+    throw new HttpError(409, `Flat ${next.number} already exists in Tower ${unit.tower}.`);
+  }
+  run('UPDATE units SET number = ?, configuration = ?, carpet_sqft = ?, saleable_sqft = ?, price_lakhs = ?, facing = ?, note = ?, status = ? WHERE id = ?',
+    next.number, next.configuration, next.carpet_sqft, next.saleable_sqft, next.price_lakhs, next.facing, next.note, next.status, unit.id);
+  const changes = Object.entries(next).filter(([k, v]) => String(v ?? '') !== String(unit[k] ?? '')).map(([k, v]) => `${k}: ${unit[k] ?? '—'} → ${v ?? '—'}`);
+  audit(req, 'inventory.edit', 'unit', unit.id, `${unit.tower}-${unit.number}: ${changes.join('; ') || 'no change'}`.slice(0, 500));
+  broadcast('inventory');
+  res.json({ ok: true });
+});
+
+/** Change many flats at once: type, areas, status, a set price, or a price change per sq ft or by percent. */
+sales.post('/projects/:id/units/bulk', requirePermission('inventory.manage'), (req, res) => {
+  const projectId = inventoryProject(req);
+  const b = z.object({
+    ids: z.array(z.number().int()).min(1).max(5000),
+    set: z.object({ configuration: z.string().trim().min(1).max(40).optional(), carpet_sqft: area, saleable_sqft: area, price_lakhs: priceL, facing: z.string().trim().max(30).optional(), status: z.enum(MANUAL_STATUSES).optional() }).default({}),
+    price_change: z.object({ mode: z.enum(['per_sqft', 'percent']), value: z.number().min(-100000).max(100000) }).nullish(),
+    preview: z.boolean().default(false),
+  }).parse(req.body);
+  const { free, kept, found } = splitLocked(projectId, b.ids);
+  const units = free.length ? all<any>(`SELECT * FROM units WHERE id IN (${free.map(() => '?').join(',')})`, ...free) : [];
+  const priceOf = (u: any) => {
+    if (b.set.price_lakhs != null) return b.set.price_lakhs;
+    if (!b.price_change || u.price_lakhs == null) return u.price_lakhs;
+    if (b.price_change.mode === 'percent') return Math.round(u.price_lakhs * (1 + b.price_change.value / 100) * 100) / 100;
+    const sqft = u.saleable_sqft ?? u.carpet_sqft;
+    return sqft ? Math.round((u.price_lakhs + (sqft * b.price_change.value) / 100000) * 100) / 100 : u.price_lakhs;
+  };
+  const plan = units.map((u) => ({ id: u.id, flat: `${u.tower}-${u.number}`, old_price: u.price_lakhs, new_price: priceOf(u) }));
+  const noArea = b.price_change?.mode === 'per_sqft' ? units.filter((u) => u.price_lakhs != null && !(u.saleable_sqft ?? u.carpet_sqft)).length : 0;
+  if (!b.preview) {
+    tx(() => {
+      for (const u of units) {
+        run('UPDATE units SET configuration = ?, carpet_sqft = ?, saleable_sqft = ?, facing = ?, status = ?, price_lakhs = ? WHERE id = ?',
+          b.set.configuration ?? u.configuration, b.set.carpet_sqft === undefined ? u.carpet_sqft : b.set.carpet_sqft,
+          b.set.saleable_sqft === undefined ? u.saleable_sqft : b.set.saleable_sqft, b.set.facing ?? u.facing, b.set.status ?? u.status, priceOf(u), u.id);
+      }
+    });
+    audit(req, 'inventory.bulk', 'project', projectId, `${units.length} flats: ${JSON.stringify({ ...b.set, price_change: b.price_change ?? undefined })}`.slice(0, 500));
+    broadcast('inventory');
+  }
+  res.json({ changed: units.length, kept, not_found: b.ids.length - found, no_area: noArea, plan: plan.slice(0, 200) });
+});
+
+/** Upload an inventory sheet. With preview, nothing is saved: it says what would be added, changed and left alone. */
+sales.post('/projects/:id/units/import', requirePermission('inventory.manage'), (req, res) => {
+  const projectId = inventoryProject(req);
+  const cell = z.string().max(200).optional();
+  const b = z.object({
+    tower: z.string().trim().min(1).max(10),
+    rows: z.array(z.object({ flat: z.string().max(20), type: cell, carpet: cell, saleable: cell, status: cell, price: cell, floor: cell, facing: cell })).min(1).max(5000),
+    preview: z.boolean().default(true),
+  }).parse(req.body);
+  const result = importSheet(projectId, b.tower, b.rows, !b.preview);
+  if (!b.preview) {
+    audit(req, 'inventory.import', 'project', projectId, `Tower ${b.tower}: ${result.create} added, ${result.update} changed, ${result.kept.length} kept, ${result.problems.length} problems`);
+    broadcast('inventory');
+  }
+  res.json(result);
 });
 
 sales.post('/projects/:id/units', requirePermission('inventory.manage'), (req, res) => {
