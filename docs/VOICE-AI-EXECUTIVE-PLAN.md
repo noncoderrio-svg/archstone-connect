@@ -1,6 +1,6 @@
 # CRM Voice AI Executive — Stage 1: audit and plan
 
-Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) built and tested, waiting for your approval to go live, because it adds one table. Still open: D1 (phone-app microphone) and D3 (model).** See sections 10, 11 and 12.
+Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Still open: D1 (phone-app microphone) and D3 (model).** See sections 10, 11 and 12.
 Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
 
 ---
@@ -183,7 +183,7 @@ Every release adds automated tests (the CRM has 541 today) covering: permissions
 
 **Not checked:** a real microphone (the test browser blocks it), real Gemini speech to text, or real phones. The first real use on Chrome and an Android phone is the real test.
 
-## 12. Release C: changes with your Yes (2026-12-03, not live yet)
+## 12. Release C: changes with your Yes (2026-12-03, live)
 
 **What it does**
 - The assistant can now prepare 8 kinds of change. It never makes a change on its own:
