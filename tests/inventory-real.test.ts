@@ -90,3 +90,74 @@ test('one flat by hand, and many at once with a price change per sq ft; held fla
   assert.equal(unit('103').price_lakhs, 248.82, '1570 sq ft x Rs 200 = Rs 3.14 lakh more');
   assert.ok(h.db.get(`SELECT 1 x FROM audit_log WHERE action = 'inventory.bulk'`));
 });
+
+test('basic rate: price = rate × area, kept in step; only an admin sets prices', async () => {
+  const inv = await import('../server/services/inventory.ts');
+  assert.equal(inv.priceFromRate(15883, 1170), 185.83);
+  assert.equal(inv.priceFromRate(15000, null, 1000), 150, 'carpet when there is no saleable');
+  assert.equal(inv.priceFromRate(15000, null, null), null);
+  assert.equal(inv.parseRate('Rs. 15,883 per sq ft'), 15883);
+  assert.equal(inv.parseRate(''), null);
+
+  // One flat by hand: the rate gives the price, and a new area moves it.
+  const id = unit('103').id; // 3 BHK, 1570 sq ft
+  assert.equal((await h.call('PATCH', `/api/units/${id}`, 'admin', { rate_psf: 16000 })).status, 200);
+  assert.equal(unit('103').rate_psf, 16000);
+  assert.equal(unit('103').price_lakhs, 251.2, '16000 x 1570');
+  await h.call('PATCH', `/api/units/${id}`, 'admin', { saleable_sqft: 1600 });
+  assert.equal(unit('103').price_lakhs, 256, 'the area changed, the price followed');
+  // A typed price the rate does not give clears the rate.
+  await h.call('PATCH', `/api/units/${id}`, 'admin', { price_lakhs: 250 });
+  assert.equal(unit('103').price_lakhs, 250);
+  assert.equal(unit('103').rate_psf, null);
+
+  // A site head of this project edits flats but not prices or rates.
+  await h.addUser('head', 'site_head', [project]);
+  assert.equal((await h.call('PATCH', `/api/units/${id}`, 'head', { facing: 'West', price_lakhs: 250 })).status, 200, 'the same price is fine');
+  assert.equal((await h.call('PATCH', `/api/units/${id}`, 'head', { price_lakhs: 240 })).status, 403);
+  assert.equal((await h.call('PATCH', `/api/units/${id}`, 'head', { rate_psf: 15000 })).status, 403);
+  const ids = [id, unit('1506').id];
+  assert.equal((await h.call('POST', `/api/projects/${project}/units/bulk`, 'head', { ids, set: { rate_psf: 15000 } })).status, 403);
+  assert.equal((await h.call('POST', `/api/projects/${project}/units/bulk`, 'head', { ids, price_change: { mode: 'percent', value: 5 } })).status, 403);
+  assert.equal((await h.call('POST', `/api/projects/${project}/units/bulk`, 'head', { ids, set: { facing: 'North' } })).status, 200);
+  assert.equal((await h.call('POST', `/api/projects/${project}/units/layout`, 'head', { tower: 'B', from_floor: 1, to_floor: 1, positions: [{ pos: '01', configuration: '2 BHK', rate_psf: 15000 }] })).status, 403);
+  const before = unit('1506').price_lakhs;
+  const sheet = await h.call('POST', `/api/projects/${project}/units/import`, 'head', { tower: 'A', rows: [{ flat: '1506', status: 'UNSOLD', price: '1' }], preview: false });
+  assert.equal(sheet.data.prices_ignored, 1);
+  assert.equal(unit('1506').price_lakhs, before, 'a site head\'s sheet does not change prices');
+
+  // Many flats by the admin: set a rate, then raise it per sq ft; the price follows the rate.
+  const set = await h.call('POST', `/api/projects/${project}/units/bulk`, 'admin', { ids, set: { rate_psf: 15000 } });
+  assert.equal(set.status, 200, JSON.stringify(set.data));
+  assert.equal(unit('1506').price_lakhs, 173.25, '15000 x 1155');
+  await h.call('POST', `/api/projects/${project}/units/bulk`, 'admin', { ids, price_change: { mode: 'per_sqft', value: 500 } });
+  assert.equal(unit('1506').rate_psf, 15500);
+  assert.equal(unit('1506').price_lakhs, 179.03, '15500 x 1155');
+  // A sheet with a rate and no price works the price out; the units list shows the rate.
+  await h.call('POST', `/api/projects/${project}/units/import`, 'admin', { tower: 'A', rows: [{ flat: '1601', type: '2 BHK', saleable: '1000', status: 'UNSOLD', rate: '16,000' }], preview: false });
+  assert.equal(unit('1601').price_lakhs, 160);
+  // A sheet price that is not rate × area keeps the price and leaves the rate blank.
+  const mixed = await h.call('POST', `/api/projects/${project}/units/import`, 'admin', { tower: 'A', rows: [{ flat: '1602', saleable: '1000', status: 'UNSOLD', rate: '10000', price: '105' }], preview: false });
+  assert.equal(mixed.data.rate_mismatch, 1);
+  assert.equal(unit('1602').price_lakhs, 105);
+  assert.equal(unit('1602').rate_psf, null);
+
+  // The price never moves on its own: a site head's new area clears the rate and keeps the price,
+  // and an admin's later unrelated edit (note, status) leaves the price alone.
+  const r1506 = unit('1506');
+  await h.call('PATCH', `/api/units/${r1506.id}`, 'head', { saleable_sqft: 1200 });
+  assert.equal(unit('1506').price_lakhs, r1506.price_lakhs);
+  assert.equal(unit('1506').rate_psf, null);
+  const id1601 = unit('1601').id;
+  await h.call('PATCH', `/api/units/${id1601}`, 'admin', { note: 'Corner flat' });
+  await h.call('POST', `/api/projects/${project}/units/bulk`, 'admin', { ids: [id1601], set: { facing: 'East' } });
+  assert.equal(unit('1601').price_lakhs, 160);
+  // A held flat with a rate: an admin's note edit does not re-price it.
+  const lead2 = h.db.run(`INSERT INTO leads(name, phone, source, temperature) VALUES('Buyer 2', '+919600000002', 'Website', 'Cold')`).id;
+  h.db.run(`UPDATE units SET status = 'Hold', lead_id = ?, held_by = ?, price_lakhs = 150 WHERE id = ?`, lead2, h.ids.admin, id1601);
+  await h.call('PATCH', `/api/units/${id1601}`, 'admin', { note: 'Held, price agreed' });
+  assert.equal(unit('1601').price_lakhs, 150);
+
+  const list = await h.call('GET', `/api/projects/${project}/units`, 'rep');
+  assert.equal(list.data.units.find((u: any) => u.number === '1601').rate_psf, 16000);
+});

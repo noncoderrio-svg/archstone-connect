@@ -9,7 +9,7 @@ import {
   Badge, Button, Card, Empty, ErrorNote, IconChip, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, TextField, TextareaField, cx, toneClass, useAction, useCardLink, useToast,
 } from '../components/ui.tsx';
 import { useMediaOpener } from './Media.tsx';
-import { BulkEditModal, EditUnitForm, FloorPlanModal, UploadSheetModal } from '../components/InventoryTools.tsx';
+import { BulkEditModal, EditUnitForm, FloorPlanModal, UploadSheetModal, rateText } from '../components/InventoryTools.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, lakhs } from '../lib/format.ts';
@@ -147,6 +147,7 @@ function UnitModal({ unit, onClose }: { unit: any; onClose: () => void }) {
         <div><dt className="text-muted">Status</dt><dd className="font-medium text-ink">{unit.status}</dd></div>
         <div><dt className="text-muted">Configuration</dt><dd className="font-medium text-ink">{unit.configuration || '—'}</dd></div>
         <div><dt className="text-muted">Price</dt><dd className="font-medium text-ink">{lakhs(unit.price_lakhs)}</dd></div>
+        <div><dt className="text-muted">Basic rate</dt><dd className="font-medium text-ink">{rateText(unit)}</dd></div>
         <div><dt className="text-muted">Carpet area</dt><dd className="font-medium text-ink">{unit.carpet_sqft ? `${unit.carpet_sqft} sq ft` : '—'}</dd></div>
         <div><dt className="text-muted">Saleable area</dt><dd className="font-medium text-ink">{unit.saleable_sqft ? `${unit.saleable_sqft} sq ft` : '—'}</dd></div>
         {unit.facing && <div><dt className="text-muted">Facing</dt><dd className="font-medium text-ink">{unit.facing}</dd></div>}

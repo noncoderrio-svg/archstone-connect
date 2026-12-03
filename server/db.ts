@@ -953,6 +953,8 @@ addColumn('leads', 'sla_escalated', 'INTEGER NOT NULL DEFAULT 0');
 addColumn('units', 'saleable_sqft', 'REAL');
 addColumn('units', 'facing', `TEXT NOT NULL DEFAULT ''`);
 addColumn('units', 'note', `TEXT NOT NULL DEFAULT ''`);
+// Basic rate in ₹ per sq ft (on saleable area, or carpet when there is no saleable). When set, price = rate × area.
+addColumn('units', 'rate_psf', 'REAL');
 
 // ---------- A calling-list number that later enquired through a real channel (Meta, website, WhatsApp...). Additive. ----------
 addColumn('leads', 'enquired_at', 'TEXT');

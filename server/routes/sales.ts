@@ -10,7 +10,7 @@ import { managerChain } from '../services/hierarchy.ts';
 import { changeStage, logActivity, rescore } from '../services/leads.ts';
 import { formatIst, sendAutomation } from '../services/whatsapp.ts';
 import { assertFeature, featureOn } from '../services/workplace.ts';
-import { MANUAL_STATUSES, importSheet, lockedReason, makeFromPlan, splitLocked } from '../services/inventory.ts';
+import { MANUAL_STATUSES, canPrice, importSheet, lockedReason, makeFromPlan, priceFromRate, splitLocked } from '../services/inventory.ts';
 
 export const sales = Router();
 
@@ -84,7 +84,7 @@ sales.put('/projects/:id', (req, res) => {
 sales.get('/projects/:id/units', (req, res) => {
   res.json({
     units: all(
-      `SELECT u.id, u.tower, u.floor, u.number, u.configuration, u.carpet_sqft, u.saleable_sqft, u.facing, u.note, u.price_lakhs, u.status, u.hold_until,
+      `SELECT u.id, u.tower, u.floor, u.number, u.configuration, u.carpet_sqft, u.saleable_sqft, u.facing, u.note, u.price_lakhs, u.rate_psf, u.status, u.hold_until,
         u.held_by, u.lead_id, h.name AS held_by_name, l.name AS lead_name,
         EXISTS (SELECT 1 FROM bookings b WHERE b.unit_id = u.id AND b.status = 'active') AS has_booking,
         (SELECT b.id FROM bookings b WHERE b.unit_id = u.id ORDER BY b.id DESC LIMIT 1) AS booking_id,
@@ -104,6 +104,9 @@ const inventoryProject = (req: { user: SessionUser; params: Record<string, unkno
 };
 const area = z.number().positive().max(100000).nullish();
 const priceL = z.number().positive().max(100000).nullish();
+const rate = z.number().positive().max(1000000).nullish();
+const ONLY_ADMIN_PRICES = 'Only an admin can set prices or the basic rate.';
+const needPricing = (user: SessionUser) => { if (!canPrice(user)) throw new HttpError(403, ONLY_ADMIN_PRICES); };
 
 /** Floor plan: the flats on a typical floor (01 2 BHK, 02 2 BHK, 03 3 BHK...), made for every floor of a tower. */
 sales.post('/projects/:id/units/layout', requirePermission('inventory.manage'), (req, res) => {
@@ -114,9 +117,10 @@ sales.post('/projects/:id/units/layout', requirePermission('inventory.manage'), 
     skip_floors: z.array(z.number().int().min(0).max(150)).max(150).default([]),
     positions: z.array(z.object({
       pos: z.string().trim().regex(/^\d{1,3}$/, 'Use flat positions like 01, 02.'), configuration: z.string().trim().min(1).max(40),
-      carpet_sqft: area, saleable_sqft: area, price_lakhs: priceL, facing: z.string().trim().max(30).default(''),
+      carpet_sqft: area, saleable_sqft: area, price_lakhs: priceL, rate_psf: rate, facing: z.string().trim().max(30).default(''),
     })).min(1).max(40),
   }).refine((x) => x.to_floor >= x.from_floor, { message: 'The last floor must be at or above the first.' }).parse(req.body);
+  if (b.positions.some((p) => p.price_lakhs != null || p.rate_psf != null)) needPricing(req.user);
   const created = makeFromPlan(projectId, b);
   audit(req, 'inventory.layout', 'project', projectId, `Tower ${b.tower}, floors ${b.from_floor}-${b.to_floor}, ${b.positions.length} per floor: ${created} flats`);
   broadcast('inventory');
@@ -130,9 +134,14 @@ sales.patch('/units/:unitId', requirePermission('inventory.manage'), (req, res) 
   inventoryProject({ user: req.user, params: { id: String(unit.project_id) } });
   const b = z.object({
     number: z.string().trim().min(1).max(12).optional(), configuration: z.string().trim().max(40).optional(),
-    carpet_sqft: area, saleable_sqft: area, price_lakhs: priceL, facing: z.string().trim().max(30).optional(),
+    carpet_sqft: area, saleable_sqft: area, price_lakhs: priceL, rate_psf: rate, facing: z.string().trim().max(30).optional(),
     note: z.string().trim().max(300).optional(), status: z.enum(MANUAL_STATUSES).optional(),
   }).parse(req.body);
+  const same = (a: unknown, b: unknown) => String(a ?? '') === String(b ?? '');
+  const pricing = canPrice(req.user);
+  if (!pricing && (b.price_lakhs !== undefined && !same(b.price_lakhs, unit.price_lakhs) || b.rate_psf !== undefined && !same(b.rate_psf, unit.rate_psf))) {
+    throw new HttpError(403, ONLY_ADMIN_PRICES);
+  }
   const locked = lockedReason(unit.id);
   if (locked && (b.status !== undefined && b.status !== unit.status || b.number !== undefined && b.number !== unit.number)) {
     throw new HttpError(409, `This flat is ${locked}. Change its status from the hold or booking instead.`);
@@ -140,14 +149,24 @@ sales.patch('/units/:unitId', requirePermission('inventory.manage'), (req, res) 
   const next = {
     number: b.number ?? unit.number, configuration: b.configuration ?? unit.configuration,
     carpet_sqft: b.carpet_sqft === undefined ? unit.carpet_sqft : b.carpet_sqft, saleable_sqft: b.saleable_sqft === undefined ? unit.saleable_sqft : b.saleable_sqft,
-    price_lakhs: b.price_lakhs === undefined ? unit.price_lakhs : b.price_lakhs, facing: b.facing ?? unit.facing, note: b.note ?? unit.note,
-    status: b.status ?? unit.status,
+    price_lakhs: b.price_lakhs === undefined ? unit.price_lakhs : b.price_lakhs, rate_psf: b.rate_psf === undefined ? unit.rate_psf : b.rate_psf,
+    facing: b.facing ?? unit.facing, note: b.note ?? unit.note, status: b.status ?? unit.status,
   };
+  // With a basic rate, the price is rate × area (saleable, else carpet). Only an admin's edit moves the price.
+  // The price moves only when this edit changes the rate, the price or the area. A non-admin's area change on a flat
+  // with a rate keeps the price and clears the rate, so the two never disagree.
+  const changed = (k: 'price_lakhs' | 'rate_psf' | 'saleable_sqft' | 'carpet_sqft') => b[k] !== undefined && !same(b[k], unit[k]);
+  const areaChanged = changed('saleable_sqft') || changed('carpet_sqft');
+  if (pricing) {
+    // A typed price alone that the rate does not give: the price is set by hand, so the rate is cleared.
+    if (b.rate_psf === undefined && changed('price_lakhs') && priceFromRate(next.rate_psf, next.saleable_sqft, next.carpet_sqft) !== b.price_lakhs) next.rate_psf = null;
+    if (changed('rate_psf') || changed('price_lakhs') || areaChanged) next.price_lakhs = priceFromRate(next.rate_psf, next.saleable_sqft, next.carpet_sqft) ?? next.price_lakhs;
+  } else if (areaChanged && unit.rate_psf != null) next.rate_psf = null;
   if (next.number !== unit.number && get('SELECT 1 AS x FROM units WHERE project_id = ? AND tower = ? AND number = ? AND id != ?', unit.project_id, unit.tower, next.number, unit.id)) {
     throw new HttpError(409, `Flat ${next.number} already exists in Tower ${unit.tower}.`);
   }
-  run('UPDATE units SET number = ?, configuration = ?, carpet_sqft = ?, saleable_sqft = ?, price_lakhs = ?, facing = ?, note = ?, status = ? WHERE id = ?',
-    next.number, next.configuration, next.carpet_sqft, next.saleable_sqft, next.price_lakhs, next.facing, next.note, next.status, unit.id);
+  run('UPDATE units SET number = ?, configuration = ?, carpet_sqft = ?, saleable_sqft = ?, price_lakhs = ?, rate_psf = ?, facing = ?, note = ?, status = ? WHERE id = ?',
+    next.number, next.configuration, next.carpet_sqft, next.saleable_sqft, next.price_lakhs, next.rate_psf, next.facing, next.note, next.status, unit.id);
   const changes = Object.entries(next).filter(([k, v]) => String(v ?? '') !== String(unit[k] ?? '')).map(([k, v]) => `${k}: ${unit[k] ?? '—'} → ${v ?? '—'}`);
   audit(req, 'inventory.edit', 'unit', unit.id, `${unit.tower}-${unit.number}: ${changes.join('; ') || 'no change'}`.slice(0, 500));
   broadcast('inventory');
@@ -159,30 +178,51 @@ sales.post('/projects/:id/units/bulk', requirePermission('inventory.manage'), (r
   const projectId = inventoryProject(req);
   const b = z.object({
     ids: z.array(z.number().int()).min(1).max(5000),
-    set: z.object({ configuration: z.string().trim().min(1).max(40).optional(), carpet_sqft: area, saleable_sqft: area, price_lakhs: priceL, facing: z.string().trim().max(30).optional(), status: z.enum(MANUAL_STATUSES).optional() }).default({}),
+    set: z.object({ configuration: z.string().trim().min(1).max(40).optional(), carpet_sqft: area, saleable_sqft: area, price_lakhs: priceL, rate_psf: rate, facing: z.string().trim().max(30).optional(), status: z.enum(MANUAL_STATUSES).optional() }).default({}),
     price_change: z.object({ mode: z.enum(['per_sqft', 'percent']), value: z.number().min(-100000).max(100000) }).nullish(),
     preview: z.boolean().default(false),
   }).parse(req.body);
+  const pricing = canPrice(req.user);
+  if (b.set.price_lakhs != null || b.set.rate_psf != null || b.price_change) needPricing(req.user);
   const { free, kept, found } = splitLocked(projectId, b.ids);
   const units = free.length ? all<any>(`SELECT * FROM units WHERE id IN (${free.map(() => '?').join(',')})`, ...free) : [];
-  const priceOf = (u: any) => {
-    if (b.set.price_lakhs != null) return b.set.price_lakhs;
-    if (!b.price_change || u.price_lakhs == null) return u.price_lakhs;
-    if (b.price_change.mode === 'percent') return Math.round(u.price_lakhs * (1 + b.price_change.value / 100) * 100) / 100;
-    const sqft = u.saleable_sqft ?? u.carpet_sqft;
-    return sqft ? Math.round((u.price_lakhs + (sqft * b.price_change.value) / 100000) * 100) / 100 : u.price_lakhs;
+  const round2 = (x: number) => Math.round(x * 100) / 100;
+  /** The new basic rate and price of a flat. A flat with a rate keeps price = rate × area; a set price clears the rate. */
+  const pricesOf = (u: any) => {
+    const saleable = b.set.saleable_sqft === undefined ? u.saleable_sqft : b.set.saleable_sqft;
+    const carpet = b.set.carpet_sqft === undefined ? u.carpet_sqft : b.set.carpet_sqft;
+    const fromRate = (r: number | null) => ({ rate: r, price: priceFromRate(r, saleable, carpet) ?? u.price_lakhs });
+    if (b.set.rate_psf != null) return fromRate(b.set.rate_psf);
+    if (b.set.price_lakhs != null) return { rate: null, price: b.set.price_lakhs };
+    const pc = b.price_change;
+    if (u.rate_psf != null) {
+      if (!pc) {
+        // Only a new area moves a rated flat's price (an admin's change); anyone else's area change clears the rate.
+        const areaChanged = String(saleable ?? '') !== String(u.saleable_sqft ?? '') || String(carpet ?? '') !== String(u.carpet_sqft ?? '');
+        if (!areaChanged) return { rate: u.rate_psf, price: u.price_lakhs };
+        return pricing ? fromRate(u.rate_psf) : { rate: null, price: u.price_lakhs };
+      }
+      return fromRate(Math.max(1, round2(pc.mode === 'percent' ? u.rate_psf * (1 + pc.value / 100) : u.rate_psf + pc.value)));
+    }
+    if (!pc || u.price_lakhs == null) return { rate: null, price: u.price_lakhs };
+    if (pc.mode === 'percent') return { rate: null, price: round2(u.price_lakhs * (1 + pc.value / 100)) };
+    const sqft = saleable || carpet;
+    return { rate: null, price: sqft ? round2(u.price_lakhs + (sqft * pc.value) / 100000) : u.price_lakhs };
   };
-  const plan = units.map((u) => ({ id: u.id, flat: `${u.tower}-${u.number}`, old_price: u.price_lakhs, new_price: priceOf(u) }));
-  const noArea = b.price_change?.mode === 'per_sqft' ? units.filter((u) => u.price_lakhs != null && !(u.saleable_sqft ?? u.carpet_sqft)).length : 0;
+  const plan = units.map((u) => { const p = pricesOf(u); return { id: u.id, flat: `${u.tower}-${u.number}`, old_price: u.price_lakhs, new_price: p.price, old_rate: u.rate_psf, new_rate: p.rate }; });
+  const noArea = (b.price_change?.mode === 'per_sqft' || b.set.rate_psf != null)
+    ? units.filter((u) => (u.price_lakhs != null || b.set.rate_psf != null) && !((b.set.saleable_sqft ?? u.saleable_sqft) || (b.set.carpet_sqft ?? u.carpet_sqft))).length : 0;
   if (!b.preview) {
     tx(() => {
       for (const u of units) {
-        run('UPDATE units SET configuration = ?, carpet_sqft = ?, saleable_sqft = ?, facing = ?, status = ?, price_lakhs = ? WHERE id = ?',
+        const p = pricesOf(u);
+        run('UPDATE units SET configuration = ?, carpet_sqft = ?, saleable_sqft = ?, facing = ?, status = ?, price_lakhs = ?, rate_psf = ? WHERE id = ?',
           b.set.configuration ?? u.configuration, b.set.carpet_sqft === undefined ? u.carpet_sqft : b.set.carpet_sqft,
-          b.set.saleable_sqft === undefined ? u.saleable_sqft : b.set.saleable_sqft, b.set.facing ?? u.facing, b.set.status ?? u.status, priceOf(u), u.id);
+          b.set.saleable_sqft === undefined ? u.saleable_sqft : b.set.saleable_sqft, b.set.facing ?? u.facing, b.set.status ?? u.status, p.price, p.rate, u.id);
       }
     });
-    audit(req, 'inventory.bulk', 'project', projectId, `${units.length} flats: ${JSON.stringify({ ...b.set, price_change: b.price_change ?? undefined })}`.slice(0, 500));
+    const repriced = plan.filter((p) => String(p.new_price ?? '') !== String(p.old_price ?? '')).length;
+    audit(req, 'inventory.bulk', 'project', projectId, `${units.length} flats, ${repriced} new prices: ${JSON.stringify({ ...b.set, price_change: b.price_change ?? undefined })}`.slice(0, 500));
     broadcast('inventory');
   }
   res.json({ changed: units.length, kept, not_found: b.ids.length - found, no_area: noArea, plan: plan.slice(0, 200) });
@@ -194,10 +234,10 @@ sales.post('/projects/:id/units/import', requirePermission('inventory.manage'), 
   const cell = z.string().max(200).optional();
   const b = z.object({
     tower: z.string().trim().min(1).max(10),
-    rows: z.array(z.object({ flat: z.string().max(20), type: cell, carpet: cell, saleable: cell, status: cell, price: cell, floor: cell, facing: cell })).min(1).max(5000),
+    rows: z.array(z.object({ flat: z.string().max(20), type: cell, carpet: cell, saleable: cell, status: cell, price: cell, rate: cell, floor: cell, facing: cell })).min(1).max(5000),
     preview: z.boolean().default(true),
   }).parse(req.body);
-  const result = importSheet(projectId, b.tower, b.rows, !b.preview);
+  const result = importSheet(projectId, b.tower, b.rows, !b.preview, canPrice(req.user));
   if (!b.preview) {
     audit(req, 'inventory.import', 'project', projectId, `Tower ${b.tower}: ${result.create} added, ${result.update} changed, ${result.kept.length} kept, ${result.problems.length} problems`);
     broadcast('inventory');
@@ -216,6 +256,7 @@ sales.post('/projects/:id/units', requirePermission('inventory.manage'), (req, r
     carpet_sqft: z.number().positive().nullish(),
     price_lakhs: z.number().positive().nullish(),
   }).parse(req.body);
+  if (b.price_lakhs != null) needPricing(req.user);
   let created = 0;
   tx(() => {
     for (let floor = 1; floor <= b.floors; floor++) {

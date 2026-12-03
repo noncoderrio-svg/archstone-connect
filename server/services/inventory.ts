@@ -21,6 +21,24 @@ export function lockedReason(unitId: number) {
   return null;
 }
 
+/** Only an admin sets prices and basic rates. Site heads can still change type, area, status, facing and notes. */
+export const PRICING_ROLE = 'admin';
+export const canPrice = (user: { role: string }) => user.role === PRICING_ROLE;
+
+/** Price in lakhs from a basic rate (₹/sq ft) and the flat's area (saleable, else carpet). Null when either is missing. */
+export function priceFromRate(rate: number | null | undefined, saleable: number | null | undefined, carpet?: number | null) {
+  const sqft = saleable || carpet;
+  if (rate == null || !(rate > 0) || !sqft) return null;
+  return Math.round((rate * sqft) / 1000) / 100;
+}
+
+/** "15,883" / "Rs. 15883 per sq ft" → 15883. Empty or unreadable → null. */
+export function parseRate(text: string): number | null {
+  const s = String(text ?? '').toLowerCase().replace(/rs\.?|inr|₹|per\s*sq\.?\s*ft|\/\s*sq\.?\s*ft|psf/g, '').replace(/[^\d.]/g, '');
+  const v = Number(s);
+  return s && Number.isFinite(v) && v > 0 ? Math.round(v * 100) / 100 : null;
+}
+
 /** "1,85,83,000 + Taxes" → 185.83 (lakhs). "185.83" or "1.86 Cr" also work. Empty or unreadable → null. */
 export function parsePriceLakhs(text: string): number | null {
   const s = String(text ?? '').trim().toLowerCase();
@@ -58,15 +76,16 @@ export function floorOf(flat: string): number | null {
   return n ? Math.floor(Number(n[1]) / 100) : null;
 }
 
-export interface SheetRow { flat: string; type?: string; carpet?: string; saleable?: string; status?: string; price?: string; floor?: string; facing?: string }
+export interface SheetRow { flat: string; type?: string; carpet?: string; saleable?: string; status?: string; price?: string; rate?: string; floor?: string; facing?: string }
 type Problem = { row: number; flat: string; reason: string };
 
 /**
  * Works out what an inventory sheet would do, and (when `apply`) does it, in one transaction. New flats are added;
- * existing ones get the sheet's type, areas, status and price; flats booked, held or waiting for approval are never touched.
+ * existing ones get the sheet's type, areas, status, basic rate and price; flats booked, held or waiting for approval are
+ * never touched. Without `pricing` (not an admin), prices and rates in the sheet are ignored and counted.
  */
-export function importSheet(projectId: number, tower: string, rows: SheetRow[], apply: boolean) {
-  const result = { create: 0, update: 0, unchanged: 0, kept: [] as { flat: string; reason: string }[], problems: [] as Problem[], sold: 0, available: 0 };
+export function importSheet(projectId: number, tower: string, rows: SheetRow[], apply: boolean, pricing = true) {
+  const result = { create: 0, update: 0, unchanged: 0, kept: [] as { flat: string; reason: string }[], problems: [] as Problem[], sold: 0, available: 0, prices_ignored: 0, rate_mismatch: 0 };
   const seen = new Set<string>();
   const num = (v?: string) => { const n = Number(String(v ?? '').replace(/[^\d.]/g, '')); return Number.isFinite(n) && n > 0 ? n : null; };
   const work = () => rows.forEach((r, i) => {
@@ -79,35 +98,52 @@ export function importSheet(projectId: number, tower: string, rows: SheetRow[], 
     if (floor === null) return void result.problems.push({ row: line, flat, reason: 'Cannot tell the floor (add a Floor column)' });
     const status = parseStatus(r.status ?? '');
     if (!status) return void result.problems.push({ row: line, flat, reason: `Unknown status "${r.status}"` });
-    const price = parsePriceLakhs(r.price ?? '');
+    let price = parsePriceLakhs(r.price ?? '');
+    let rate = parseRate(r.rate ?? '');
+    if (!pricing && (price != null || rate != null)) { result.prices_ignored++; price = null; rate = null; }
     const values = {
       configuration: r.type ? tidyType(r.type) : null, carpet_sqft: num(r.carpet), saleable_sqft: num(r.saleable),
-      price_lakhs: price, facing: r.facing ? String(r.facing).trim().slice(0, 30) : null, status,
+      facing: r.facing ? String(r.facing).trim().slice(0, 30) : null, status,
     };
     if (status === 'Sold') result.sold++; else if (status === 'Available') result.available++;
     const existing = get<any>('SELECT * FROM units WHERE project_id = ? AND tower = ? AND number = ?', projectId, tower, flat);
+    // A price and a rate that do not agree (the price may include floor rise): the sheet's price is kept, the rate left blank.
+    const workedOut = priceFromRate(rate, values.saleable_sqft ?? existing?.saleable_sqft, values.carpet_sqft ?? existing?.carpet_sqft);
+    if (price != null && rate != null && workedOut != null && workedOut !== price) { result.rate_mismatch++; rate = null; }
     if (!existing) {
       result.create++;
+      const newPrice = price ?? priceFromRate(rate, values.saleable_sqft, values.carpet_sqft);
       if (apply) {
-        run(`INSERT INTO units(project_id, tower, floor, number, configuration, carpet_sqft, saleable_sqft, price_lakhs, facing, status) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          projectId, tower, floor, flat, values.configuration ?? '', values.carpet_sqft, values.saleable_sqft, values.price_lakhs, values.facing ?? '', status);
+        run(`INSERT INTO units(project_id, tower, floor, number, configuration, carpet_sqft, saleable_sqft, price_lakhs, rate_psf, facing, status) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          projectId, tower, floor, flat, values.configuration ?? '', values.carpet_sqft, values.saleable_sqft, newPrice, rate, values.facing ?? '', status);
       }
       return;
     }
     const locked = lockedReason(existing.id);
     if (locked) return void result.kept.push({ flat, reason: locked });
     // A blank cell keeps what the CRM has (sold flats in the sheet often have no price).
+    const saleable = values.saleable_sqft ?? existing.saleable_sqft;
+    const carpet = values.carpet_sqft ?? existing.carpet_sqft;
+    const areaChanged = String(saleable ?? '') !== String(existing.saleable_sqft ?? '') || String(carpet ?? '') !== String(existing.carpet_sqft ?? '');
+    let nextRate = rate ?? existing.rate_psf;
+    let nextPrice = price ?? priceFromRate(rate, saleable, carpet) ?? existing.price_lakhs;
+    // A price from the sheet with no rate: the CRM's rate stays only if it still gives that price.
+    if (price != null && rate == null && priceFromRate(nextRate, saleable, carpet) !== price) nextRate = null;
+    // No price or rate in the sheet but a new area on a flat with a rate: an admin's sheet moves the price with the area;
+    // anyone else's keeps the price and clears the rate, so rate and price never disagree.
+    if (price == null && rate == null && nextRate != null && areaChanged) {
+      if (pricing) nextPrice = priceFromRate(nextRate, saleable, carpet) ?? nextPrice; else nextRate = null;
+    }
     const next = {
-      configuration: values.configuration ?? existing.configuration, carpet_sqft: values.carpet_sqft ?? existing.carpet_sqft,
-      saleable_sqft: values.saleable_sqft ?? existing.saleable_sqft, price_lakhs: values.price_lakhs ?? existing.price_lakhs,
-      facing: values.facing ?? existing.facing, status, floor,
+      configuration: values.configuration ?? existing.configuration, carpet_sqft: carpet, saleable_sqft: saleable,
+      price_lakhs: nextPrice, rate_psf: nextRate, facing: values.facing ?? existing.facing, status, floor,
     };
     const changed = Object.entries(next).some(([k, v]) => String(v ?? '') !== String(existing[k] ?? ''));
     if (!changed) return void result.unchanged++;
     result.update++;
     if (apply) {
-      run('UPDATE units SET configuration = ?, carpet_sqft = ?, saleable_sqft = ?, price_lakhs = ?, facing = ?, status = ?, floor = ? WHERE id = ?',
-        next.configuration, next.carpet_sqft, next.saleable_sqft, next.price_lakhs, next.facing, next.status, next.floor, existing.id);
+      run('UPDATE units SET configuration = ?, carpet_sqft = ?, saleable_sqft = ?, price_lakhs = ?, rate_psf = ?, facing = ?, status = ?, floor = ? WHERE id = ?',
+        next.configuration, next.carpet_sqft, next.saleable_sqft, next.price_lakhs, next.rate_psf, next.facing, next.status, next.floor, existing.id);
     }
   });
   if (apply) tx(work); else work();
@@ -116,16 +152,18 @@ export function importSheet(projectId: number, tower: string, rows: SheetRow[], 
 
 /** Makes every flat of a tower from a typical-floor plan. Existing flats are left as they are. */
 export function makeFromPlan(projectId: number, b: { tower: string; from_floor: number; to_floor: number; skip_floors: number[];
-  positions: { pos: string; configuration: string; carpet_sqft?: number | null; saleable_sqft?: number | null; price_lakhs?: number | null; facing?: string }[] }) {
+  positions: { pos: string; configuration: string; carpet_sqft?: number | null; saleable_sqft?: number | null; price_lakhs?: number | null; rate_psf?: number | null; facing?: string }[] }) {
   let created = 0;
   tx(() => {
     for (let floor = b.from_floor; floor <= b.to_floor; floor++) {
       if (b.skip_floors.includes(floor)) continue;
       for (const p of b.positions) {
         const number = `${floor === 0 ? 'G' : floor}${p.pos}`;
+        // A basic rate wins over a typed price: price = rate × area.
+        const price = priceFromRate(p.rate_psf, p.saleable_sqft, p.carpet_sqft) ?? p.price_lakhs ?? null;
         created += run(
-          `INSERT OR IGNORE INTO units(project_id, tower, floor, number, configuration, carpet_sqft, saleable_sqft, price_lakhs, facing) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-          projectId, b.tower, floor, number, p.configuration, p.carpet_sqft ?? null, p.saleable_sqft ?? null, p.price_lakhs ?? null, p.facing ?? '',
+          `INSERT OR IGNORE INTO units(project_id, tower, floor, number, configuration, carpet_sqft, saleable_sqft, price_lakhs, rate_psf, facing) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+          projectId, b.tower, floor, number, p.configuration, p.carpet_sqft ?? null, p.saleable_sqft ?? null, price, p.rate_psf ?? null, p.facing ?? '',
         ).changes;
       }
     }
