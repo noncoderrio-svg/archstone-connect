@@ -51,7 +51,7 @@ export const CAMPAIGN_ONLY_SQL = `(l.call_list_id IS NOT NULL AND l.enquired_at 
 export const enquiriesSql = () => (featureOn('dialer') ? `NOT ${CAMPAIGN_ONLY_SQL}` : '1 = 1');
 
 /** A dropped filter must never widen what someone sees, so this only ever adds conditions. */
-export function leadFilters(q: Query, options: { skipStage?: boolean } = {}): Clause {
+export function leadFilters(q: Query, options: { skipStage?: boolean; nameOnly?: boolean } = {}): Clause {
   const where: string[] = [];
   const params: (string | number)[] = [];
   const equal = (column: string, value: string) => {
@@ -62,8 +62,14 @@ export function leadFilters(q: Query, options: { skipStage?: boolean } = {}): Cl
   if (search) {
     // A plain number also finds a lead by its ID.
     const byId = /^\d{1,9}$/.test(search);
-    where.push(`(l.name LIKE ? OR l.phone LIKE ? OR l.email LIKE ?${byId ? ' OR l.id = ?' : ''})`);
-    params.push(`%${search}%`, `%${search}%`, `%${search}%`, ...(byId ? [Number(search)] : []));
+    // nameOnly: the AI assistant searches names and ids only, so it cannot test or rebuild hidden phone numbers.
+    if (options.nameOnly) {
+      where.push(`(l.name LIKE ?${byId ? ' OR l.id = ?' : ''})`);
+      params.push(`%${search}%`, ...(byId ? [Number(search)] : []));
+    } else {
+      where.push(`(l.name LIKE ? OR l.phone LIKE ? OR l.email LIKE ?${byId ? ' OR l.id = ?' : ''})`);
+      params.push(`%${search}%`, `%${search}%`, `%${search}%`, ...(byId ? [Number(search)] : []));
+    }
   }
   // Which leads: real enquiries (the Leads page), calling-list numbers (the Campaign leads page), or all (searches).
   const kind = text(q, 'kind');

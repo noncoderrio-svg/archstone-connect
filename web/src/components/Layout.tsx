@@ -1,6 +1,6 @@
 import {
   Check, Palette, Activity, AlarmClock, Award, BadgeCheck, Bell, Building2, CalendarCheck, CalendarDays, ChartColumn, FolderOpen, Handshake, Landmark, LayoutDashboard, LogOut, Megaphone, Menu, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, ReceiptIndianRupee, Route, Search, Settings, Sparkles, Sun, Users, UserCog, Wallet, WifiOff, X,
-  CalendarClock, Ellipsis, UserPlus, ArrowDown, ArrowUp, GripVertical, Pin, PinOff, ShieldAlert, ListChecks, Flame, ListOrdered,
+  CalendarClock, Ellipsis, UserPlus, ArrowDown, ArrowUp, GripVertical, Pin, PinOff, ShieldAlert, BrainCircuit, ListChecks, Flame, ListOrdered,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
@@ -52,6 +52,7 @@ const NAV: NavItem[] = [
   { to: '/calls', label: 'Calls', icon: <PhoneCall size={19} />, group: 'Admin', feature: 'calls', show: ({ can }) => can('calls.monitor') || can('recording.manage') },
   { to: '/team', label: 'Team', icon: <UserCog size={19} />, group: 'Admin', need: 'user.manage' },
   { to: '/workplace', label: 'Duty & Bulletin', icon: <CalendarClock size={19} />, group: 'Admin', show: ({ can, on }) => (on('duty') && can('duty.manage')) || (on('bulletin') && can('bulletin.manage')) },
+  { to: '/ai-center', label: 'AI Command Center', icon: <BrainCircuit size={19} />, group: 'Admin', need: 'settings.manage', feature: 'ai' },
   { to: '/security', label: 'Security alerts', icon: <ShieldAlert size={19} />, group: 'Admin', roles: ['admin'] },
   { to: '/settings', label: 'Settings', icon: <Settings size={19} />, group: 'Admin', need: 'settings.manage' },
 ];

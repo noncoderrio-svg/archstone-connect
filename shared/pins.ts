@@ -6,7 +6,7 @@ export const PIN_PATHS = [
   '/', '/dial', '/leads', '/campaign-leads', '/inbox', '/followups', '/performance',
   '/visits', '/calendar', '/projects', '/files', '/approvals', '/bookings', '/payments',
   '/routing', '/marketing', '/campaigns', '/partners', '/redevelopment',
-  '/reports', '/monitor', '/calls', '/team', '/workplace', '/security', '/queue', '/hot', '/settings',
+  '/reports', '/monitor', '/calls', '/team', '/workplace', '/security', '/ai-center', '/queue', '/hot', '/settings',
 ] as const;
 
 export const MAX_PINS = 8;

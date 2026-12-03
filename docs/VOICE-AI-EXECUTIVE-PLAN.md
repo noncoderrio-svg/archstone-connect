@@ -1,0 +1,145 @@
+# CRM Voice AI Executive — Stage 1: audit and plan
+
+Status: **plan approved (2026-12-03). Release A built and tested on branch `crm-ui-upgrade`; not live yet: it adds four new tables and waits for the owner's yes before deploy.** See section 10.
+Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
+
+---
+
+## 1. What the CRM already has (and the voice executive should reuse)
+
+| Area | What exists | Where |
+|---|---|---|
+| Claude | Official `@anthropic-ai/sdk` 1.12; default model `claude-opus-5-5`; typed error handling, refusal handling | `server/services/ai.ts:14`, `marketing/llm.ts:23`, `config.ts:50` |
+| Gemini | Raw `fetch` to Gemini; also used for speech-to-text of call recordings | `ai.ts:39`, `callAi.ts:264,340,397` |
+| Provider choice | Setting `ai_provider` = auto / claude / gemini, admin screen "Calls and AI" | `aiChoice.ts`, `admin.ts:674`, `Settings.tsx:961` |
+| Encrypted keys | AES-256-GCM; Claude and Gemini keys saved encrypted, never sent back to the screen | `secrets.ts:36-50`, `connections.ts:49-57,155,183` |
+| AI assistant | A floating assistant panel already exists (text only, one-shot answers, no tools) | `web/src/components/Assistant.tsx`, `control.ts:278` |
+| Other AI | Report Q&A, daily brief, message drafts, lead summary, marketing agents, call AI | `insights.ts:75,133`, `crm.ts:630,636` |
+| Permissions | `assertCan(user, action)`; role defaults + per-role + per-user overrides; feature switches | `auth.ts:31,173,178`, `shared/domain.ts:180,263` |
+| Lead visibility | `leadScope`, `visibleLead`, `workableLead`, `presentLead` (masks phones, strips KYC) | `services/core.ts:65-125` |
+| Lead protection | Hot / active-stage / open-task leads need a manager plus a reason to move (HTTP 428) | `protection.ts:15,23`, `crm.ts:378-399` |
+| Audit | `audit()` into `audit_log`, about 194 call sites, admin Audit page | `core.ts:11`, `admin.ts:869` |
+| Reports | `buildReport`, `managementView`, `agentPerformance`, `targetProgress`, `summaryLine` | `reports.ts:22,107,228`, `management.ts:205`, `performance.ts:50` |
+| Notifications | `notify`, `alertUser` (quiet hours, preferences), push, email, `sendReportTo` | `core.ts:47`, `alerts.ts:44`, `scheduler.ts:291` |
+| Background work | 10-second scheduler; `call_ai` job table with retries and a daily cost cap (good pattern) | `scheduler.ts:407-460`, `callAi.ts:99-111,967` |
+| Database | node:sqlite, 67+ tables, additive migrations on boot (`CREATE TABLE IF NOT EXISTS`, `addColumn`) | `server/db.ts:399` |
+
+## 2. What is missing
+
+1. **No tool calling.** Every AI call today is a single prompt with a fixed bundle of data. No tool registry, no confirmations.
+2. **No voice at all.** No microphone, speech-to-text or text-to-speech in the web app or the phone app.
+3. **No AI usage or cost tracking.** Token usage from Claude and Gemini is thrown away; no budgets except for call AI.
+4. **Conversation history lives in the browser** and is sent back by the browser, so it could be forged. Once the AI can change data, history must be kept on the server.
+5. **Most write rules live inside route handlers**, not in reusable services: reassign team limits, the protection override, who may set Hot, stage rules, follow-up creation, site visits, call-list distribution. If an AI tool called the database directly it would skip these rules. They must be moved into services that both the screens and the AI use.
+6. **No idempotency.** Saying a command twice could create two follow-ups or two site visits.
+7. **One permission (`ai.use`)** covers all AI; there are no per-tool AI permissions.
+
+## 3. Findings that need a decision or a fix before building
+
+| # | Finding | Proposal |
+|---|---|---|
+| D1 | **Phone app and the microphone.** The CRM Android app has no `RECORD_AUDIO` permission, and the call module documents promise "the app never records". Voice commands in the app need the microphone. | Voice works first **in the browser** (desktop Chrome/Edge, phone Chrome), no app change. For the app: add microphone access **only while the user holds the mic button**, update the documents to say "the app records only spoken commands, never calls", new APK. Needs your yes. |
+| D2 | **Speech-to-text and text-to-speech provider.** Claude does not do speech. | STT: Gemini on the server (key already set up; works on every device including the app). TTS: the device's own voices first (free, has Indian English and Hindi on most phones), with a server voice provider as a later option you can switch on in the Command Center. |
+| D3 | **Which model.** | Claude Opus 5.5 (`claude-opus-5-5`, $4 / $20 per million tokens) as the main brain, at low effort for simple questions and higher effort for multi-step plans. You asked for cheaper models for simple commands: the Command Center gets a "fast model" setting (e.g. Claude Haiku 5.5, $0.10 / $0.50) used only if you switch it on. Gemini stays as the backup provider. Rough cost with caching: **about ₹2–4 per spoken command on Opus 5.5** (estimate, to be measured in Release A). |
+| D4 | **Where the AI loop runs.** | In the CRM server itself (a loop over the Claude Messages API, with the same loop for Gemini). Tools then run inside the CRM, with the speaker's own login and permissions. Anthropic's hosted agent service was considered and not chosen, because the tools must run against the CRM database and you also want Gemini as a fallback. |
+| D5 | **Roles.** The brief names Super Admin, Sales Manager, Team Leader, Sales Executive. | Use the CRM's existing roles (admin, site_head, sourcing_manager, closing_manager, payment_followup, telecaller) and the existing team hierarchy. No new roles. |
+| D6 | **HRM and money.** HRM is a separate app (orbit-hr); payments are financial. | Out of scope for now: the AI gets no HRM tools, cannot record or move payments, cannot delete anything, cannot change permissions. Bookings only as a *request for approval*, as today. |
+| D7 | **Wake word ("Hey CRM").** | Not possible reliably in a normal browser tab or in the background. Offer push-to-talk and continuous conversation; wake word only "while the CRM is open on screen", opt-in, later. |
+| D8 | **Database changes on the live server.** | New `ai_*` tables are additive (nothing existing changes). Each release that adds tables will ask for your yes before it goes live, as you asked. |
+
+Small fixes to do along the way: escape `</data>` in AI prompts (a customer message can currently break out of its data block); record AI actions under the real user, not "system"; one meaning of "today / this week" (India calendar) for every spoken number.
+
+## 4. Design in one page
+
+```
+ Mic (push-to-talk / continuous)            Command Center (admin)
+   │ audio                                     providers · keys (encrypted) · voice
+   ▼                                           tool switches per role · custom commands
+ /api/ai/voice/transcribe ── STT adapter       limits & budget · audit · retention
+   │ text                                                │
+   ▼                                                     ▼
+ /api/ai/converse ──► Orchestrator (server) ──► Provider adapter (Claude ⇄ Gemini, fallback)
+                          │   loop: model asks for a tool
+                          ▼
+                     Tool registry (fixed list in code, admin can only switch tools off)
+                          │ for every call:
+                          │  1 tool enabled + role allowed (Command Center)
+                          │  2 assertCan(user, permission) + feature switch
+                          │  3 zod-validate arguments; leadScope / visibleLead / protection
+                          │  4 READ → run now · WRITE → "pending action" card, wait for Yes
+                          │  5 run the same service the screens use, in a transaction
+                          │  6 audit + usage + cost record
+                          ▼
+                     Existing CRM services (leads, routing, call lists, reports, notify)
+   reply text ──► TTS (device voice / server voice) ──► orb speaks + data shown on screen
+```
+
+Rules that never bend: the model never writes SQL, never sees API keys, never gets a tool that is not in the code's list, never acts as anyone but the logged-in user, and a write only happens after a clear "Yes" on a confirmation card that names the exact records. If the CRM action fails, the assistant says so.
+
+## 5. New database tables (additive only)
+
+| Table | Purpose |
+|---|---|
+| `ai_conversations`, `ai_messages` | Server-side history per user and session (replaces browser history); retention setting |
+| `ai_tool_calls` | Every tool call: user, tool, arguments (sensitive fields trimmed), permission result, status, duration, error |
+| `ai_pending_actions` | Write actions waiting for Yes / No: exact record ids, summary, expiry, idempotency key, who approved |
+| `ai_usage` | Tokens in/out, cache reads, audio seconds, provider, model, estimated cost — per user per call |
+| `ai_commands` | Admin custom commands: trigger phrases, allowed roles, allowed tools, steps, confirmation rule, output format, published or draft |
+| `ai_jobs` | Long tasks (reports, big distributions): status, step, progress, result, cancel flag — modelled on `call_ai` |
+
+Settings (not tables): `ai_voice` (name, personality, language, voice, speed, modes, timeouts), `ai_limits` (daily / monthly / per-user budget, max tool calls, max steps), `ai_tools` (on/off and roles per tool). Keys stay in the existing encrypted connections store.
+
+## 6. Tools, first set
+
+Read (run at once): search_leads, get_lead_details, get_hot_leads, get_unassigned_leads, get_followups (overdue / today), get_lead_history, list_campaigns (call lists and ad campaigns, kept apart), get_campaign_performance, get_employee_performance, get_team_performance, get_available_telecallers, list_projects, get_project_performance (incl. inventory), get_site_visits, get_bookings, report_summary (day / week / month / source / conversion).
+
+Write (confirmation card): create_followup, update_lead_temperature (manager rules kept), update_lead_stage (Booked stays blocked), assign / reassign lead (team limits; protected leads need a manager and a reason), distribute_unassigned (preview first), distribute_call_list_batch (preview first), notify_employee / notify_manager, send_report (preview first).
+
+High-risk (confirmation + typed count, or admin approval when the speaker is not an admin): any action on more than 25 leads, any reassignment of protected leads, campaign-wide changes.
+
+Never offered: deleting data, payments, permission changes, HRM data, exporting phone numbers.
+
+## 7. Delivery plan (the brief's 11 stages, grouped into 5 releases)
+
+Each release is built, tested (old and new tests), reviewed, and shown to you before it goes live; releases that add tables ask for your yes first.
+
+| Release | Brief stages | What you get | Main work |
+|---|---|---|---|
+| **A. Brain and controls** | 2, 4, 5, 10 (part) | The existing assistant becomes an AI that looks things up live with read tools; AI Command Center page (providers, keys, model, limits, tool switches); usage and cost tracking | Provider adapter (Claude + Gemini, fallback), orchestrator loop with prompt caching, read-tool registry, server-side history, `ai_usage`, budgets |
+| **B. Voice** | 3 | Mic button and voice orb (listening / thinking / speaking states), push-to-talk and continuous mode, speaks answers, stop / mute / cancel, English + Hindi + Marathi, shows data on screen | STT endpoint (Gemini), device TTS, audio unlock, phone layout; app microphone if D1 is approved (new APK) |
+| **C. Safe actions** | 6, 7 | Assign, reassign, follow-ups, temperature, stage, distribution, notifications — each with a confirmation card; manager approval for high-risk | Move route rules into shared services (screens use them too), `ai_pending_actions`, idempotency, protection and team limits enforced |
+| **D. Custom commands and workflows** | 8 | Admin builds "Good morning CRM", "Start CP recovery" etc. from approved tools, tests before publishing; long jobs with progress and cancel | `ai_commands`, `ai_jobs`, step runner that re-checks every step |
+| **E. Audit, cost, polish** | 9, 10, 11 | AI audit center (conversations, tool calls, failures, approvals, cost per user / day / month, export, retention), spoken alerts (opt-in, no customer details on shared screens), full test matrix, security review | Dashboards, retention job, voice notifications, the 20 test scenarios from the brief |
+
+## 8. Testing approach
+
+Every release adds automated tests (the CRM has 541 today) covering: permissions per role (a telecaller cannot reach another person's leads or any admin tool), tools switched off mid-session, confirmations (unclear reply ≠ Yes, cancel, expiry, duplicate submit), failure honesty (a failed CRM action is reported as failed), provider down → fallback or clear message, budget reached, prompt injection through lead notes. The AI provider is replaced by a scripted fake in tests, so tests cost nothing and are repeatable. Voice is checked by hand on desktop Chrome and an Android phone.
+
+## 9. Decisions needed from you
+
+1. Approve this plan and the order of releases (start with Release A).
+2. D1: phone-app microphone for spoken commands only (can be decided before Release B).
+3. D3: Opus 5.5 as the main model, with an optional cheaper "fast model" switch.
+
+## 10. Release A: what was built (2026-12-03)
+
+**Server**
+- `server/services/aiExec/providers.ts`: one interface for Claude and Gemini. Claude uses prompt caching (system prompt, tool list, latest question) and Anthropic's server-side fallback (`server-side-fallback-2026-07-01`, `fallbacks: 'default'`), which only covers policy declines. Gemini gets plain schemas. Key, credit, overload and timeout errors hand over to the other AI when backup is allowed. A bad request is reported, never retried elsewhere.
+- `server/services/aiExec/tools.ts`: 12 fixed read-only tools (search_leads, get_lead_details, get_lead_history, get_hot_leads, get_followups, get_site_visits, get_bookings, list_projects, list_call_lists, report_summary, get_team_performance, get_my_targets). Each runs as the asking employee with the CRM's own lead scope, feature switches and permissions. Arguments are checked with zod. The AI cannot add tools and has no SQL, shell or URL access.
+- `server/services/aiExec/scrub.ts`: phone numbers, emails, PAN and Aadhaar are removed from everything sent to the AI, including notes, lead names and the employee's own question. Stored UTC times are sent as India time.
+- `server/services/aiExec/orchestrator.ts`: the tool loop, with a look-up limit per question, budgets checked before every AI call, history kept on the server (last 40 turns, old look-up results not re-sent), one lock per conversation, and honest endings (cut short, declined, look-up limit reached).
+- `server/services/aiExec/settings.ts`: AI Command Center settings, prices and cost estimates. A damaged saved value falls back field by field. A tool switch that cannot be read stays off.
+- `server/routes/aiExec.ts`: `POST /api/ai/converse` (12 questions a minute per person), `GET /api/ai/conversations[/:id]` (own chats only), `GET/PUT /api/ai/exec/settings` and `GET /api/ai/exec/usage` (settings.manage only).
+- `server/services/filters.ts`: a name-or-id-only search mode, so the AI cannot find a lead by phone or email.
+
+**Screens**
+- AI Command Center (`/ai-center`, admins with settings.manage): key status, which AI and model, fallback, effort, limits, budgets, extra instructions, retention, tool switches per role, prices and usage. The page shows key status only; keys stay in Settings → Integrations, encrypted.
+- The assistant panel now uses the server: past chats, new chat, and a list of what it looked up.
+
+**Database (additive only):** `ai_conversations`, `ai_messages`, `ai_tool_calls`, `ai_usage`, with indexes. No existing table is changed. Settings live in the existing `settings` table under `ai_exec`.
+
+**Tests:** `tests/ai-exec.test.ts`, 26 tests with a scripted AI (no real AI is called). The full suite passes: 567 tests.
+
+**Not yet proven:** a real conversation with a live Claude or Gemini key. The request formats are checked against the APIs' shapes in tests, but the first live question is the real check.
+
+**To switch it on after deploy:** add a Claude or Gemini key in Settings → Integrations (Claude preferred). Then open AI Command Center, check the model, and set daily and monthly budgets.

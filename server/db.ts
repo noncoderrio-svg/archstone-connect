@@ -1068,6 +1068,58 @@ CREATE INDEX IF NOT EXISTS idx_activity_flags_open ON activity_flags(reviewed_at
 CREATE INDEX IF NOT EXISTS idx_audit_actor_action ON audit_log(actor_id, action, created_at);
 `);
 
+// ---------- AI executive (Release A): server-side conversations, tool calls and usage. Additive only. ----------
+db.exec(`
+CREATE TABLE IF NOT EXISTS ai_conversations (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  title TEXT NOT NULL DEFAULT '',
+  lead_id INTEGER,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_conversations_user ON ai_conversations(user_id, updated_at);
+CREATE TABLE IF NOT EXISTS ai_messages (
+  id INTEGER PRIMARY KEY,
+  conversation_id INTEGER NOT NULL REFERENCES ai_conversations(id) ON DELETE CASCADE,
+  role TEXT NOT NULL,
+  content TEXT NOT NULL,
+  provider TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_messages_conversation ON ai_messages(conversation_id, id);
+CREATE TABLE IF NOT EXISTS ai_tool_calls (
+  id INTEGER PRIMARY KEY,
+  conversation_id INTEGER REFERENCES ai_conversations(id) ON DELETE SET NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  tool TEXT NOT NULL,
+  args TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL,
+  error TEXT NOT NULL DEFAULT '',
+  result_rows INTEGER,
+  duration_ms INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_tool_calls_user ON ai_tool_calls(user_id, created_at);
+CREATE TABLE IF NOT EXISTS ai_usage (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER REFERENCES users(id),
+  conversation_id INTEGER,
+  purpose TEXT NOT NULL DEFAULT 'converse',
+  provider TEXT NOT NULL,
+  model TEXT NOT NULL,
+  input_tokens INTEGER NOT NULL DEFAULT 0,
+  output_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_read_tokens INTEGER NOT NULL DEFAULT 0,
+  cache_write_tokens INTEGER NOT NULL DEFAULT 0,
+  cost_usd REAL NOT NULL DEFAULT 0,
+  ok INTEGER NOT NULL DEFAULT 1,
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_day ON ai_usage(created_at);
+CREATE INDEX IF NOT EXISTS idx_ai_usage_user ON ai_usage(user_id, created_at);
+`);
+
 type Row = Record<string, any>;
 type Params = SQLInputValue[];
 

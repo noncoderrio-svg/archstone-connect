@@ -21,6 +21,7 @@ import { callSync, publicRecordingStream, recordings } from './routes/callSync.t
 import { callAppSignInPage, callMonitor } from './routes/callMonitor.ts';
 import { callDelete } from './routes/callDelete.ts';
 import { callAi } from './routes/callAi.ts';
+import { aiExec } from './routes/aiExec.ts';
 import { marketing } from './routes/marketing.ts';
 import { insights } from './routes/insights.ts';
 import { messaging } from './routes/messaging.ts';
@@ -101,7 +102,7 @@ export function createApp() {
   app.use('/api', rateLimit(600), publicRecordingStream);
   app.use('/public', rateLimit(600), publicMedia, publicBuyer);
   // featureGate: a part switched off in Settings → Features answers 404 here, before any of its routes.
-  app.use('/api', requireAuth, featureGate, erase, admin, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, scoring, sales, messaging, workplace, mobileApp, sounds, marketing, recordings, callMonitor, callDelete, callAi);
+  app.use('/api', requireAuth, featureGate, erase, admin, aiExec, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, scoring, sales, messaging, workplace, mobileApp, sounds, marketing, recordings, callMonitor, callDelete, callAi);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found.')));
 
   const dist = resolve('dist');

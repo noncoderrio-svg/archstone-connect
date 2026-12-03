@@ -1,0 +1,119 @@
+// AI Command Center settings: which AI, which model, limits, budgets, prices and tool switches.
+// Keys are not here: they stay encrypted in Settings → Connections (connections.ts) and never reach a browser.
+import { z } from 'zod';
+import { ROLES } from '../../../shared/domain.ts';
+import { getSetting, setSetting } from '../../db.ts';
+
+export const EFFORTS = ['low', 'medium', 'high'] as const;
+
+const price = z.object({
+  input: z.number().min(0).max(1000),
+  output: z.number().min(0).max(1000),
+  cache_read: z.number().min(0).max(1000),
+  cache_write: z.number().min(0).max(1000),
+});
+export type Price = z.infer<typeof price>;
+
+export const execSettingsSchema = z.object({
+  /** The main AI. 'auto' follows the existing "Which AI" switch in Settings → Calls and AI. */
+  provider: z.enum(['auto', 'claude', 'gemini']),
+  /** Try the other AI when the main one is down or refuses the key. */
+  fallback: z.boolean(),
+  claude_model: z.string().regex(/^[\w.-]*$/).max(60),
+  /** A cheaper Claude model for short look-ups. Empty: always the main model. */
+  fast_model: z.string().regex(/^[\w.-]*$/).max(60),
+  effort: z.enum(EFFORTS),
+  instructions: z.string().max(4000),
+  max_tool_calls: z.number().int().min(1).max(20),
+  max_output_tokens: z.number().int().min(512).max(16000),
+  /** Spending limits in US dollars. 0 means no limit. */
+  daily_budget_usd: z.number().min(0).max(100000),
+  monthly_budget_usd: z.number().min(0).max(1000000),
+  user_daily_budget_usd: z.number().min(0).max(100000),
+  /** How long conversations are kept, in days. */
+  retention_days: z.number().int().min(1).max(3650),
+  prices: z.record(z.string().regex(/^[\w.-]+$/).max(60), price),
+  /** Per tool: switched off, and the roles allowed to use it (empty: every role that has the CRM permission). */
+  tools: z.record(z.string().regex(/^[a-z_]+$/).max(60), z.object({ enabled: z.boolean(), roles: z.array(z.enum(ROLES)) })),
+});
+export type ExecSettings = z.infer<typeof execSettingsSchema>;
+
+/** Starting prices in US dollars per million tokens. Estimates: an admin can correct them in the Command Center. */
+export const DEFAULT_PRICES: Record<string, Price> = {
+  'claude-opus-5-5': { input: 4, output: 20, cache_read: 0.4, cache_write: 5 },
+  'claude-sonnet-5-5': { input: 2, output: 10, cache_read: 0.2, cache_write: 2.5 },
+  'claude-haiku-5-5': { input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125 },
+  'gemini-3.8-flash': { input: 0.3, output: 2.5, cache_read: 0.03, cache_write: 0 },
+};
+
+export const DEFAULT_EXEC: ExecSettings = {
+  provider: 'auto',
+  fallback: true,
+  claude_model: '',
+  fast_model: '',
+  effort: 'medium',
+  instructions: '',
+  max_tool_calls: 8,
+  max_output_tokens: 4096,
+  daily_budget_usd: 0,
+  monthly_budget_usd: 0,
+  user_daily_budget_usd: 0,
+  retention_days: 180,
+  prices: DEFAULT_PRICES,
+  tools: {},
+};
+
+const toolSwitch = z.object({ enabled: z.boolean(), roles: z.array(z.string()) });
+
+/**
+ * Read field by field, so one bad value never wipes the rest. Tool switches are read closed: a switch that cannot be
+ * read keeps the tool off, and roles no longer known are dropped (an empty list would mean "every role").
+ */
+export function execSettings(): ExecSettings {
+  const saved = getSetting<Record<string, unknown>>('ai_exec', {}) ?? {};
+  const shape = execSettingsSchema.shape;
+  const out: Record<string, unknown> = { ...DEFAULT_EXEC };
+  for (const key of Object.keys(shape) as (keyof ExecSettings)[]) {
+    if (key === 'prices' || key === 'tools' || saved[key] === undefined) continue;
+    const r = shape[key].safeParse(saved[key]);
+    if (r.success) out[key] = r.data;
+  }
+  const prices: Record<string, Price> = { ...DEFAULT_PRICES };
+  for (const [model, p] of Object.entries((saved.prices as Record<string, unknown>) ?? {})) {
+    const r = price.safeParse(p);
+    if (r.success && /^[\w.-]+$/.test(model)) prices[model] = r.data;
+  }
+  out.prices = prices;
+  const tools: ExecSettings['tools'] = {};
+  for (const [name, sw] of Object.entries((saved.tools as Record<string, unknown>) ?? {})) {
+    if (!/^[a-z_]+$/.test(name)) continue;
+    const r = toolSwitch.safeParse(sw);
+    if (!r.success) { tools[name] = { enabled: false, roles: [] }; continue; }
+    const roles = r.data.roles.filter((x): x is (typeof ROLES)[number] => (ROLES as readonly string[]).includes(x));
+    // Every listed role is gone: keep it closed rather than open it to everyone.
+    tools[name] = { enabled: r.data.enabled && !(r.data.roles.length && !roles.length), roles };
+  }
+  out.tools = tools;
+  return out as ExecSettings;
+}
+
+export function saveExecSettings(next: ExecSettings) {
+  setSetting('ai_exec', execSettingsSchema.parse(next));
+}
+
+export const priceOf = (model: string, prices: Record<string, Price>) =>
+  prices[model] ?? Object.entries(prices).sort((a, b) => b[0].length - a[0].length).find(([k]) => model.startsWith(k))?.[1];
+
+/**
+ * Estimated cost of one AI call, in US dollars. A model with no price is costed at the dearest price in the table,
+ * so it still counts towards budgets.
+ */
+export function costOf(model: string, u: { input: number; output: number; cacheRead: number; cacheWrite: number }, prices = execSettings().prices) {
+  const own = priceOf(model, prices);
+  const all = Object.values(prices);
+  const p = own ?? (all.length ? {
+    input: Math.max(...all.map((x) => x.input)), output: Math.max(...all.map((x) => x.output)),
+    cache_read: Math.max(...all.map((x) => x.cache_read)), cache_write: Math.max(...all.map((x) => x.cache_write)),
+  } : { input: 0, output: 0, cache_read: 0, cache_write: 0 });
+  return (u.input * p.input + u.output * p.output + u.cacheRead * p.cache_read + u.cacheWrite * p.cache_write) / 1_000_000;
+}
