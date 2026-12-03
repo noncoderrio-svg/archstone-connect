@@ -6,8 +6,9 @@ import { config } from '../../config.ts';
 import { all, get, run, tx } from '../../db.ts';
 import { aiChoice } from '../aiChoice.ts';
 import { visibleLead } from '../core.ts';
-import { ProviderError, providerFor, type ModelReply, type ProviderName, type ToolCall, type ToolResult, type Turn } from './providers.ts';
-import { costOf, execSettings, type ExecSettings } from './settings.ts';
+import type { VoiceLang } from '../../../shared/voiceText.ts';
+import { ProviderError, providerFor, withSignal, type ModelReply, type ProviderName, type ToolCall, type ToolResult, type Turn } from './providers.ts';
+import { costOf, execSettings, voiceSettings, type ExecSettings } from './settings.ts';
 import { forAi, hideDetails } from './scrub.ts';
 import { TOOLS, toolAllowed, toolByName, toolSpec } from './tools.ts';
 
@@ -30,7 +31,14 @@ How you work:
 - Reply in the language the employee writes in (English, Hindi or Marathi). Be short and clear: a direct answer first, then a few bullet points if useful. No tables wider than 4 columns.
 - If a question is unclear, ask one short question back instead of guessing.`;
 
-export interface ConverseInput { conversation_id?: number; message: string; lead_id?: number }
+export interface ConverseInput {
+  conversation_id?: number;
+  message: string;
+  lead_id?: number;
+  /** Asked by voice: the answer starts with a short spoken part, in `lang`. */
+  voice?: boolean;
+  lang?: VoiceLang;
+}
 export interface ConverseResult {
   conversation_id: number;
   text: string;
@@ -51,18 +59,19 @@ export function budgetState(s: ExecSettings, userId: number) {
   return { today: spent(IST_DAY), month: spent(IST_MONTH), user_today: spent(IST_DAY, userId) };
 }
 
-function assertBudget(s: ExecSettings, userId: number) {
+export function assertBudget(s: ExecSettings, userId: number) {
   const b = budgetState(s, userId);
   if (s.daily_budget_usd > 0 && b.today >= s.daily_budget_usd) throw new HttpError(429, "Today's AI budget is used up. An admin can raise it in the AI Command Center.");
   if (s.monthly_budget_usd > 0 && b.month >= s.monthly_budget_usd) throw new HttpError(429, "This month's AI budget is used up. An admin can raise it in the AI Command Center.");
   if (s.user_daily_budget_usd > 0 && b.user_today >= s.user_daily_budget_usd) throw new HttpError(429, 'You have reached your AI limit for today.');
 }
 
-function recordUsage(userId: number, conversationId: number | null, reply: Pick<ModelReply, 'provider' | 'model' | 'usage'>, ok = true) {
+/** Costs one AI call and stores it. `input_tokens` holds text and audio input together. */
+export function recordUsage(userId: number, conversationId: number | null, reply: Pick<ModelReply, 'provider' | 'model' | 'usage'>, ok = true, purpose = 'converse') {
   const cost = costOf(reply.model, reply.usage);
   run(
     'INSERT INTO ai_usage(user_id, conversation_id, purpose, provider, model, input_tokens, output_tokens, cache_read_tokens, cache_write_tokens, cost_usd, ok) VALUES(?,?,?,?,?,?,?,?,?,?,?)',
-    userId, conversationId, 'converse', reply.provider, reply.model, reply.usage.input, reply.usage.output, reply.usage.cacheRead, reply.usage.cacheWrite, cost, ok ? 1 : 0,
+    userId, conversationId, purpose.slice(0, 40), reply.provider, reply.model, reply.usage.input + (reply.usage.audioInput ?? 0), reply.usage.output, reply.usage.cacheRead, reply.usage.cacheWrite, cost, ok ? 1 : 0,
   );
   return cost;
 }
@@ -153,13 +162,33 @@ export function runTool(user: SessionUser, call: ToolCall, s: ExecSettings, conv
   return { id: call.id, name: call.name, content, isError: status !== 'ok', ok: status === 'ok' };
 }
 
+const LANGUAGE_NAMES: Record<VoiceLang, string> = { en: 'English', hi: 'Hindi', mr: 'Marathi' };
+
+/**
+ * The extra note on a spoken question. It goes in the person's turn, never in the system prompt (that stays the same
+ * for every question, so it is read from the prompt cache).
+ */
+export function voiceNote(lang?: VoiceLang): string {
+  const v = voiceSettings();
+  const chosen: VoiceLang = lang && Object.hasOwn(LANGUAGE_NAMES, lang) ? lang : v.default_language;
+  let note = ` Spoken question. Reply in ${LANGUAGE_NAMES[chosen]}. Begin with one or two short sentences that answer directly and read well aloud (no ids, lists, symbols or abbreviations in them); put details or lists after.`;
+  // Brackets would end the note early: the admin's own are dropped, and hidden-detail markers use round ones.
+  const style = hideDetails(v.personality.replace(/[[\]\r\n]+/g, ' ')).replace(/\[([^\]]*)\]/g, '($1)').replace(/[[\]]/g, ' ')
+    .replace(/\s+/g, ' ').trim().slice(0, 500);
+  if (style) note += ` Speaking style: ${style}`;
+  return note;
+}
+
+const cancelled = () => new HttpError(499, 'Cancelled.');
+
 const istNow = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 16).replace('T', ' ');
 
 // ---------- The loop ----------
 /** One question at a time per conversation, so two answers never interleave in its history. */
 const busy = new Set<number>();
 
-export async function converse(user: SessionUser, input: ConverseInput): Promise<ConverseResult> {
+export async function converse(user: SessionUser, input: ConverseInput, signal?: AbortSignal): Promise<ConverseResult> {
+  if (signal?.aborted) throw cancelled();
   const s = execSettings();
   const order = providerOrder(s);
   if (!order.length) throw new HttpError(503, 'No AI is connected yet. An admin can add a Claude or Gemini key in Settings → Integrations.');
@@ -184,7 +213,7 @@ export async function converse(user: SessionUser, input: ConverseInput): Promise
   if (busy.has(cid)) throw new HttpError(409, 'Still answering your previous question in this conversation.');
   busy.add(cid);
   try {
-    return await answer(user, input, s, order, cid, history, leadNote);
+    return await answer(user, input, s, order, cid, history, leadNote, signal);
   } catch (e) {
     // A first question that failed leaves no empty conversation behind; its cost and tool logs stay.
     if (isNew) {
@@ -198,12 +227,13 @@ export async function converse(user: SessionUser, input: ConverseInput): Promise
   }
 }
 
-async function answer(user: SessionUser, input: ConverseInput, s: ExecSettings, order: ProviderName[], conversationId: number, history: Turn[], leadNote: string): Promise<ConverseResult> {
+async function answer(user: SessionUser, input: ConverseInput, s: ExecSettings, order: ProviderName[], conversationId: number, history: Turn[], leadNote: string, signal?: AbortSignal): Promise<ConverseResult> {
   const fresh: Stored[] = [];
   const turns = [...history];
   const add = (turn: Turn, display?: string) => { turns.push(turn); fresh.push({ turn, ...(display !== undefined ? { display } : {}) }); };
   // The person sees their own words; the AI gets them with contact and ID numbers hidden.
-  add({ role: 'user', text: `[${istNow()} IST. Employee: ${user.name}, ${ROLE_LABELS[user.role as Role] ?? user.role}.${leadNote}]\n${hideDetails(input.message)}` }, input.message);
+  const spoken = input.voice ? voiceNote(input.lang) : '';
+  add({ role: 'user', text: `[${istNow()} IST. Employee: ${user.name}, ${ROLE_LABELS[user.role as Role] ?? user.role}.${leadNote}${spoken}]\n${hideDetails(input.message)}` }, input.message);
 
   // With nothing allowed, the full list is still described (each call is refused), because a history that
   // holds earlier tool calls cannot be sent with no tools at all.
@@ -217,12 +247,15 @@ async function answer(user: SessionUser, input: ConverseInput, s: ExecSettings, 
   let reply: ModelReply | null = null;
 
   for (let step = 0; step < s.max_tool_calls + 2; step++) {
+    // A cancelled question stops before the next AI call, and never moves on to the other AI.
+    if (signal?.aborted) throw cancelled();
     if (step > 0) assertBudget(s, user.id);
     const name = order[providerIndex];
     const model = name === 'claude' ? claudeModelFor(s, input.message) : config.gemini.model;
     try {
-      reply = await providerFor(name).call({ system, tools, turns, model, effort: s.effort, maxTokens: s.max_output_tokens });
+      reply = await providerFor(name).call(withSignal({ system, tools, turns, model, effort: s.effort, maxTokens: s.max_output_tokens }, signal));
     } catch (e) {
+      if (signal?.aborted || (e instanceof ProviderError && e.status === 499)) throw cancelled();
       const err = e instanceof ProviderError ? e : new ProviderError('The AI had a problem answering.', true);
       if (err.fallback && providerIndex + 1 < order.length) { providerIndex++; step--; continue; }
       throw new HttpError(err.status, err.message);
@@ -255,6 +288,9 @@ async function answer(user: SessionUser, input: ConverseInput, s: ExecSettings, 
   else if (reply?.stop === 'max_tokens') text = `${text}\n\n(The answer was cut short.)`;
   else if (unanswered || reply?.stop === 'tool') text = `${text.trim() ? `${text.trim()}\n\n` : ''}(I needed more look-ups than allowed for one question, so this is not a full answer. Try asking something narrower.)`;
   if (!text.trim()) text = 'I could not produce an answer. Please try again.';
+
+  // Cancelled while the last answer was on its way: nothing is saved (its cost stays recorded).
+  if (signal?.aborted) throw cancelled();
 
   const finalText = text;
   const lastAssistant = [...fresh].reverse().find((m) => m.turn.role === 'assistant');

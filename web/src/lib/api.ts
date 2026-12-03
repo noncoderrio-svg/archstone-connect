@@ -6,21 +6,38 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(`/api${path}`, {
+const cancelled = () => new ApiError(0, 'Cancelled.');
+
+/** Sends a request; a request stopped with its AbortSignal rejects with ApiError(0, 'Cancelled.'). */
+async function send<T>(path: string, init: RequestInit, failure: string): Promise<T> {
+  const signal = init.signal ?? undefined;
+  if (signal?.aborted) throw cancelled();
+  let res: Response;
+  try {
+    res = await fetch(`/api${path}`, { credentials: 'same-origin', ...init });
+  } catch (e) {
+    if (signal?.aborted || (e as Error)?.name === 'AbortError') throw cancelled();
+    throw e;
+  }
+  const data = await res.json().catch(() => ({}));
+  // Reading the body can be cut short by the abort too; never treat that as an empty success.
+  if (signal?.aborted) throw cancelled();
+  if (!res.ok) throw new ApiError(res.status, data.error ?? failure);
+  return data as T;
+}
+
+function request<T>(method: string, path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
+  return send<T>(path, {
     method,
-    credentials: 'same-origin',
     headers: body === undefined ? undefined : { 'Content-Type': 'application/json' },
     body: body === undefined ? undefined : JSON.stringify(body),
-  });
-  const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new ApiError(res.status, data.error ?? 'Something went wrong. Please try again.');
-  return data as T;
+    signal,
+  }, 'Something went wrong. Please try again.');
 }
 
 export const api = {
   get: <T = any>(path: string) => request<T>('GET', path),
-  post: <T = any>(path: string, body: unknown = {}) => request<T>('POST', path, body),
+  post: <T = any>(path: string, body: unknown = {}, signal?: AbortSignal) => request<T>('POST', path, body, signal),
   put: <T = any>(path: string, body: unknown) => request<T>('PUT', path, body),
   patch: <T = any>(path: string, body: unknown) => request<T>('PATCH', path, body),
   del: <T = any>(path: string) => request<T>('DELETE', path),
@@ -36,6 +53,14 @@ export const api = {
     if (!res.ok) throw new ApiError(res.status, data.error ?? 'The upload failed.');
     return data as T;
   },
+  /** Sends a recording as raw bytes, typed by the blob (for speech to text). */
+  sendAudio: <T = any>(path: string, blob: Blob, signal?: AbortSignal) =>
+    send<T>(path, {
+      method: 'POST',
+      headers: { 'Content-Type': blob.type || 'application/octet-stream' },
+      body: blob,
+      signal,
+    }, 'Something went wrong. Please try again.'),
 };
 
 /** Uploads with progress, because a large brochure can take minutes on a phone. */

@@ -2,6 +2,7 @@
 // Keys are not here: they stay encrypted in Settings → Connections (connections.ts) and never reach a browser.
 import { z } from 'zod';
 import { ROLES } from '../../../shared/domain.ts';
+import { VOICE_LANGS, type VoiceLang } from '../../../shared/voiceText.ts';
 import { getSetting, setSetting } from '../../db.ts';
 
 export const EFFORTS = ['low', 'medium', 'high'] as const;
@@ -11,6 +12,8 @@ const price = z.object({
   output: z.number().min(0).max(1000),
   cache_read: z.number().min(0).max(1000),
   cache_write: z.number().min(0).max(1000),
+  /** Spoken audio sent in (speech to text). Not set: charged at the input price. */
+  audio_input: z.number().min(0).max(1000).optional(),
 });
 export type Price = z.infer<typeof price>;
 
@@ -43,7 +46,7 @@ export const DEFAULT_PRICES: Record<string, Price> = {
   'claude-opus-5-5': { input: 4, output: 20, cache_read: 0.4, cache_write: 5 },
   'claude-sonnet-5-5': { input: 2, output: 10, cache_read: 0.2, cache_write: 2.5 },
   'claude-haiku-5-5': { input: 0.1, output: 0.5, cache_read: 0.01, cache_write: 0.125 },
-  'gemini-3.8-flash': { input: 0.3, output: 2.5, cache_read: 0.03, cache_write: 0 },
+  'gemini-3.8-flash': { input: 0.3, output: 2.5, cache_read: 0.03, cache_write: 0, audio_input: 1.0 },
 };
 
 export const DEFAULT_EXEC: ExecSettings = {
@@ -81,7 +84,8 @@ export function execSettings(): ExecSettings {
   const prices: Record<string, Price> = { ...DEFAULT_PRICES };
   for (const [model, p] of Object.entries((saved.prices as Record<string, unknown>) ?? {})) {
     const r = price.safeParse(p);
-    if (r.success && /^[\w.-]+$/.test(model)) prices[model] = r.data;
+    // Over the default for the same model, so a field saved before it existed (audio_input) keeps its default.
+    if (r.success && /^[\w.-]+$/.test(model)) prices[model] = { ...DEFAULT_PRICES[model], ...r.data };
   }
   out.prices = prices;
   const tools: ExecSettings['tools'] = {};
@@ -106,14 +110,84 @@ export const priceOf = (model: string, prices: Record<string, Price>) =>
 
 /**
  * Estimated cost of one AI call, in US dollars. A model with no price is costed at the dearest price in the table,
- * so it still counts towards budgets.
+ * so it still counts towards budgets. `audioInput` tokens are not part of `input`: they are charged at the audio price.
  */
-export function costOf(model: string, u: { input: number; output: number; cacheRead: number; cacheWrite: number }, prices = execSettings().prices) {
+export function costOf(model: string, u: { input: number; output: number; cacheRead: number; cacheWrite: number; audioInput?: number }, prices = execSettings().prices) {
   const own = priceOf(model, prices);
   const all = Object.values(prices);
-  const p = own ?? (all.length ? {
+  const p: Price = own ?? (all.length ? {
     input: Math.max(...all.map((x) => x.input)), output: Math.max(...all.map((x) => x.output)),
     cache_read: Math.max(...all.map((x) => x.cache_read)), cache_write: Math.max(...all.map((x) => x.cache_write)),
+    audio_input: Math.max(...all.map((x) => x.audio_input ?? x.input)),
   } : { input: 0, output: 0, cache_read: 0, cache_write: 0 });
-  return (u.input * p.input + u.output * p.output + u.cacheRead * p.cache_read + u.cacheWrite * p.cache_write) / 1_000_000;
+  const audio = (u.audioInput ?? 0) * (p.audio_input ?? p.input);
+  return (u.input * p.input + u.output * p.output + u.cacheRead * p.cache_read + u.cacheWrite * p.cache_write + audio) / 1_000_000;
+}
+
+// ---------- Voice (Release B) ----------
+const voiceLangs = z.array(z.enum(VOICE_LANGS)).min(1).max(VOICE_LANGS.length)
+  .refine((l) => new Set(l).size === l.length, 'Each language can be listed once.');
+
+export const voiceSettingsSchema = z.object({
+  enabled: z.boolean(),
+  assistant_name: z.string().trim().min(1).max(40),
+  welcome_message: z.string().trim().max(200),
+  /** Speaking style added to spoken questions. */
+  personality: z.string().trim().max(500),
+  stt_engine: z.enum(['gemini', 'browser']),
+  languages: voiceLangs,
+  default_language: z.enum(VOICE_LANGS),
+  mode: z.enum(['push', 'continuous']),
+  speak_replies: z.boolean(),
+  rate: z.number().min(0.7).max(1.3),
+  voice_hint: z.string().trim().max(60).regex(/^[\w .()-]*$/u, 'Use letters, numbers, spaces, dots, brackets or dashes in the voice name.'),
+  speak_names: z.boolean(),
+  silence_seconds: z.number().min(0.8).max(5),
+  max_clip_seconds: z.number().int().min(5).max(60),
+  continuous_idle_seconds: z.number().int().min(10).max(300),
+});
+export type VoiceSettings = z.infer<typeof voiceSettingsSchema>;
+
+export const DEFAULT_VOICE: VoiceSettings = {
+  enabled: true,
+  assistant_name: 'Archstone Assistant',
+  welcome_message: '',
+  personality: '',
+  stt_engine: 'gemini',
+  languages: ['en', 'hi', 'mr'],
+  default_language: 'en',
+  mode: 'push',
+  speak_replies: true,
+  rate: 1,
+  voice_hint: '',
+  speak_names: true,
+  silence_seconds: 1.5,
+  max_clip_seconds: 30,
+  continuous_idle_seconds: 60,
+};
+
+/** The default language must be one of the allowed ones; otherwise the first allowed language is used. */
+function withDefaultLanguage(s: VoiceSettings): VoiceSettings {
+  return s.languages.includes(s.default_language) ? s : { ...s, default_language: s.languages[0] as VoiceLang };
+}
+
+/** Read field by field, like execSettings: a damaged value falls back to its own default and the rest is kept. */
+export function voiceSettings(): VoiceSettings {
+  const saved = getSetting<Record<string, unknown>>('ai_voice', {}) ?? {};
+  const out: Record<string, unknown> = { ...DEFAULT_VOICE };
+  if (saved && typeof saved === 'object' && !Array.isArray(saved)) {
+    const shape = voiceSettingsSchema.shape;
+    for (const key of Object.keys(shape) as (keyof VoiceSettings)[]) {
+      if (saved[key] === undefined) continue;
+      const r = shape[key].safeParse(saved[key]);
+      if (r.success) out[key] = r.data;
+    }
+  }
+  return withDefaultLanguage(out as VoiceSettings);
+}
+
+export function saveVoiceSettings(next: VoiceSettings): VoiceSettings {
+  const clean = withDefaultLanguage(voiceSettingsSchema.parse(next));
+  setSetting('ai_voice', clean);
+  return clean;
 }

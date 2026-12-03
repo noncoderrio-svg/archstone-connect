@@ -1071,3 +1071,31 @@ html.page-hidden .sky-win, html.page-hidden .sky-crane, html.page-hidden .sky-gl
 .fv-spin { animation: fv-spin 0.8s linear infinite; }
 @keyframes fv-spin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .fv-spin { animation-duration: 2.4s; } }
+
+/* ---------- Voice orb (assistant). Transform and opacity only; --lvl is the mic level, 0..1, set from script. ---------- */
+.voice-orb { position: relative; display: grid; place-items: center; width: 5.5rem; height: 5.5rem; border-radius: 9999px; --lvl: 0; -webkit-tap-highlight-color: transparent; }
+.voice-orb:focus-visible { outline: 2px solid var(--brand); outline-offset: 4px; }
+.voice-orb[aria-disabled='true'] { cursor: default; }
+.voice-orb-core { position: relative; z-index: 1; display: grid; place-items: center; width: 4.5rem; height: 4.5rem; border-radius: 9999px; background: var(--brand-grad); color: #fff; box-shadow: var(--shadow-glow); transition: transform 90ms linear, opacity var(--dur-2) var(--motion-out); }
+.dark .voice-orb-core { color: #0f172a; }
+.voice-orb-ring { position: absolute; inset: 0; border-radius: 9999px; background: color-mix(in srgb, var(--brand) 22%, transparent); opacity: 0; }
+.voice-orb[data-state='idle'] .voice-orb-core { animation: orb-breathe 2.8s ease-in-out infinite alternate; }
+.voice-orb[data-state='listening'] .voice-orb-core { transform: scale(calc(1 + var(--lvl) * 0.28)); }
+.voice-orb[data-state='listening'] .voice-orb-ring { opacity: calc(0.35 + var(--lvl) * 0.65); transform: scale(calc(1 + var(--lvl) * 0.22)); transition: transform 90ms linear, opacity 90ms linear; }
+.voice-orb[data-state='processing'] .voice-orb-core { opacity: 0.85; animation: orb-think 1.1s ease-in-out infinite alternate; }
+.voice-orb[data-state='speaking'] .voice-orb-ring { animation: orb-wave 1.4s var(--motion-out) infinite; }
+.voice-orb[data-state='speaking'] .voice-orb-core { animation: orb-breathe 0.7s ease-in-out infinite alternate; }
+.voice-orb[data-state='failed'] .voice-orb-core { background: var(--danger-soft); color: var(--danger-ink); box-shadow: none; }
+@keyframes orb-breathe { from { transform: scale(0.96); } to { transform: scale(1.04); } }
+@keyframes orb-think { from { transform: scale(0.92); opacity: 0.7; } to { transform: scale(1); opacity: 1; } }
+@keyframes orb-wave { from { opacity: 0.7; transform: scale(0.9); } to { opacity: 0; transform: scale(1.35); } }
+/* Loops rest while the page is hidden. */
+html.page-hidden .voice-orb-core, html.page-hidden .voice-orb-ring { animation-play-state: paused; }
+/* The floating mic never covers the bar of actions for picked rows; on phones each page gets room below its last row. */
+body:has(.action-bar) .assistant-mic { display: none; }
+@media (max-width: 1023px) { body:has(.assistant-mic-phone) main::after { content: ''; display: block; height: 3.75rem; } }
+/* Less motion: no loops and no level scaling; the state still shows by icon, colour and the ring. */
+@media (prefers-reduced-motion: reduce) {
+  .voice-orb .voice-orb-core, .voice-orb .voice-orb-ring { animation: none !important; transform: none !important; }
+  .voice-orb[data-state='speaking'] .voice-orb-ring { opacity: 0.45; }
+}

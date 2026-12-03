@@ -59,7 +59,7 @@ export function createApp() {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(helmet({
-    contentSecurityPolicy: { directives: { 'upgrade-insecure-requests': null, 'img-src': ["'self'", 'data:', 'https:'] } },
+    contentSecurityPolicy: { directives: { 'upgrade-insecure-requests': null, 'img-src': ["'self'", 'data:', 'https:'], 'media-src': ["'self'", 'blob:', 'data:'] } },
   }));
   app.use('/api/dialer/lists', express.json({ limit: '20mb' })); // calling-list files of up to 20,000 rows
   app.use(

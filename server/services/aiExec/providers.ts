@@ -16,7 +16,8 @@ export type Turn =
   | { role: 'assistant'; text: string; calls: ToolCall[]; provider: ProviderName; raw: unknown }
   | { role: 'tool'; results: ToolResult[] };
 
-export interface Usage { input: number; output: number; cacheRead: number; cacheWrite: number }
+/** Tokens used. `audioInput` (spoken audio sent in) is counted apart from `input` and priced on its own. */
+export interface Usage { input: number; output: number; cacheRead: number; cacheWrite: number; audioInput?: number }
 export interface ModelReply {
   provider: ProviderName;
   model: string;
@@ -34,7 +35,20 @@ export interface ModelRequest {
   model: string;
   effort: 'low' | 'medium' | 'high';
   maxTokens: number;
+  /** Cancels the call (the person pressed Stop or left). See withSignal: kept out of copies of the request. */
+  signal?: AbortSignal;
 }
+
+/**
+ * Adds a cancel signal to a request without making it an own enumerable field, so copies of the request
+ * (structuredClone, JSON) still work: an AbortSignal cannot be cloned.
+ */
+export function withSignal<T extends object>(req: T, signal?: AbortSignal): T & { signal?: AbortSignal } {
+  if (signal) Object.defineProperty(req, 'signal', { value: signal, enumerable: false, configurable: true });
+  return req;
+}
+
+const CANCELLED = () => new ProviderError('Cancelled.', false, 499);
 
 export interface Provider { name: ProviderName; ready: () => boolean; call: (req: ModelRequest) => Promise<ModelReply> }
 
@@ -100,8 +114,9 @@ export const claudeProvider: Provider = {
         tools,
         messages: claudeMessages(req.turns) as any,
         ...(supportsEffort(req.model) ? { output_config: { effort: req.effort } } : {}),
-      } as any);
+      } as any, req.signal ? { signal: req.signal } : undefined);
     } catch (e) {
+      if (req.signal?.aborted) throw CANCELLED();
       throw claudeError(e);
     }
     const { raw: content, after } = afterFallback(res.content ?? []);
@@ -130,6 +145,7 @@ export function afterFallback(content: Block[]): { raw: Block[]; after: Block[] 
 }
 
 function claudeError(e: unknown): ProviderError {
+  if (e instanceof Anthropic.APIUserAbortError || (e as Error)?.name === 'AbortError') return CANCELLED();
   if (e instanceof Anthropic.AuthenticationError) return new ProviderError('Claude refused the API key. Check it in Settings → Integrations.', true);
   if (e instanceof Anthropic.PermissionDeniedError) return new ProviderError('This Claude key may not use the chosen model.', true);
   if (e instanceof Anthropic.NotFoundError) return new ProviderError('Claude does not know the chosen model name. Check it in the AI Command Center.', true);
@@ -200,9 +216,10 @@ export const geminiProvider: Provider = {
           }) }] : undefined,
           generationConfig: { temperature: 0.3, maxOutputTokens: req.maxTokens },
         }),
-        signal: AbortSignal.timeout(TIMEOUT_MS),
+        signal: req.signal ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), req.signal]) : AbortSignal.timeout(TIMEOUT_MS),
       });
     } catch (e) {
+      if (req.signal?.aborted) throw CANCELLED();
       throw new ProviderError((e as Error).name === 'TimeoutError' ? 'Gemini took too long to answer.' : 'Could not reach Gemini.', true, 504);
     }
     if (!res.ok) {
@@ -220,7 +237,13 @@ export const geminiProvider: Provider = {
       if (status === 429) throw new ProviderError('Gemini is busy (rate limit). Try again in a minute.', true, 429);
       throw new ProviderError('Gemini had a problem answering.', true);
     }
-    const body: any = await res.json();
+    let body: any;
+    try {
+      body = await res.json();
+    } catch (e) {
+      if (req.signal?.aborted) throw CANCELLED();
+      throw new ProviderError('Gemini had a problem answering.', true);
+    }
     const cand = body.candidates?.[0];
     const parts: Block[] = cand?.content?.parts ?? [];
     const text = parts.filter((p) => typeof p.text === 'string' && !p.thought).map((p) => p.text).join('').trim();

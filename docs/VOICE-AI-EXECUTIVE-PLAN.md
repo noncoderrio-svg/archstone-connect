@@ -1,6 +1,6 @@
 # CRM Voice AI Executive — Stage 1: audit and plan
 
-Status: **plan approved (2026-12-03). Release A built and tested on branch `crm-ui-upgrade`; not live yet: it adds four new tables and waits for the owner's yes before deploy.** See section 10.
+Status: **Release A live (2026-12-03). Release B (voice) built and tested on branch `crm-ui-upgrade`, no database changes; waiting for the owner's go-ahead to go live.** See sections 10 and 11.
 Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
 
 ---
@@ -143,3 +143,42 @@ Every release adds automated tests (the CRM has 541 today) covering: permissions
 **Not yet proven:** a real conversation with a live Claude or Gemini key. The request formats are checked against the APIs' shapes in tests, but the first live question is the real check.
 
 **To switch it on after deploy:** add a Claude or Gemini key in Settings → Integrations (Claude preferred). Then open AI Command Center, check the model, and set daily and monthly budgets.
+
+## 11. Release B: voice (2026-12-03)
+
+**What it does**
+- A mic button in the assistant, plus a floating mic on every screen (desktop beside the assistant button, phones above the bottom bar; hidden while rows are selected). Tapping it opens the assistant straight into listening.
+- A voice orb with listening (follows the voice level), thinking, speaking and failed states, a status line, and Stop, mute, push-to-talk / continuous, and language (English, हिन्दी, मराठी) controls. Esc or Stop ends everything, including a question still being answered. Leaving the tab also ends listening.
+- Push-to-talk: one question per tap; it stops on its own after a short silence. Continuous: listens again after each answer until Stop or a quiet spell.
+- Answers are shown in full on screen as before. Only a short spoken summary is read aloud, with no ids, symbols or hidden markers ("The details are on screen."). Phone numbers are never read out. "Say customer names aloud" can be switched off, so that "lead 123" is said instead.
+- Unclear speech ("[inaudible]", silence, punctuation) is never sent as a question: the assistant says it did not catch that.
+- Typed questions also get a Stop button.
+
+**Speech to text:** Gemini on the server (default, needs the Gemini key, works on every browser and phone), or the browser's own speech (Chrome/Edge, free, audio handled by Google). If one fails, the next try uses the other where the device has it.
+- Server limits: 3 MB and about 64 kB per allowed second per clip; one clip at a time per person; 20 a minute; budgets checked first; Gemini's reply is capped.
+- Each clip is costed in AI usage as "Speech to text", with audio priced separately (default $1 per million audio tokens). A clip cut off by Stop or a timeout after sending is still counted at an estimate.
+
+**Text to speech:** the device's own voices (free). Marathi uses a Hindi voice when the device has no Marathi one. Without a voice for the language, answers are shown as text with a one-time notice.
+
+**AI Command Center → Voice:**
+- On/off, assistant name, welcome message, speaking style, speech-to-text engine, allowed and default languages, default mode, read answers aloud, say names aloud, speed, preferred device voice, end-of-speech silence, longest clip, continuous-mode quiet time.
+- "Test" buttons speak a sample on this device and name the voice used.
+- Usage now splits Answers and Speech to text, and prices have an "Audio in" column.
+
+**Not in this release:**
+- Voice inside the Archstone Android app. It needs microphone permission and a new app version: decision D1.
+- Wake word (D7).
+- Spoken alerts, which come in Release E.
+
+**Changes:**
+- New: `server/services/aiExec/voice.ts`, `shared/voiceText.ts`, `web/src/lib/voice.ts`, `tests/ai-voice.test.ts`, `tests/voice-text.test.ts`.
+- Changed: `server/services/aiExec/{settings,orchestrator,providers}.ts`, `server/routes/aiExec.ts`, `server/app.ts`, `web/src/lib/api.ts`, `web/src/components/Assistant.tsx`, `web/src/pages/AiCenter.tsx`, `web/src/styles.css`.
+- The security header now allows `media-src blob: data:`. This also fixes the preview of uploaded alert sounds on the live site.
+
+**Database:** no new tables or columns. Voice settings are one `ai_voice` row in the existing `settings` table, written only when an admin saves.
+
+**Tests:** 659 in the full suite, of which 657 pass. The 2 failures are in `tests/phone.test.ts`. They also fail on the code before this release, because they depend on the time of day (phone-alert quiet hours).
+
+**Checked in a browser** (sandbox, with a stand-in for speech and for the AI): mic buttons, the full spoken turn, the spoken summary, Hindi with no Hindi voice on the device, no-speech, Stop while thinking, and the Voice settings saving and reloading.
+
+**Not checked:** a real microphone (the test browser blocks it), real Gemini speech to text, or real phones. The first real use on Chrome and an Android phone is the real test.
