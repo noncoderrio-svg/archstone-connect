@@ -1,6 +1,6 @@
 # CRM Voice AI Executive — Stage 1: audit and plan
 
-Status: **Release A live (2026-12-03). Release B (voice) built and tested on branch `crm-ui-upgrade`, no database changes; waiting for the owner's go-ahead to go live.** See sections 10 and 11.
+Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Still open: D1 (phone-app microphone) and D3 (model); then Release C.** See sections 10 and 11.
 Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
 
 ---

@@ -76,6 +76,9 @@ before(async () => {
   base = `http://127.0.0.1:${(server.address() as { port: number }).port}`;
   cookie = await signIn('owner@test.local');
   adminId = (await call('GET', '/api/auth/me')).data.user.id;
+  // Quiet hours are on by default, so a run in the evening (IST) would mute every alert sound.
+  // Switch them off here; the quiet-hours test turns on its own window around the current hour.
+  db.setSetting('alert_rules', { ...db.getSetting('alert_rules', {}), quiet_enabled: false });
 });
 
 beforeEach(() => {
