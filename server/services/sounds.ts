@@ -55,6 +55,23 @@ export function soundConfigFor(userId: number) {
   };
 }
 
+/** Quiet hours may run past midnight, such as 9 pm to 8 am, in India time (the same rule as the browser). */
+export function quietNow(q: { active: boolean; start: number; end: number }, now = Date.now()) {
+  if (!q.active || q.start === q.end) return false;
+  const hour = new Date(now + 5.5 * 3600000).getUTCHours();
+  return q.start < q.end ? hour >= q.start && hour < q.end : hour >= q.start || hour < q.end;
+}
+
+/**
+ * The sound a phone alert should play for this person: their choice for this alert type (or the company's), or none
+ * when they switched sounds off or it is quiet hours. The Android app plays it; built-in sounds ship inside the app.
+ */
+export function phoneSoundFor(userId: number, type: SoundType) {
+  const s = soundConfigFor(userId);
+  const choice = !s.effective.enabled || quietNow(s.quiet) ? 'none' : s.effective.choices[type] ?? 'none';
+  return { sound: choice, volume: Math.max(0, Math.min(100, Math.round(s.effective.volume))) };
+}
+
 // ---------- Uploaded files ----------
 const folder = () => join(dataDir(), 'sounds');
 const text = (d: Buffer, from: number, to: number) => d.subarray(from, to).toString('latin1');

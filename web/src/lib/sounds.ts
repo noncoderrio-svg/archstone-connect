@@ -1,8 +1,9 @@
 // Notification sounds in the browser. Built-in sounds are made here with the Web Audio API (no files),
 // uploaded sounds are fetched once with the person's session and kept ready. At most one sound plays
 // every two seconds, the most important alert wins, and quiet hours are respected.
-import { SOUND_PRIORITY, SOUND_TYPES } from '../../../shared/sounds.ts';
+import { BUILTIN_NOTES, SOUND_PRIORITY, SOUND_TYPES } from '../../../shared/sounds.ts';
 import { api, liveUpdates } from './api.ts';
+import { inAndroidApp } from './device.ts';
 import { soundOn } from './alerts.ts';
 
 export interface SoundConfig {
@@ -17,19 +18,9 @@ export interface SoundConfig {
 }
 
 // ---------- The built-in sounds ----------
-interface Note { f: number; at: number; dur: number; to?: number; type?: OscillatorType; gain?: number; partials?: [number, number][] }
-
 // Short (under two seconds), soft attack, smooth fade. Sine and triangle waves only, so nothing is harsh.
-const SYNTH: Record<string, Note[]> = {
-  chime: [{ f: 784, at: 0, dur: 0.5, partials: [[2, 0.25]] }, { f: 1175, at: 0.14, dur: 0.7, partials: [[2, 0.2]] }],
-  pop: [{ f: 420, to: 760, at: 0, dur: 0.14, gain: 0.9 }, { f: 1100, at: 0.07, dur: 0.1, gain: 0.25 }],
-  bell: [{ f: 880, at: 0, dur: 1.1, partials: [[2.76, 0.3], [5.4, 0.12]] }, { f: 880, at: 0.45, dur: 0.9, gain: 0.7, partials: [[2.76, 0.3]] }],
-  visit: [{ f: 523, at: 0, dur: 0.35, type: 'triangle' }, { f: 659, at: 0.14, dur: 0.35, type: 'triangle' }, { f: 784, at: 0.28, dur: 0.6, type: 'triangle' }],
-  knock: [{ f: 190, to: 95, at: 0, dur: 0.14, gain: 1.2 }, { f: 190, to: 95, at: 0.17, dur: 0.14, gain: 1.2 }],
-  success: [{ f: 523, at: 0, dur: 0.3 }, { f: 659, at: 0.09, dur: 0.3 }, { f: 784, at: 0.18, dur: 0.3 }, { f: 1047, at: 0.27, dur: 0.9, partials: [[2, 0.2]] }],
-  ping: [{ f: 988, at: 0, dur: 0.45, gain: 0.8, partials: [[2, 0.15]] }],
-  glow: [{ f: 659, at: 0, dur: 0.4, type: 'triangle' }, { f: 523, at: 0.16, dur: 0.4, type: 'triangle' }, { f: 784, at: 0.32, dur: 0.7, type: 'triangle' }],
-};
+// The notes live in shared/sounds.ts, so the Android app's sound files are made from exactly the same notes.
+const SYNTH = BUILTIN_NOTES;
 
 let context: AudioContext | null = null;
 let tapped = false;
@@ -164,6 +155,8 @@ const MIN_GAP_MS = 2000;
 /** Called when new alerts arrive live. Plays at most one sound: the most important type, no more than once every two seconds. */
 export function alertSounds(types: string[]) {
   if (!config || !types.length || !config.effective.enabled || !soundOn() || quietNow(config.quiet)) return;
+  // In the Android app with the CRM in the background, the phone alert plays the sound (one sound, not two).
+  if (inAndroidApp() && document.visibilityState !== 'visible') return;
   const best = SOUND_PRIORITY.find((t) => types.includes(t)) ?? 'other';
   const choice = config.effective.choices[best];
   if (!choice || choice === 'none') return;

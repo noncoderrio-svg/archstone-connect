@@ -14,9 +14,12 @@ import java.util.Map;
 
 public class ArchstoneMessagingService extends FirebaseMessagingService {
     static final String EXTRA_LINK = "archstone_link";
-    private static final String CHANNEL = "alerts";
-    private static final String LEADS = "new_leads";
-    private static final String FOLLOW_UPS = "follow_ups";
+    // Version 2 channels are silent: the app plays the sound chosen in the CRM itself (see AlertSound).
+    // Android never lets an app change a channel's sound once made, hence new channel ids.
+    private static final String CHANNEL = "alerts_v2";
+    private static final String LEADS = "new_leads_v2";
+    private static final String FOLLOW_UPS = "follow_ups_v2";
+    private static final String[] OLD_CHANNELS = { "alerts", "new_leads", "follow_ups" };
     private static final String PREFS = "archstone-push";
     private static final String TOKEN = "token";
 
@@ -28,13 +31,21 @@ public class ArchstoneMessagingService extends FirebaseMessagingService {
         context.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(TOKEN, token).apply();
     }
 
+    private static NotificationChannel silent(String id, String name, int importance, boolean vibrate) {
+        NotificationChannel channel = new NotificationChannel(id, name, importance);
+        channel.setSound(null, null);
+        channel.enableVibration(vibrate);
+        channel.setDescription("The sound is the one chosen in the CRM (My Account, Notification sounds).");
+        return channel;
+    }
+
     static void createChannel(Context context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
-        // Separate channels let each person set a different sound in their phone settings.
         NotificationManager manager = context.getSystemService(NotificationManager.class);
-        manager.createNotificationChannel(new NotificationChannel(CHANNEL, "General alerts", NotificationManager.IMPORTANCE_DEFAULT));
-        manager.createNotificationChannel(new NotificationChannel(LEADS, "New leads", NotificationManager.IMPORTANCE_HIGH));
-        manager.createNotificationChannel(new NotificationChannel(FOLLOW_UPS, "Follow-up reminders", NotificationManager.IMPORTANCE_HIGH));
+        manager.createNotificationChannel(silent(CHANNEL, "General alerts", NotificationManager.IMPORTANCE_DEFAULT, true));
+        manager.createNotificationChannel(silent(LEADS, "New leads", NotificationManager.IMPORTANCE_HIGH, true));
+        manager.createNotificationChannel(silent(FOLLOW_UPS, "Follow-up reminders", NotificationManager.IMPORTANCE_HIGH, true));
+        for (String old : OLD_CHANNELS) manager.deleteNotificationChannel(old);
     }
 
     private static String channelFor(String kind) {
@@ -59,13 +70,19 @@ public class ArchstoneMessagingService extends FirebaseMessagingService {
         int id = (int) System.currentTimeMillis();
         PendingIntent tap = PendingIntent.getActivity(this, id, open, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
 
-        NotificationCompat.Builder alert = new NotificationCompat.Builder(this, channelFor(data.get("kind")))
+        // The pop-up banner and vibration stay as before; only the phone's own sound is left out, because the app plays
+        // the CRM's chosen sound. Android 8+: the silent channel does that. Android 7: no sound set on the alert itself.
+        String channel = channelFor(data.get("kind"));
+        NotificationCompat.Builder alert = new NotificationCompat.Builder(this, channel)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(data.get("title"))
             .setContentText(data.get("body"))
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setAutoCancel(true)
             .setContentIntent(tap);
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) alert.setSound(null).setVibrate(new long[] { 0, 250, 150, 250 });
         getSystemService(NotificationManager.class).notify(id, alert.build());
+        // The sound chosen in the CRM for this kind of alert. Runs on Firebase's background thread.
+        AlertSound.play(this, data);
     }
 }

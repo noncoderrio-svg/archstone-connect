@@ -99,6 +99,26 @@ public class MainActivity extends BridgeActivity {
     /** The page showing now, kept for the bridge, which runs off the main thread and cannot ask the WebView itself. */
     private volatile String currentPage = "";
 
+    /** The CRM is on screen now: its page plays alert sounds itself, so a phone alert does not play a second one. */
+    static volatile boolean visible = false;
+
+    @Override
+    public void onResume() {
+        super.onResume();
+        visible = true;
+    }
+
+    @Override
+    public void onPause() {
+        visible = false;
+        super.onPause();
+    }
+
+    /** The company CRM's own address: the only place the app sends the person's sign-in (for uploaded alert sounds). */
+    static boolean isCrmAddress(String url) {
+        return isCrm(url);
+    }
+
     private static boolean isCrm(String url) {
         if (url == null) return false;
         android.net.Uri page = android.net.Uri.parse(url);

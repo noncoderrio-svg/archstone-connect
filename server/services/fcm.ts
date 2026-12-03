@@ -1,6 +1,9 @@
-import { createPrivateKey, createSign } from 'node:crypto';
-import { all, getSetting, nowIso, run, setSetting } from '../db.ts';
+import { createHash, createPrivateKey, createSign } from 'node:crypto';
+import { all, get, getSetting, nowIso, run, setSetting } from '../db.ts';
 import { decryptText, encryptText } from './secrets.ts';
+import { config } from '../config.ts';
+import { phoneSoundFor } from './sounds.ts';
+import { soundTypeFor } from '../../shared/sounds.ts';
 
 /** Sends Android app notifications through Firebase Cloud Messaging. */
 
@@ -112,12 +115,22 @@ export async function pushToDevices(userId: number, title: string, body: string,
     remember({ ...result, failed: devices.length, error: (e as Error).message });
     throw e;
   }
+  // The sound this person chose for this kind of alert in the CRM (app 1.3+ plays it; older apps ignore these fields).
+  const { sound, volume } = phoneSoundFor(userId, soundTypeFor(kind, title));
+  const soundData: Record<string, string> = { sound, volume: String(volume) };
+  if (sound.startsWith('upload:')) {
+    const id = Number(sound.slice(7));
+    soundData.sound_url = `${config.appUrl}/api/sounds/files/${id}`;
+    // A version for the phone's saved copy: a new upload that is given an old number is downloaded afresh.
+    const row = get<{ storage_name: string }>('SELECT storage_name FROM notification_sounds WHERE id = ?', id);
+    soundData.sound_v = createHash('sha256').update(row?.storage_name ?? String(id)).digest('hex').slice(0, 16);
+  }
   await Promise.all(devices.map(async ({ token }) => {
     const res = await fetch(`https://fcm.googleapis.com/v1/projects/${a.project_id}/messages:send`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
       // Data only, so the app builds every alert itself and a tap can open the right screen.
-      body: JSON.stringify({ message: { token, data: { title, body, link, kind }, android: { priority: 'HIGH' } } }),
+      body: JSON.stringify({ message: { token, data: { title, body, link, kind, ...soundData }, android: { priority: 'HIGH' } } }),
     });
     if (res.ok) {
       result.sent += 1;

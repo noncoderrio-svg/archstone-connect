@@ -26,6 +26,22 @@ export const BUILTIN_SOUNDS = [
 ] as const;
 export const BUILTIN_KEYS: string[] = BUILTIN_SOUNDS.map((s) => s.key);
 
+/**
+ * How each built-in sound is made: notes with a start, a length, an optional glide and overtones. The browser plays them
+ * live (web/src/lib/sounds.ts); scripts/render-sounds.ts renders the same notes into the Android app's sound files.
+ */
+export interface SoundNote { f: number; at: number; dur: number; to?: number; type?: 'sine' | 'triangle'; gain?: number; partials?: [number, number][] }
+export const BUILTIN_NOTES: Record<string, SoundNote[]> = {
+  chime: [{ f: 784, at: 0, dur: 0.5, partials: [[2, 0.25]] }, { f: 1175, at: 0.14, dur: 0.7, partials: [[2, 0.2]] }],
+  pop: [{ f: 420, to: 760, at: 0, dur: 0.14, gain: 0.9 }, { f: 1100, at: 0.07, dur: 0.1, gain: 0.25 }],
+  bell: [{ f: 880, at: 0, dur: 1.1, partials: [[2.76, 0.3], [5.4, 0.12]] }, { f: 880, at: 0.45, dur: 0.9, gain: 0.7, partials: [[2.76, 0.3]] }],
+  visit: [{ f: 523, at: 0, dur: 0.35, type: 'triangle' }, { f: 659, at: 0.14, dur: 0.35, type: 'triangle' }, { f: 784, at: 0.28, dur: 0.6, type: 'triangle' }],
+  knock: [{ f: 190, to: 95, at: 0, dur: 0.14, gain: 1.2 }, { f: 190, to: 95, at: 0.17, dur: 0.14, gain: 1.2 }],
+  success: [{ f: 523, at: 0, dur: 0.3 }, { f: 659, at: 0.09, dur: 0.3 }, { f: 784, at: 0.18, dur: 0.3 }, { f: 1047, at: 0.27, dur: 0.9, partials: [[2, 0.2]] }],
+  ping: [{ f: 988, at: 0, dur: 0.45, gain: 0.8, partials: [[2, 0.15]] }],
+  glow: [{ f: 659, at: 0, dur: 0.4, type: 'triangle' }, { f: 523, at: 0.16, dur: 0.4, type: 'triangle' }, { f: 784, at: 0.32, dur: 0.7, type: 'triangle' }],
+};
+
 /** When several alerts arrive together, the earliest in this list is the one that plays. */
 export const SOUND_PRIORITY: SoundType[] = ['new_lead', 'approval', 'visit', 'reminder', 'message', 'success', 'other'];
 

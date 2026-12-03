@@ -128,7 +128,42 @@ test('alerts reach the phone without customer details', async () => {
   const { token, data, android } = sent[0].body.message;
   assert.equal(token, TOKEN);
   assert.equal(android.priority, 'HIGH');
-  assert.deepEqual(data, { title: 'New lead', body: 'Open Archstone Connect for details.', link: '/leads/1', kind: '' });
+  // The sound chosen in the CRM travels with the alert (no kind given: "anything else", the soft ping).
+  assert.deepEqual(data, { title: 'New lead', body: 'Open Archstone Connect for details.', link: '/leads/1', kind: '', sound: 'builtin:ping', volume: '70' });
+});
+
+test('each phone alert carries the sound chosen in the CRM: per type, off, quiet hours, and uploaded sounds', async () => {
+  const { pushToDevices } = await import('../server/services/fcm.ts');
+  const lastData = () => sent.at(-1).body.message.data;
+
+  await pushToDevices(adminId, 'New lead assigned', 'x', '/leads/1', 'new_lead');
+  assert.equal(lastData().sound, 'builtin:chime', 'the new-lead default');
+
+  db.run('UPDATE users SET sound_prefs = ? WHERE id = ?', JSON.stringify({ enabled: true, volume: 35, choices: { new_lead: 'builtin:glow' } }), adminId);
+  await pushToDevices(adminId, 'New lead assigned', 'x', '/leads/1', 'new_lead');
+  assert.equal(lastData().sound, 'builtin:glow', 'the person\'s own choice');
+  assert.equal(lastData().volume, '35');
+
+  const up = db.run(`INSERT INTO notification_sounds(name, mime, size, duration_ms, storage_name, uploaded_by) VALUES('Office bell', 'audio/mpeg', 1000, 900, ?, ?)`, 'a'.repeat(32) + '.bin', adminId).id;
+  db.run('UPDATE users SET sound_prefs = ? WHERE id = ?', JSON.stringify({ enabled: true, volume: null, choices: { new_lead: `upload:${up}` } }), adminId);
+  await pushToDevices(adminId, 'New lead assigned', 'x', '/leads/1', 'new_lead');
+  assert.equal(lastData().sound, `upload:${up}`);
+  assert.match(lastData().sound_url, new RegExp(`/api/sounds/files/${up}$`));
+  assert.match(lastData().sound_v, /^[a-f0-9]{16}$/, 'a version, so a reused number is fetched afresh');
+
+  db.run('UPDATE users SET sound_prefs = ? WHERE id = ?', JSON.stringify({ enabled: false, volume: null, choices: {} }), adminId);
+  await pushToDevices(adminId, 'New lead assigned', 'x', '/leads/1', 'new_lead');
+  assert.equal(lastData().sound, 'none', 'sounds switched off');
+
+  db.run('UPDATE users SET sound_prefs = ? WHERE id = ?', '{}', adminId);
+  const { quietNow } = await import('../server/services/sounds.ts');
+  const hour = new Date(Date.now() + 5.5 * 3600000).getUTCHours();
+  const rules = db.getSetting('alert_rules', {});
+  db.setSetting('alert_rules', { ...rules, quiet_enabled: true, quiet_start: hour, quiet_end: (hour + 1) % 24 });
+  assert.equal(quietNow({ active: true, start: hour, end: (hour + 1) % 24 }), true);
+  await pushToDevices(adminId, 'New lead assigned', 'x', '/leads/1', 'new_lead');
+  assert.equal(lastData().sound, 'none', 'quiet hours');
+  db.setSetting('alert_rules', rules);
 });
 
 test('a test alert reports success', async () => {
