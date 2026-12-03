@@ -4,13 +4,14 @@ import { Router } from 'express';
 import { z } from 'zod';
 import { HttpError, requirePermission } from '../auth.ts';
 import { all, get, getSetting, minutesFromNow, nowIso, run, tx } from '../db.ts';
-import { LEAD_ROLES } from '../../shared/domain.ts';
 import { audit, broadcast, leadScope, normalizePhone, notify, presentLead, workableLead } from '../services/core.ts';
 import { teamOf } from '../services/hierarchy.ts';
 import { ingestLead, logActivity, markResponded } from '../services/leads.ts';
 import { istDayStart } from '../services/phoneCalls.ts';
 import { NOT_PROTECTED_SQL } from '../services/protection.ts';
-import { LIST_KINDS, UNCALLED, UNTOUCHED, giveRows, lastSeen, recordRows, redistributeIdle, refillForUser, refillList, rejectedCsv } from '../services/callLists.ts';
+import {
+  LIST_KINDS, UNCALLED, UNTOUCHED, assignablePeople, giveRows, lastSeen, recordRows, redistributeIdle, refillForUser, refillList, rejectedCsv, splitter, visibleList,
+} from '../services/callLists.ts';
 
 export const dialer = Router();
 
@@ -157,38 +158,9 @@ dialer.get('/dialer/lists', (req, res) => {
   });
 });
 
-/**
- * Hands out numbers in turn. People with a count get numbers until their count is reached;
- * anything beyond the counts, or everything when no counts are given, is shared equally.
- */
-export function splitter(people: number[], counts: Record<string, number> = {}) {
-  const left = new Map(people.map((id) => [id, Math.max(0, Math.floor(counts[id] ?? 0))]));
-  let counted = 0;
-  let equal = 0;
-  return () => {
-    const withCount = people.filter((id) => left.get(id)! > 0);
-    if (withCount.length) {
-      const id = withCount[counted++ % withCount.length];
-      left.set(id, left.get(id)! - 1);
-      return id;
-    }
-    return people[equal++ % people.length];
-  };
-}
-
-const activeCallers = (ids: number[]) => {
-  const roles = LEAD_ROLES.map((r) => `'${r}'`).join(',');
-  return ids.filter((id) => get(`SELECT 1 AS x FROM users WHERE id = ? AND status = 'active' AND role IN (${roles})`, id));
-};
-
-/** Who a manager may move leads to, by the same rule as reassigning leads: their own team when they lead one. */
-function assignablePeople(user: import('../auth.ts').SessionUser, ids: number[]) {
-  const active = activeCallers(ids);
-  if (user.role === 'admin' || user.role === 'site_head') return active;
-  const team = teamOf(user.id);
-  const limited = team.length || user.role === 'sourcing_manager' || user.role === 'closing_manager';
-  return limited ? active.filter((id) => id === user.id || team.includes(id)) : active;
-}
+// The splitter, who may receive numbers (assignablePeople) and which lists a person may see (visibleList) live in
+// services/callLists.ts, so the AI assistant's call-list batch uses exactly the same rules. Re-exported for older imports.
+export { splitter };
 
 /** Shares every waiting number of a list out now: by the counts given, then equally. Returns how many each person got. */
 function shareAll(list: { id: number; name: string; project_id: number | null; consent_source: string }, people: number[], counts: Record<string, number> = {}, actorId: number | null = null) {
@@ -361,12 +333,6 @@ dialer.patch('/dialer/lists/:id', requirePermission('lead.reassign'), (req, res)
 });
 
 // ---------- Re-splitting a list ----------
-function visibleList(user: import('../auth.ts').SessionUser, id: number) {
-  const list = get<any>('SELECT * FROM call_lists WHERE id = ?', id);
-  const scope = leadScope(user);
-  if (!list || !get(`SELECT 1 AS x FROM leads l WHERE l.call_list_id = ? AND ${scope.sql} LIMIT 1`, id, ...scope.params)) throw new HttpError(404, 'List not found.');
-  return list;
-}
 
 /** Who holds this list's numbers, and how many each has not called yet. */
 dialer.get('/dialer/lists/:id/people', requirePermission('lead.reassign'), (req, res) => {

@@ -289,3 +289,57 @@ export function sentenceChunks(text: string, max: number = DEFAULT_CHUNK): strin
   if (current) chunks.push(current);
   return chunks;
 }
+
+// ---------- Spoken yes or no for a change card (Release C) ----------
+// Only a whole, plain answer counts. "ok", "theek hai", "hmm", Marathi "हा" ("this"), and anything with extra words or with
+// both a yes and a no ("कर दो ना") give null, so the assistant asks again or leaves the card to be tapped.
+const YES_NO: Record<VoiceLang, { yes: string[]; no: string[] }> = {
+  en: {
+    yes: ['yes', 'yes please', 'yes confirm', 'confirm', 'confirm it', 'go ahead', 'yes go ahead', 'do it', 'yes do it'],
+    no: ['no', 'no thanks', 'cancel', 'cancel it', 'dont', 'do not', 'stop'],
+  },
+  hi: {
+    yes: ['हाँ', 'हां', 'हाँ जी', 'हां जी', 'जी हाँ', 'जी हां', 'हाँ कर दो', 'हां कर दो', 'कर दो', 'haan', 'haan ji', 'kar do'],
+    no: ['नहीं', 'ना', 'मत करो', 'रहने दो', 'कैंसल', 'रद्द करो', 'nahi', 'mat karo'],
+  },
+  mr: {
+    yes: ['हो', 'होय', 'हो करा', 'करा', 'ho', 'hoy'],
+    no: ['नाही', 'नको', 'नको करू', 'रद्द करा', 'nahi', 'nako'],
+  },
+};
+
+/** Lower case, one form of each letter, no punctuation (danda too), no "[inaudible]"-type notes, single spaces. */
+function plainAnswer(text: string): string {
+  return String(text ?? '').normalize('NFC').toLowerCase()
+    .replace(/\[[^\]]*\]|\([^)]*\)/g, ' ')
+    .replace(/['’‘`´]/g, '')
+    .replace(/[.,!?;:।॥"“”«»…–—_\/-]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/** 'yes', 'no', or null when the whole answer is not plainly one of them. English is understood in every language. */
+export function confirmWord(text: string, lang: VoiceLang): 'yes' | 'no' | null {
+  const said = plainAnswer(text);
+  if (!said) return null;
+  const lists = lang === 'en' || !Object.hasOwn(YES_NO, lang) ? [YES_NO.en] : [YES_NO[lang], YES_NO.en];
+  const yes = lists.some((l) => l.yes.some((w) => w.normalize('NFC') === said));
+  const no = lists.some((l) => l.no.some((w) => w.normalize('NFC') === said));
+  return yes === no ? null : yes ? 'yes' : 'no';
+}
+
+const CONFIRM_PROMPT: Record<VoiceLang, string> = {
+  en: 'Say yes to go ahead, or no to cancel.',
+  hi: 'आगे बढ़ने के लिए हाँ कहें, या रद्द करने के लिए नहीं कहें।',
+  mr: 'पुढे जाण्यासाठी हो म्हणा, किंवा रद्द करण्यासाठी नाही म्हणा.',
+};
+
+/** What the assistant says after reading a change card aloud. */
+export function confirmPrompt(lang: VoiceLang): string {
+  return CONFIRM_PROMPT[lang] ?? CONFIRM_PROMPT.en;
+}
+
+/** A change card's summary as it is read aloud: no ids, hidden markers or long numbers (see speakable). */
+export function cardSpoken(summary: string, lang: VoiceLang, names: boolean): string {
+  return speakable(summary, { lang, names });
+}

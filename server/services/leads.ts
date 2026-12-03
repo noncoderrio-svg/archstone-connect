@@ -40,15 +40,19 @@ export { rescore } from './scoring.ts';
 /**
  * Picks a telecaller: on this project and speaking this language where possible,
  * then by the routing rule (longest wait, or fewest open leads).
+ * `among` limits the choice to these people (a manager's team); null or left out means any telecaller, as before.
  */
-export function nextTelecaller(projectId?: number | null, language?: string, excludeId?: number) {
+export function nextTelecaller(projectId?: number | null, language?: string, excludeId?: number, among?: number[] | null) {
   const order = getSetting<string>('routing_mode', 'round_robin') === 'workload'
     ? `(SELECT COUNT(*) FROM leads o WHERE o.owner_id = u.id AND o.deleted_at IS NULL AND o.stage NOT IN ('Booked','Lost','Unqualified')) ASC, u.id ASC`
     : `COALESCE(u.last_assigned_at, '') ASC, u.id ASC`;
+  const people = among ? among.filter(Number.isInteger) : null;
+  if (people && !people.length) return undefined;
+  const within = people ? ` AND u.id IN (${people.join(',')})` : '';
   let skip: number[] = [];
   const pick = (extra: string, ...p: (number | string)[]) =>
     get<{ id: number }>(
-      `SELECT u.id FROM users u WHERE u.role = 'telecaller' AND u.status = 'active' AND u.id != ? ${skip.length ? `AND u.id NOT IN (${skip.join(',')})` : ''} ${extra} ORDER BY ${order} LIMIT 1`,
+      `SELECT u.id FROM users u WHERE u.role = 'telecaller' AND u.status = 'active' AND u.id != ?${within} ${skip.length ? `AND u.id NOT IN (${skip.join(',')})` : ''} ${extra} ORDER BY ${order} LIMIT 1`,
       excludeId ?? 0, ...p,
     );
   const onProject = 'AND u.id IN (SELECT user_id FROM user_projects WHERE project_id = ?)';
@@ -134,11 +138,11 @@ export function grantOptIn(leadId: number, source: string) {
   );
 }
 
-export function changeStage(lead: any, stage: string, actorId: number | null, lostReason = '') {
+export function changeStage(lead: any, stage: string, actorId: number | null, lostReason = '', opts: { via?: 'screen' | 'ai' } = {}) {
   if (stage === lead.stage) return;
   if (stage === 'Lost' && !lostReason) throw new HttpError(400, 'Please choose a lost reason.');
   run('UPDATE leads SET stage = ?, lost_reason = ?, updated_at = ? WHERE id = ?', stage, stage === 'Lost' ? lostReason : '', nowIso(), lead.id);
-  logActivity(lead.id, 'stage', `Stage: ${lead.stage} → ${stage}`, lostReason, actorId);
+  logActivity(lead.id, 'stage', viaTitle(`Stage: ${lead.stage} → ${stage}`, opts.via), lostReason, actorId);
   rescore(lead.id);
   broadcast('leads');
   void runWorkflows('stage_changed', lead.id, `${stage}:${nowIso()}`).catch(() => undefined);
@@ -149,14 +153,23 @@ export function markResponded(leadId: number) {
   run('UPDATE leads SET first_response_at = COALESCE(first_response_at, ?) WHERE id = ?', nowIso(), leadId);
 }
 
-export function assignLead(leadId: number, ownerId: number, actorId: number, reason: string) {
+/** The timeline title for a change the AI assistant made after the employee's Yes. Screen titles stay as they are. */
+export const viaTitle = (title: string, via?: 'screen' | 'ai') => (via === 'ai' ? `${title} (via AI assistant)` : title);
+
+/**
+ * `quiet` skips the per-lead "Lead assigned to you" alert (bulk moves tell each person once instead);
+ * `via: 'ai'` marks the timeline row as done through the AI assistant.
+ */
+export function assignLead(leadId: number, ownerId: number, actorId: number, reason: string, opts: { quiet?: boolean; via?: 'screen' | 'ai' } = {}) {
   const user = get<any>(`SELECT id, name, role, status FROM users WHERE id = ?`, ownerId);
   if (!user || user.status !== 'active') throw new HttpError(400, 'That user is not active.');
   run('UPDATE leads SET owner_id = ?, updated_at = ? WHERE id = ?', ownerId, nowIso(), leadId);
   if (user.role === 'telecaller') run('UPDATE leads SET presales_id = ? WHERE id = ?', ownerId, leadId);
-  logActivity(leadId, 'assign', `Assigned to ${user.name}`, reason, actorId);
-  const lead = get<any>('SELECT name FROM leads WHERE id = ?', leadId);
-  alertUser(ownerId, 'new_lead', 'Lead assigned to you', lead?.name ?? '', `/leads/${leadId}`);
+  logActivity(leadId, 'assign', viaTitle(`Assigned to ${user.name}`, opts.via), reason, actorId);
+  if (!opts.quiet) {
+    const lead = get<any>('SELECT name FROM leads WHERE id = ?', leadId);
+    alertUser(ownerId, 'new_lead', 'Lead assigned to you', lead?.name ?? '', `/leads/${leadId}`);
+  }
   broadcast('leads');
 }
 

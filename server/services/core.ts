@@ -2,13 +2,19 @@ import type { Request, Response } from 'express';
 import { DEFAULT_SCOPE, isViewOnly, type Role } from '../../shared/domain.ts';
 import type { SessionUser } from '../auth.ts';
 import { HttpError } from '../auth.ts';
-import { get, getSetting, run } from '../db.ts';
+import { afterCommit, get, getSetting, run } from '../db.ts';
 import { sendMail } from './mail.ts';
 import { teamOf } from './hierarchy.ts';
 import { pushToUser } from './push.ts';
 
 // ---------- Audit ----------
-export function audit(req: Request | null, action: string, entity = '', entityId: string | number = '', detail = '') {
+/** Who is doing a write, for shared services that both the screens and the AI assistant call. */
+export type Actor = { user: SessionUser; ip?: string; via?: 'screen' | 'ai'; actionId?: number };
+
+/** An Express request fits this shape too, so routes keep passing `req`. */
+export type AuditBy = { user?: { id: number } | null; ip?: string } | Request | null;
+
+export function audit(req: AuditBy, action: string, entity = '', entityId: string | number = '', detail = '') {
   run(
     'INSERT INTO audit_log(actor_id, action, entity, entity_id, detail, ip) VALUES(?, ?, ?, ?, ?, ?)',
     req?.user?.id ?? null,
@@ -37,10 +43,13 @@ export function subscribe(userId: number, res: Response) {
 
 export function broadcast(topic: string, userIds?: number[]) {
   const payload = `event: change\ndata: ${JSON.stringify({ topic })}\n\n`;
-  for (const [userId, set] of streams) {
-    if (userIds && !userIds.includes(userId)) continue;
-    for (const res of set) res.write(payload);
-  }
+  // Inside a transaction the screens are told only once it has committed (never about a change that was undone).
+  afterCommit(() => {
+    for (const [userId, set] of streams) {
+      if (userIds && !userIds.includes(userId)) continue;
+      for (const res of set) res.write(payload);
+    }
+  });
 }
 
 // ---------- Notifications ----------
@@ -49,7 +58,8 @@ export function notify(userId: number | null | undefined, title: string, body = 
   const { kind = '', push = true } = options;
   run('INSERT INTO notifications(user_id, title, body, link, kind) VALUES(?, ?, ?, ?, ?)', userId, title, body, link, kind);
   broadcast('notifications', [userId]);
-  if (push) void pushToUser(userId, title, body, link, kind).catch(() => undefined);
+  // The phone push goes out after the transaction commits: a rolled-back change sends nothing.
+  if (push) afterCommit(() => { void pushToUser(userId, title, body, link, kind).catch(() => undefined); });
 }
 
 /** An in-app alert that also goes by email, for things that should not wait. */
@@ -57,7 +67,7 @@ export function notifyUrgent(userId: number | null | undefined, title: string, b
   if (!userId) return;
   notify(userId, title, body, link);
   const user = get<{ email: string }>('SELECT email FROM users WHERE id = ?', userId);
-  if (user) void sendMail({ to: user.email, subject: `Archstone Connect: ${title}`, text: `${title}\n\nOpen Archstone Connect for details.` }).catch(() => undefined);
+  if (user) afterCommit(() => void sendMail({ to: user.email, subject: `Archstone Connect: ${title}`, text: `${title}\n\nOpen Archstone Connect for details.` }).catch(() => undefined));
 }
 
 // ---------- Lead visibility ----------

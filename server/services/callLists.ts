@@ -2,9 +2,13 @@
 // numbers are handed out in rolling top-ups, and work moves off people who are switched off or idle.
 import { all, get, getSetting, minutesFromNow, nowIso, run, tx } from '../db.ts';
 import { LEAD_ROLES } from '../../shared/domain.ts';
-import { notify, normalizePhone } from './core.ts';
+import { HttpError, assertCan, type SessionUser } from '../auth.ts';
+import { audit, broadcast, leadScope, notify, normalizePhone, type Actor } from './core.ts';
+import { alertUser } from './alerts.ts';
+import { teamOf } from './hierarchy.ts';
 import { ingestLead, logActivity } from './leads.ts';
 import { NOT_PROTECTED_SQL } from './protection.ts';
+import { assertFeature } from './workplace.ts';
 
 /** A number nobody has called yet: no call logged on the lead, and no call placed. */
 export const UNCALLED = `NOT EXISTS (SELECT 1 FROM activities a WHERE a.lead_id = l.id AND a.type IN ('call','phone_call')) AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.lead_id = l.id)`; // phone_call: calls on the company phone, from Call Sync
@@ -67,40 +71,57 @@ function noteEnquiry(leadId: number, list: ListInfo, actorId: number | null) {
  * so a number can never go to two people. A number that reached the CRM since the upload is recorded as an enquiry instead.
  */
 export function giveRows(list: ListInfo, userId: number, n: number, actorId: number | null) {
-  let given = 0;
   if (n <= 0) return 0;
-  tx(() => {
-    const rows = all<{ id: number; phone: string; name: string; raw: string }>(
-      `SELECT id, phone, name, raw FROM call_list_rows WHERE list_id = ? AND status = 'waiting' ORDER BY id LIMIT ?`, list.id, n,
-    );
-    for (const r of rows) {
-      const existing = existingLead(r.phone);
-      if (existing) {
-        noteEnquiry(existing, list, actorId);
-        run(`UPDATE call_list_rows SET status = 'existing', reason = 'Reached the CRM after the upload; owner kept, enquiry added', lead_id = ? WHERE id = ?`, existing, r.id);
-        continue;
-      }
-      const row = JSON.parse(r.raw) as ListRow;
-      const budget = Number(row.budget_lakhs);
-      const lead = ingestLead({
-        name: r.name || 'Cold list contact',
-        phone: r.phone,
-        email: row.email,
-        source: 'Sheet Upload',
-        project_id: list.project_id,
-        configuration: row.configuration,
-        budget_lakhs: budget > 0 ? budget : null,
-        preferred_location: row.preferred_location,
-        notes: row.notes,
-        owner_id: userId,
-        wa_opt_in: Boolean(list.consent_source),
-        wa_opt_in_source: list.consent_source || undefined,
-      }, actorId, { quiet: true });
-      run('UPDATE leads SET call_list_id = ?, presales_id = ? WHERE id = ?', list.id, userId, lead.id);
-      run(`UPDATE call_list_rows SET status = 'assigned', lead_id = ?, assigned_to = ?, assigned_at = ? WHERE id = ?`, lead.id, userId, nowIso(), r.id);
-      given++;
+  return tx(() => handOut(list, userId, all<WaitingRow>(
+    `SELECT id, phone, name, raw FROM call_list_rows WHERE list_id = ? AND status = 'waiting' ORDER BY id LIMIT ?`, list.id, n,
+  ), actorId));
+}
+
+/**
+ * Hands exactly these rows of a list to one person, when they are still waiting. Rows taken meanwhile (a rolling top-up,
+ * someone else) are left alone. Otherwise the same as giveRows. Returns how many were given.
+ */
+export function giveRowIds(listId: number, userId: number, rowIds: number[], actorId: number | null) {
+  const list = loadList(listId) as ListInfo | undefined;
+  if (!list || !rowIds.length) return 0;
+  return tx(() => handOut(list, userId, all<WaitingRow>(
+    `SELECT id, phone, name, raw FROM call_list_rows WHERE list_id = ? AND status = 'waiting' AND id IN (${rowIds.map(() => '?').join(',')}) ORDER BY id`,
+    list.id, ...rowIds,
+  ), actorId));
+}
+
+type WaitingRow = { id: number; phone: string; name: string; raw: string };
+
+/** The shared step of giveRows and giveRowIds; runs inside their transaction. */
+function handOut(list: ListInfo, userId: number, rows: WaitingRow[], actorId: number | null) {
+  let given = 0;
+  for (const r of rows) {
+    const existing = existingLead(r.phone);
+    if (existing) {
+      noteEnquiry(existing, list, actorId);
+      run(`UPDATE call_list_rows SET status = 'existing', reason = 'Reached the CRM after the upload; owner kept, enquiry added', lead_id = ? WHERE id = ?`, existing, r.id);
+      continue;
     }
-  });
+    const row = JSON.parse(r.raw) as ListRow;
+    const budget = Number(row.budget_lakhs);
+    const lead = ingestLead({
+      name: r.name || 'Cold list contact',
+      phone: r.phone,
+      email: row.email,
+      source: 'Sheet Upload',
+      project_id: list.project_id,
+      configuration: row.configuration,
+      budget_lakhs: budget > 0 ? budget : null,
+      preferred_location: row.preferred_location,
+      notes: row.notes,
+      owner_id: userId,
+      wa_opt_in: Boolean(list.consent_source),
+      wa_opt_in_source: list.consent_source || undefined,
+    }, actorId, { quiet: true });
+    run('UPDATE leads SET call_list_id = ?, presales_id = ? WHERE id = ?', list.id, userId, lead.id);
+    run(`UPDATE call_list_rows SET status = 'assigned', lead_id = ?, assigned_to = ?, assigned_at = ? WHERE id = ?`, lead.id, userId, nowIso(), r.id);
+    given++;
+  }
   return given;
 }
 
@@ -248,4 +269,108 @@ export function rejectedCsv(listId: number) {
     lines.push([String(r.row_no), r.name, given || r.phone, label[r.status] ?? r.status, r.reason].map(cell).join(','));
   }
   return lines.join('\r\n');
+}
+
+// ---------- Sharing rules, used by the calling-list screens and the AI assistant alike ----------
+/**
+ * Hands out numbers in turn. People with a count get numbers until their count is reached;
+ * anything beyond the counts, or everything when no counts are given, is shared equally.
+ */
+export function splitter(people: number[], counts: Record<string, number> = {}) {
+  const left = new Map(people.map((id) => [id, Math.max(0, Math.floor(counts[id] ?? 0))]));
+  let counted = 0;
+  let equal = 0;
+  return () => {
+    const withCount = people.filter((id) => left.get(id)! > 0);
+    if (withCount.length) {
+      const id = withCount[counted++ % withCount.length];
+      left.set(id, left.get(id)! - 1);
+      return id;
+    }
+    return people[equal++ % people.length];
+  };
+}
+
+const activeCallers = (ids: number[]) =>
+  ids.filter((id) => get(`SELECT 1 AS x FROM users WHERE id = ? AND status = 'active' AND role IN (${ROLES})`, id));
+
+/** Who a manager may move leads to, by the same rule as reassigning leads: their own team when they lead one. */
+export function assignablePeople(user: SessionUser, ids: number[]) {
+  const active = activeCallers(ids);
+  if (user.role === 'admin' || user.role === 'site_head') return active;
+  const team = teamOf(user.id);
+  const limited = team.length || user.role === 'sourcing_manager' || user.role === 'closing_manager';
+  return limited ? active.filter((id) => id === user.id || team.includes(id)) : active;
+}
+
+/** A list this person can see: at least one of its leads is in their view. 404 otherwise, so ids cannot be probed. */
+export function visibleList(user: SessionUser, id: number) {
+  const list = get<any>('SELECT * FROM call_lists WHERE id = ?', id);
+  const scope = leadScope(user);
+  if (!list || !get(`SELECT 1 AS x FROM leads l WHERE l.call_list_id = ? AND ${scope.sql} LIMIT 1`, id, ...scope.params)) throw new HttpError(404, 'List not found.');
+  return list;
+}
+
+// ---------- A batch of waiting numbers, given out on request (the AI assistant's call-list batch) ----------
+export const MAX_BATCH = 500;
+
+export interface ListBatchPlan {
+  list: { id: number; name: string; paused: boolean };
+  /** Exactly the waiting rows that will be given, and to whom. */
+  rows: { rowId: number; toUserId: number }[];
+  perPerson: Record<number, number>;
+  /** All numbers waiting on the list now, before this batch. */
+  waitingTotal: number;
+}
+
+const aiNote = (actor: Actor) => (actor.via === 'ai' && actor.actionId ? `; AI action #${actor.actionId}` : '');
+
+/**
+ * Plans giving up to `count` waiting numbers of a list, shared equally between `people`, oldest rows first. Every check, no writes.
+ * Same rules as the screens: the reassign permission, the dialer switched on, a list the speaker made or can see, and only people
+ * they may assign leads to (their own team when they lead one).
+ */
+export function planListBatch(actor: Actor, input: { listId: number; people: number[]; count: number }): ListBatchPlan {
+  const { user } = actor;
+  assertCan(user, 'lead.reassign');
+  assertFeature('dialer');
+  const list = get<any>('SELECT * FROM call_lists WHERE id = ?', input.listId);
+  if (!list) throw new HttpError(404, 'List not found.');
+  if (list.created_by !== user.id) visibleList(user, list.id);
+  const asked = [...new Set(input.people)];
+  if (!asked.length) throw new HttpError(400, 'Choose who gets the numbers.');
+  const people = [...new Set(assignablePeople(user, asked))];
+  if (people.length !== asked.length) throw new HttpError(400, 'Choose active people you may assign leads to.');
+  const count = Number(input.count);
+  if (!Number.isInteger(count) || count < 1 || count > MAX_BATCH) throw new HttpError(400, `Choose between 1 and ${MAX_BATCH} numbers.`);
+
+  const waitingTotal = get<{ n: number }>(`SELECT COUNT(*) n FROM call_list_rows WHERE list_id = ? AND status = 'waiting'`, list.id)!.n;
+  const waiting = all<{ id: number }>(`SELECT id FROM call_list_rows WHERE list_id = ? AND status = 'waiting' ORDER BY id LIMIT ?`, list.id, count);
+  const next = splitter(people);
+  const rows = waiting.map((r) => ({ rowId: r.id, toUserId: next() }));
+  const perPerson: Record<number, number> = {};
+  for (const r of rows) perPerson[r.toUserId] = (perPerson[r.toUserId] ?? 0) + 1;
+  return { list: { id: list.id, name: list.name, paused: Boolean(list.paused) }, rows, perPerson, waitingTotal };
+}
+
+/**
+ * Gives exactly the planned rows, in one transaction. A row taken meanwhile (or whose number reached the CRM since the upload)
+ * is skipped, never replaced. Each person is told once, after the commit.
+ */
+export function applyListBatch(actor: Actor, plan: ListBatchPlan) {
+  const byPerson = new Map<number, number[]>();
+  for (const r of plan.rows) byPerson.set(r.toUserId, [...(byPerson.get(r.toUserId) ?? []), r.rowId]);
+  const given: Record<number, number> = {};
+  const total = tx(() => {
+    let sum = 0;
+    for (const [userId, rowIds] of byPerson) sum += given[userId] = giveRowIds(plan.list.id, userId, rowIds, actor.user.id);
+    audit({ user: actor.user, ip: actor.ip }, 'calllist.ai_batch', 'call_list', plan.list.id,
+      `${Object.entries(given).map(([id, n]) => `${n} to ${id}`).join(', ')}; ${plan.rows.length - sum} skipped${aiNote(actor)}`);
+    return sum;
+  });
+  for (const [userId, n] of Object.entries(given)) {
+    if (n > 0) alertUser(Number(userId), 'new_lead', `${n} new number${n > 1 ? 's' : ''} to call`, `${plan.list.name}: added to your calling`, '/dial');
+  }
+  if (total) broadcast('leads');
+  return { given, skipped: plan.rows.length - total };
 }

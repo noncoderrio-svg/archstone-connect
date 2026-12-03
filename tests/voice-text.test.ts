@@ -1,7 +1,7 @@
 // What the voice assistant reads aloud: plain words, no markdown, ids, hidden markers or long numbers.
 import assert from 'node:assert/strict';
 import { describe, test } from 'node:test';
-import { DETAILS_ON_SCREEN, LANG_NAMES, LANG_TAGS, VOICE_LANGS, sentenceChunks, speakable } from '../shared/voiceText.ts';
+import { DETAILS_ON_SCREEN, LANG_NAMES, LANG_TAGS, VOICE_LANGS, cardSpoken, confirmPrompt, confirmWord, sentenceChunks, speakable } from '../shared/voiceText.ts';
 
 const en = { lang: 'en' as const, names: true };
 const enNoNames = { lang: 'en' as const, names: false };
@@ -373,5 +373,64 @@ describe('sentenceChunks', () => {
   });
   test('a decimal number is not split', () => {
     assert.deepEqual(sentenceChunks('Budget is 92.5 lakh. Done.', 20), ['Budget is 92.5 lakh.', 'Done.']);
+  });
+});
+
+describe('confirmWord: a spoken yes or no for a change card', () => {
+  test('plain English yes and no, with punctuation, case and spaces ignored', () => {
+    for (const t of ['yes', 'Yes.', '  YES!  ', 'yes please', 'Yes, confirm', 'confirm', 'confirm it', 'go ahead', 'Yes, go ahead.', 'do it', 'yes do it']) {
+      assert.equal(confirmWord(t, 'en'), 'yes', t);
+    }
+    for (const t of ['no', 'No.', 'no thanks', 'No, thanks!', 'cancel', 'cancel it', "don't", 'Don’t', 'do not', 'stop']) {
+      assert.equal(confirmWord(t, 'en'), 'no', t);
+    }
+  });
+  test('Hindi in Devanagari and romanised; English is understood too', () => {
+    for (const t of ['हाँ', 'हां', 'हाँ जी', 'जी हाँ', 'हाँ, कर दो।', 'कर दो', 'haan', 'Haan ji', 'kar do', 'yes']) assert.equal(confirmWord(t, 'hi'), 'yes', t);
+    for (const t of ['नहीं', 'नहीं।', 'ना', 'मत करो', 'रहने दो', 'कैंसल', 'रद्द करो', 'nahi', 'mat karo', 'no']) assert.equal(confirmWord(t, 'hi'), 'no', t);
+  });
+  test('Marathi in Devanagari and romanised', () => {
+    for (const t of ['हो', 'होय', 'हो करा', 'करा', 'ho', 'Hoy', 'yes']) assert.equal(confirmWord(t, 'mr'), 'yes', t);
+    for (const t of ['नाही', 'नको', 'नको करू', 'रद्द करा', 'nahi', 'nako', 'cancel']) assert.equal(confirmWord(t, 'mr'), 'no', t);
+  });
+  test('unclear answers are never taken as yes', () => {
+    for (const t of ['ok', 'okay', 'OK.', 'hmm', 'theek hai', 'ठीक है', 'yes but tomorrow', 'yes no', 'no yes', 'say yes to go ahead, or no to cancel.', 'yeah', 'sure', '', '   ', '[inaudible]']) {
+      assert.equal(confirmWord(t, 'en'), null, t);
+      assert.equal(confirmWord(t, 'hi'), null, t);
+      assert.equal(confirmWord(t, 'mr'), null, t);
+    }
+    // Hindi "ना" as a tag word ("please do it") and Marathi bare "हा" ("this").
+    assert.equal(confirmWord('कर दो ना', 'hi'), null);
+    assert.equal(confirmWord('हा', 'mr'), null);
+    assert.equal(confirmWord('हा', 'hi'), null);
+    assert.equal(confirmWord(undefined as unknown as string, 'en'), null);
+  });
+  test('words of another Indian language are not mixed in: Marathi "हो" is not a Hindi yes', () => {
+    assert.equal(confirmWord('हो', 'hi'), null);
+    assert.equal(confirmWord('हाँ', 'mr'), null);
+    assert.equal(confirmWord('हो', 'en'), null);
+  });
+  test('notes such as [inaudible] around an answer are dropped', () => {
+    assert.equal(confirmWord('[inaudible] yes', 'en'), 'yes');
+    assert.equal(confirmWord('(noise) नहीं', 'hi'), 'no');
+  });
+});
+
+describe('confirmPrompt and cardSpoken', () => {
+  test('the prompt in each language', () => {
+    assert.equal(confirmPrompt('en'), 'Say yes to go ahead, or no to cancel.');
+    assert.match(confirmPrompt('hi'), /हाँ/);
+    assert.match(confirmPrompt('hi'), /नहीं/);
+    assert.match(confirmPrompt('mr'), /हो/);
+    assert.match(confirmPrompt('mr'), /नाही/);
+    // The prompt itself, heard back by the microphone, is never an answer.
+    for (const l of VOICE_LANGS) assert.equal(confirmWord(confirmPrompt(l), l), null, l);
+  });
+  test('a card summary is spoken without ids, hidden markers or long numbers', () => {
+    const said = cardSpoken('Reassign Rahul Sharma (#123) [number hidden] to Priya Shah', 'en', true);
+    assert.doesNotMatch(said, /#|123|hidden/);
+    assert.match(said, /Rahul Sharma/);
+    assert.match(said, /Priya Shah/);
+    assert.equal(cardSpoken('Mark Ravi 9876543210 (#5) Hot', 'en', true).includes('9876543210'), false);
   });
 });

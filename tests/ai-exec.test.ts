@@ -244,7 +244,8 @@ test('one person can ask at most 12 questions a minute', async () => {
 test('every tool runs without error for an admin', async () => {
   const lead = addLead({ owner_id: h.ids.rep, temperature: 'Hot' });
   const state = (await h.call('GET', '/api/ai/exec/settings', 'admin')).data;
-  const names: string[] = state.tools.map((t: any) => t.name);
+  // Look-ups only: change tools (Release C) never run from the loop; they are covered in ai-actions.test.ts.
+  const names: string[] = state.tools.filter((t: any) => t.kind === 'read').map((t: any) => t.name);
   const steps = names.map((n) => () => callTool(n, n.includes('lead_') ? { lead_id: lead } : {}));
   const ai = scripted('claude', [...steps, () => say('done')]);
   providers.setTestProviders({ claude: ai.provider });

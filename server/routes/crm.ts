@@ -1,13 +1,12 @@
 import { Router, type Request } from 'express';
 import { z } from 'zod';
-import { BUYER_FIELDS, CLOSING_ROLES, DEFAULT_LABELS, DISPOSITIONS, SOURCES, STAGES, isManager, isViewOnly } from '../../shared/domain.ts';
-import { HttpError, assertCan, requirePermission, type SessionUser } from '../auth.ts';
+import { BUYER_FIELDS, CLOSING_ROLES, DEFAULT_LABELS, DISPOSITIONS, SOURCES, isManager, isViewOnly } from '../../shared/domain.ts';
+import { HttpError, assertCan, requirePermission } from '../auth.ts';
 import { all, get, getSetting, minutesFromNow, nowIso, run, setSetting, tx } from '../db.ts';
 import { audit, broadcast, leadScope, maskPhone, normalizePhone, phoneMasked, presentLead, visibleLead, workableLead } from '../services/core.ts';
 import { CAMPAIGN_ONLY_SQL, clauseSql, leadFilters, leadSort } from '../services/filters.ts';
-import { teamOf } from '../services/hierarchy.ts';
 import { buyersFor, homesFor } from '../services/matching.ts';
-import { assignLead, changeStage, ingestLead, logActivity, markResponded, nextTelecaller, rescore } from '../services/leads.ts';
+import { assignLead, changeStage, ingestLead, logActivity, markResponded, rescore } from '../services/leads.ts';
 import { draftReply, summarize } from '../services/ai.ts';
 import { sendAutomation } from '../services/whatsapp.ts';
 import { eraseDocuments } from './postsales.ts';
@@ -17,6 +16,7 @@ import { inboxNumberSql } from './messaging.ts';
 import { approvalsShownSql } from './sales.ts';
 import { noteLeadOpen, openFlagCount } from '../services/watch.ts';
 import { protectionOf } from '../services/protection.ts';
+import { allowedAssignees, assignLeads, autoDistribute, changeLeadStage, createFollowUp } from '../services/leadWrites.ts';
 
 export const crm = Router();
 
@@ -40,13 +40,6 @@ const leadFields = z.object({
   wa_opt_in: z.boolean().optional(),
   wa_opt_in_source: z.string().max(120).optional(),
 });
-
-/** Sourcing and Closing Managers, and anyone leading a team below company level, assign only within that team. */
-function allowedAssignees(user: SessionUser) {
-  if (user.role === 'admin') return null;
-  const reports = teamOf(user.id);
-  return reports.length || user.role === 'sourcing_manager' || user.role === 'closing_manager' ? [user.id, ...reports] : null;
-}
 
 // ---------- List ----------
 crm.get('/leads', (req, res) => {
@@ -299,14 +292,7 @@ crm.post('/leads/:id/manager-note', (req, res) => {
 });
 
 crm.post('/leads/:id/stage', (req, res) => {
-  const lead = workableLead(req.user, id(req.params.id));
-  const body = z.object({ stage: z.string().max(60), lost_reason: z.string().max(100).optional() }).parse(req.body);
-  if (![...STAGES, ...getSetting<string[]>('custom_stages', [])].includes(body.stage)) throw new HttpError(400, 'Unknown stage.');
-  if (lead.stage === 'Booked' && !['admin', 'site_head'].includes(req.user.role)) {
-    throw new HttpError(403, 'Only an admin or site head can change a booked lead.');
-  }
-  if (body.stage === 'Booked') throw new HttpError(400, 'Bookings are created through an approved booking request.');
-  changeStage(lead, body.stage, req.user.id, body.lost_reason);
+  changeLeadStage({ user: req.user, ip: req.ip }, id(req.params.id), req.body);
   res.json({ ok: true });
 });
 
@@ -372,55 +358,15 @@ crm.post('/leads/assign', requirePermission('lead.reassign'), (req, res) => {
     /** Needed when a lead being moved is protected (hot, follow-up, visit, negotiation, booked). */
     override_reason: z.string().trim().max(300).optional(),
   }).parse(req.body);
-  const limited = allowedAssignees(req.user);
-  if (limited && !limited.includes(body.owner_id)) throw new HttpError(403, 'You can assign leads only within your team.');
-
-  // Leads someone is actively working keep their owner, unless a manager gives a reason.
-  const leads = body.lead_ids.map((leadId) => visibleLead(req.user, leadId));
-  const guarded = leads
-    .filter((l) => l.owner_id && l.owner_id !== body.owner_id)
-    .map((l) => ({ lead: l, why: protectionOf(l) }))
-    .filter((g): g is { lead: any; why: string } => Boolean(g.why));
-  if (guarded.length) {
-    if (!isManager(req.user.role) && req.user.role !== 'admin') {
-      throw new HttpError(403, `${guarded.length === 1 ? `${guarded[0].lead.name} is` : `${guarded.length} leads are`} protected (${guarded[0].why}). Only a manager can move ${guarded.length === 1 ? 'it' : 'them'}.`);
-    }
-    if (!body.override_reason || body.override_reason.length < 5) {
-      const list = guarded.slice(0, 5).map((g) => `${g.lead.name} (${g.why})`).join(', ');
-      throw new HttpError(428, `Protected: ${list}${guarded.length > 5 ? ` and ${guarded.length - 5} more` : ''}. Type a reason to move ${guarded.length === 1 ? 'it' : 'them'}.`);
-    }
-  }
-  tx(() => {
-    for (const lead of leads) assignLead(lead.id, body.owner_id, req.user.id, 'Reassigned');
-  });
-  for (const g of guarded) {
-    audit(req, 'lead.protection_override', 'lead', g.lead.id, `${g.why}; from user ${g.lead.owner_id} to ${body.owner_id}; reason: ${body.override_reason}`);
-    logActivity(g.lead.id, 'assign', 'Protected lead moved by a manager', `${g.why}. Reason: ${body.override_reason}`, req.user.id);
-  }
-  audit(req, 'lead.reassign', 'lead', body.lead_ids.join(','), `to user ${body.owner_id}`);
-  res.json({ ok: true, overridden: guarded.length });
+  // Rules (team limit, scope, protection and its reason) live in services/leadWrites.ts, shared with the AI assistant.
+  const { overridden } = assignLeads({ user: req.user, ip: req.ip }, { leadIds: body.lead_ids, ownerId: body.owner_id, overrideReason: body.override_reason });
+  res.json({ ok: true, overridden });
 });
 
 /** Shares unassigned leads out by the same routing rule used for new leads. */
 crm.post('/leads/auto-distribute', requirePermission('lead.reassign'), (req, res) => {
-  const scope = leadScope(req.user);
-  const leads = all<{ id: number; project_id: number | null }>(
-    `SELECT l.id, l.project_id FROM leads l WHERE ${scope.sql} AND l.owner_id IS NULL ORDER BY l.created_at LIMIT 500`,
-    ...scope.params,
-  );
-  let assigned = 0;
-  tx(() => {
-    for (const lead of leads) {
-      const next = nextTelecaller(lead.project_id);
-      if (!next) break;
-      assignLead(lead.id, next.id, req.user.id, 'Auto distributed');
-      assigned += 1;
-      // Many leads share one second here, so a counter keeps the turns in order.
-      run('UPDATE users SET last_assigned_at = ? WHERE id = ?', `${nowIso()}.${String(assigned).padStart(3, '0')}`, next.id);
-    }
-  });
-  audit(req, 'lead.auto_distribute', 'lead', '', `${assigned} leads`);
-  res.json({ assigned, waiting: leads.length - assigned });
+  const { assigned, waiting } = autoDistribute({ user: req.user, ip: req.ip });
+  res.json({ assigned, waiting });
 });
 
 crm.delete('/leads/:id', requirePermission('lead.delete'), (req, res) => {
@@ -518,13 +464,7 @@ crm.post('/leads/:id/erase', requirePermission('lead.delete'), (req, res) => {
 
 // ---------- Tasks ----------
 crm.post('/leads/:id/tasks', (req, res) => {
-  const lead = workableLead(req.user, id(req.params.id));
-  const body = z.object({ type: z.string().min(2).max(30), due_at: z.string().min(10), notes: z.string().max(500).optional() }).parse(req.body);
-  if (Number.isNaN(Date.parse(`${body.due_at.replace(' ', 'T').slice(0, 19)}Z`))) throw new HttpError(400, 'That follow-up date and time is not valid.');
-  const owner = lead.owner_id ?? req.user.id;
-  run('INSERT INTO tasks(lead_id, owner_id, type, due_at, notes) VALUES(?, ?, ?, ?, ?)', lead.id, owner, body.type, body.due_at, body.notes ?? '');
-  logActivity(lead.id, 'task', `Follow-up set: ${body.type}`, body.notes ?? '', req.user.id);
-  broadcast('leads');
+  createFollowUp({ user: req.user, ip: req.ip }, id(req.params.id), req.body);
   res.status(201).json({ ok: true });
 });
 

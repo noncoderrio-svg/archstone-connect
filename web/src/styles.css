@@ -1099,3 +1099,8 @@ body:has(.action-bar) .assistant-mic { display: none; }
   .voice-orb .voice-orb-core, .voice-orb .voice-orb-ring { animation: none !important; transform: none !important; }
   .voice-orb[data-state='speaking'] .voice-orb-ring { opacity: 0.45; }
 }
+
+/* ---------- Assistant cards: a change waiting for the employee's Yes. ---------- */
+/* Long names and ids wrap inside the card on a phone instead of widening the chat. */
+.ai-card { overflow-wrap: anywhere; animation: rise 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+@media (prefers-reduced-motion: reduce) { .ai-card { animation: none; } }

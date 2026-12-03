@@ -373,7 +373,11 @@ export function recordClip(o: {
   };
 }
 
-export function listenBrowser(o: { lang: VoiceLang; onInterim?: (text: string) => void }): Listening<string | null> {
+/**
+ * `finalOnly` (answering a change card): only words the browser marked final, from a clean end, count. Half-heard
+ * interim words, or anything left when recognition ends with an error, give null, so they can never be a Yes.
+ */
+export function listenBrowser(o: { lang: VoiceLang; onInterim?: (text: string) => void; finalOnly?: boolean }): Listening<string | null> {
   let resolveDone!: (v: string | null) => void;
   let rejectDone!: (e: unknown) => void;
   const done = new Promise<string | null>((res, rej) => { resolveDone = res; rejectDone = rej; });
@@ -391,7 +395,7 @@ export function listenBrowser(o: { lang: VoiceLang; onInterim?: (text: string) =
     else resolveDone(value);
   };
   const result = () => {
-    const text = (finalText || interimText).replace(/\s+/g, ' ').trim();
+    const text = (o.finalOnly ? finalText : finalText || interimText).replace(/\s+/g, ' ').trim();
     return text ? text : null;
   };
 
@@ -440,7 +444,7 @@ export function listenBrowser(o: { lang: VoiceLang; onInterim?: (text: string) =
         case 'no-speech':
         case 'aborted':
         default:
-          settle(cancelled ? null : result());
+          settle(cancelled || o.finalOnly ? null : result());
       }
     };
     recognition.onend = () => settle(cancelled ? null : result());

@@ -7,7 +7,7 @@ import { DatePill, FilterBar, FilterPill, SearchBox, dateBounds, filterRows, use
 import { Page } from '../components/Layout.tsx';
 import { AdminSounds } from '../components/SoundSettings.tsx';
 import { LABEL_COLORS, LabelChip } from '../components/Labels.tsx';
-import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Segmented, Select, SelectField, Spinner, Switch, Tabs, TextField, cx, useAction, useConfirm } from '../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Segmented, Select, SelectField, Spinner, Switch, Tabs, TextField, cx, useAction, useConfirm, useToast } from '../components/ui.tsx';
 import { api, uploadWithProgress, useApi } from '../lib/api.ts';
 import { dateTime } from '../lib/format.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -516,7 +516,19 @@ function ReportSchedule({ settings, runs, onSaved }: { settings: any; runs: any[
     <label className="flex items-center gap-2 text-sm"><input type="checkbox" className="accent-[var(--brand)]" checked={s[k]} onChange={(e) => setS({ ...s, [k]: e.target.checked })} />{label}</label>
   );
   const save = () => run(() => api.put('/settings', { ...settings, report_schedule: s }), 'Schedule saved');
-  const sendNow = async () => { await run(() => api.post('/reports/send-now', { period: 'daily' }), 'Report sent to you'); onSaved(); };
+  const toast = useToast();
+  // Say honestly when the email or WhatsApp copy did not go: the report itself is always in the notifications.
+  const sendNow = async () => {
+    const out = await run(() => api.post<{ ok: boolean; runs?: { channel: string; status: string }[] }>('/reports/send-now', { period: 'daily' }));
+    if (out) {
+      // 'simulated' (WhatsApp not connected, e.g. a demo install) is a normal outcome, not a failure.
+      const failed = (out.runs ?? []).filter((r) => r.channel !== 'app' && r.status !== 'sent' && r.status !== 'simulated');
+      toast(failed.length
+        ? `Report is in your notifications, but ${failed.map((r) => `${r.channel === 'email' ? 'email' : 'WhatsApp'}: ${r.status}`).join('; ')}`
+        : 'Report sent to you', failed.length > 0);
+    }
+    onSaved();
+  };
   return (
     <div className="max-w-2xl space-y-4">
       <Card className="p-4">

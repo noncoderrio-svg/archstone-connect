@@ -287,17 +287,24 @@ export async function sendFollowUpDrips() {
 
 const istNow = () => new Date(Date.now() + 5.5 * 3600000);
 
-/** Sends one report to one person by every enabled route, and records each attempt. */
-export async function sendReportTo(userId: number, period: 'daily' | 'weekly') {
-  const u = get<any>('SELECT id, name, email, phone, role FROM users WHERE id = ?', userId);
-  if (!u) return;
+/**
+ * Sends one report to one person by every enabled route, records each attempt, and returns what was recorded.
+ * The report is built with the person's own view, including a scope an admin set for them (data_scope): without it a
+ * narrowed person would get a wider report by email than they see on screen.
+ */
+export async function sendReportTo(userId: number, period: 'daily' | 'weekly'): Promise<{ channel: string; status: string }[]> {
+  const u = get<any>('SELECT id, name, email, phone, role, data_scope FROM users WHERE id = ?', userId);
+  const runs: { channel: string; status: string }[] = [];
+  if (!u) return runs;
   const project_ids = all<any>('SELECT project_id FROM user_projects WHERE user_id = ?', userId).map((p) => p.project_id);
   const report = buildReport({ ...u, project_ids, must_change_password: 0, two_factor: false }, period === 'daily' ? 1 : 7);
   const summary = summaryLine(report);
   const label = period === 'daily' ? 'Daily' : 'Weekly';
   const schedule = getSetting('report_schedule', REPORT_DEFAULTS);
-  const record = (channel: string, status: string) =>
+  const record = (channel: string, status: string) => {
     run('INSERT INTO report_runs(period, user_id, channel, status, summary) VALUES(?, ?, ?, ?, ?)', period, userId, channel, status, summary);
+    runs.push({ channel, status });
+  };
 
   notify(userId, `${label} report is ready`, summary, '/reports');
   record('app', 'sent');
@@ -324,6 +331,7 @@ export async function sendReportTo(userId: number, period: 'daily' | 'weekly') {
       record('whatsapp', await sendToStaff(u.phone, 'staff_report', { period: label, summary }).catch((e) => `failed: ${(e as Error).message.slice(0, 120)}`));
     }
   }
+  return runs;
 }
 
 export const REPORT_DEFAULTS = { daily: false, weekly: false, hour: 9, email: true, whatsapp: false };
@@ -421,6 +429,7 @@ export async function tick() {
   try { rematchUnmatched(); } catch (e) { console.error('Call re-match failed:', (e as Error).message); }
   try { purgeOldTrash(); } catch (e) { console.error('Call trash clean-up failed:', (e as Error).message); }
   try { checkOfflinePhones(); } catch (e) { console.error('Phone health check failed:', (e as Error).message); }
+  void import('./aiExec/actions.ts').then((m) => m.sweepAiActions()).catch((e) => console.error('AI change sweep failed:', (e as Error).message)); // expire old AI change cards
   if (featureOn('calls')) void callAiTick().catch((e) => console.error('Call AI failed:', e.message));
   void marketingTick().catch((e) => console.error('Marketing team failed:', e.message));
   void checkPendingTemplates().catch((e) => console.error('Template status check failed:', e.message));

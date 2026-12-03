@@ -38,6 +38,19 @@ export const execSettingsSchema = z.object({
   prices: z.record(z.string().regex(/^[\w.-]+$/).max(60), price),
   /** Per tool: switched off, and the roles allowed to use it (empty: every role that has the CRM permission). */
   tools: z.record(z.string().regex(/^[a-z_]+$/).max(60), z.object({ enabled: z.boolean(), roles: z.array(z.enum(ROLES)) })),
+  // ---------- Changes by the AI (Release C) ----------
+  /** Master switch: off, the AI proposes no change at all, whatever the tool switches say. */
+  writes_enabled: z.boolean(),
+  /** How long a change card waits for the employee's Yes. */
+  action_expiry_minutes: z.number().int().min(2).max(60),
+  /** How long a change sent for admin approval waits. */
+  approval_expiry_hours: z.number().int().min(1).max(72),
+  /** Changes one person may make through the AI in an India day. 0 means no limit. */
+  max_writes_per_user_day: z.number().int().min(0).max(500),
+  /** Above this many records a change is high risk: the count must be typed, and a non-admin needs an admin's approval. */
+  high_risk_records: z.number().int().min(1).max(500),
+  /** A spoken yes may confirm a normal change (never a high-risk one or one that needs a reason). */
+  voice_confirm: z.boolean(),
 });
 export type ExecSettings = z.infer<typeof execSettingsSchema>;
 
@@ -64,6 +77,12 @@ export const DEFAULT_EXEC: ExecSettings = {
   retention_days: 180,
   prices: DEFAULT_PRICES,
   tools: {},
+  writes_enabled: false,
+  action_expiry_minutes: 10,
+  approval_expiry_hours: 24,
+  max_writes_per_user_day: 40,
+  high_risk_records: 25,
+  voice_confirm: true,
 };
 
 const toolSwitch = z.object({ enabled: z.boolean(), roles: z.array(z.string()) });

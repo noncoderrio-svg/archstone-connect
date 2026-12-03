@@ -1,8 +1,8 @@
-// The fixed list of tools the AI may use. Release A: look-ups only, nothing here changes data.
-// Every tool runs as the person asking, inside the same visibility rules the screens use (leadScope and friends).
-// The AI cannot add tools: an admin can only switch these off or limit them to some roles.
+// The fixed list of tools the AI may use: look-ups, which run at once, and changes (Release C, in actions.ts), which only
+// make a card that the employee must confirm. Every tool runs as the person asking, inside the same visibility rules the
+// screens use (leadScope and friends). The AI cannot add tools: an admin can only switch these off or limit them to some roles.
 import { z } from 'zod';
-import { BOOKING_ROLES, isManager, isViewOnly, type Action, type FeatureKey, type Role } from '../../../shared/domain.ts';
+import { BOOKING_ROLES, isManager } from '../../../shared/domain.ts';
 import { HttpError, type SessionUser } from '../../auth.ts';
 import { all, get, nowIso } from '../../db.ts';
 import { leadScope, visibleLead } from '../core.ts';
@@ -11,21 +11,11 @@ import { agentPerformance } from '../performance.ts';
 import { protectionOf } from '../protection.ts';
 import { buildReport, summaryLine, targetProgress } from '../reports.ts';
 import { featureOn } from '../workplace.ts';
+import { WRITE_TOOLS } from './actions.ts';
+import { toolAllowed, type ExecTool, type ReadTool } from './toolBase.ts';
 
-export interface ExecTool {
-  name: string;
-  /** What the AI is told the tool does. */
-  description: string;
-  /** Shown to admins in the Command Center. */
-  label: string;
-  args: z.ZodObject<any>;
-  kind: 'read';
-  permission?: Action;
-  feature?: FeatureKey;
-  /** Only these roles, whatever an admin chooses (for example bookings). */
-  roles?: readonly Role[];
-  run: (user: SessionUser, args: any) => unknown;
-}
+export type { ExecTool, Outcome, Prepared, ReadTool, WriteTool } from './toolBase.ts';
+export { toolAllowed };
 
 const id = z.coerce.number().int().positive();
 const limit = (max: number, fallback: number) => z.coerce.number().int().min(1).max(max).default(fallback);
@@ -55,7 +45,7 @@ function leadRows(user: SessionUser, q: Record<string, unknown>, order: string, 
 
 const SORT_SQL = { activity: 'l.last_activity_at DESC', newest: 'l.created_at DESC', score: 'l.score DESC, l.last_activity_at DESC' } as const;
 
-export const TOOLS: ExecTool[] = [
+const READ_TOOLS: ReadTool[] = [
   {
     name: 'search_leads',
     label: 'Search leads',
@@ -187,6 +177,7 @@ export const TOOLS: ExecTool[] = [
     kind: 'read',
     feature: 'bookings',
     roles: BOOKING_ROLES,
+    viewOnlyOk: true,
     args: z.object({ project_id: id.optional(), limit: limit(25, 10) }),
     run: (user, a) => {
       const scope = leadScope(user);
@@ -204,6 +195,7 @@ export const TOOLS: ExecTool[] = [
   {
     name: 'list_projects',
     label: 'Projects and inventory',
+    viewOnlyOk: true,
     description: 'Projects with their id, location, type, configurations, starting price in lakhs, RERA number and flat counts by status (Available, Held, Booked, Sold). Use the id in other tools.',
     kind: 'read',
     args: z.object({}),
@@ -263,6 +255,7 @@ export const TOOLS: ExecTool[] = [
   {
     name: 'get_my_targets',
     label: 'My targets',
+    viewOnlyOk: true,
     description: "The user's own monthly targets and progress.",
     kind: 'read',
     args: z.object({}),
@@ -270,22 +263,10 @@ export const TOOLS: ExecTool[] = [
   },
 ];
 
-export const toolByName = (name: string) => TOOLS.find((t) => t.name === name);
+/** Every tool, look-ups first. One list, so the Command Center and its saved switches always cover the change tools too. */
+export const TOOLS: ExecTool[] = [...READ_TOOLS, ...WRITE_TOOLS];
 
-/** Whether this person may use this tool now: switched on, their role allowed, the CRM permission and part switched on. */
-export function toolAllowed(user: SessionUser, tool: ExecTool, switches: Record<string, { enabled: boolean; roles: string[] }>): string | null {
-  const sw = switches[tool.name];
-  if (sw && !sw.enabled) return 'This tool is switched off in the AI Command Center.';
-  if (sw && sw.roles.length && !sw.roles.includes(user.role)) return 'Your role may not use this tool.';
-  if (tool.roles && !tool.roles.includes(user.role as Role)) return 'Your role may not use this tool.';
-  if (tool.feature && !featureOn(tool.feature)) return 'This part of the CRM is switched off.';
-  if (tool.permission && !user.permissions.includes(tool.permission)) return 'You do not have permission for this.';
-  if (isViewOnly(user.role) && tool.name !== 'get_bookings' && tool.name !== 'list_projects' && tool.name !== 'get_my_targets') {
-    // View-only roles (Payment Follow-up) see buyers, not lead work.
-    return 'Your role can view bookings but not work leads.';
-  }
-  return null;
-}
+export const toolByName = (name: string) => TOOLS.find((t) => t.name === name);
 
 /** JSON schema for the AI, from the zod arguments. */
 export function toolSpec(tool: ExecTool) {

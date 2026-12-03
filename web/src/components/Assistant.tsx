@@ -1,16 +1,26 @@
-import { ArrowUp, AudioLines, Check, Copy, History, Languages, Mic, MicOff, RotateCcw, Search, Sparkles, Square, Volume2, VolumeX, X } from 'lucide-react';
-import { useEffect, useMemo, useReducer, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
+import { ArrowUp, AudioLines, Check, Copy, History, Languages, LoaderCircle, Mic, MicOff, RotateCcw, Search, ShieldCheck, Sparkles, Square, TriangleAlert, Volume2, VolumeX, X } from 'lucide-react';
+import { useEffect, useId, useMemo, useReducer, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useLocation } from 'react-router-dom';
-import { LANG_NAMES, speakable, type VoiceLang } from '../../../shared/voiceText.ts';
+import { LANG_NAMES, cardSpoken, confirmPrompt, confirmWord, speakable, type VoiceLang } from '../../../shared/voiceText.ts';
 import { ApiError, api } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { inAndroidApp } from '../lib/device.ts';
 import { VoiceError, listenBrowser, recordClip, speak, stopSpeaking, unlockSpeech, voiceSupport, type Listening } from '../lib/voice.ts';
 import { RichText, plainText } from './RichText.tsx';
-import { IconButton, Skyline, cx } from './ui.tsx';
+import { Badge, IconButton, Skyline, cx } from './ui.tsx';
 
 interface Used { name: string; label: string; ok: boolean }
-interface Line { role: 'user' | 'assistant'; text: string; failed?: boolean; note?: boolean; tools?: Used[] }
+interface CardRecord { lead_id?: number; user_id?: number; name: string; from?: string; to?: string; note?: string }
+/** A change the AI prepared, exactly as the server built it. Nothing on it comes from the browser or the model's own words. */
+interface CardView {
+  id: number; key: string; tool: string; label: string; summary: string; question: string; records: CardRecord[]; count: number;
+  risk: 'normal' | 'high'; needs_reason: boolean; warnings: string[]; status: string; expires_at: string; outcome: string;
+  voice_ok: boolean; needs_approval: boolean;
+}
+interface Line { role: 'user' | 'assistant'; text: string; failed?: boolean; note?: boolean; tools?: Used[]; action?: CardView; action_id?: number }
+type Decision = 'confirm' | 'cancel';
+interface DecideExtra { via?: 'tap' | 'voice'; reason?: string; typed_count?: number }
+interface Decided { action: CardView | null; error: string }
 interface Past { id: number; title: string; updated_at: string }
 
 type Engine = 'gemini' | 'browser';
@@ -45,6 +55,253 @@ const isCancel = (e: unknown) => e instanceof ApiError && e.status === 0 && e.me
 /** True when a transcript has real words: not empty, not only noise tags like "[inaudible]" or "(music)", not only dots. */
 const heardWords = (t: string) => /[\p{L}\p{N}]/u.test(t.replace(/\[[^\]]*\]|\([^)]*\)/g, ' '));
 const plainError = (e: unknown) => (e instanceof TypeError ? 'Could not reach the server. Check your connection and try again.' : (e as Error)?.message || 'Something went wrong. Please try again.');
+
+// ---------- Cards: changes the AI prepared, waiting for the employee's Yes ----------
+/** The server's fixed answer for a turn that made a card; a past chat puts each card back under it. */
+const PREPARED = "I've prepared this.";
+/** Cards that still take an answer. */
+const OPEN_CARD = new Set(['pending', 'awaiting_approval']);
+type Tone = 'neutral' | 'brand' | 'green' | 'amber' | 'red' | 'info';
+/** How each state looks, and what it says when the server gave no outcome text. */
+const CARD_STATE: Record<string, { label: string; tone: Tone; text: string }> = {
+  pending: { label: 'Waiting for your answer', tone: 'brand', text: '' },
+  awaiting_approval: { label: 'Waiting for admin approval', tone: 'amber', text: 'Sent to an admin. Nothing changes until an admin approves it.' },
+  running: { label: 'Working', tone: 'info', text: 'Doing it now…' },
+  done: { label: 'Done', tone: 'green', text: 'Done.' },
+  failed: { label: 'Failed', tone: 'red', text: 'The CRM could not do this. Nothing was changed.' },
+  cancelled: { label: 'Cancelled', tone: 'neutral', text: 'Cancelled. Nothing was changed.' },
+  expired: { label: 'Expired', tone: 'neutral', text: 'This card has expired. Nothing was changed. Ask again.' },
+  stale: { label: 'Out of date', tone: 'amber', text: 'The records changed after this card was made. Nothing was changed. Ask again if you still want this.' },
+  superseded: { label: 'Replaced', tone: 'neutral', text: 'A newer card replaced this one. Nothing was changed.' },
+  rejected: { label: 'Not approved', tone: 'red', text: 'An admin did not approve this. Nothing was changed.' },
+};
+const cardState = (status: string) => CARD_STATE[status] ?? { label: status, tone: 'neutral' as Tone, text: '' };
+/** What the card says happened: the server's outcome, else the plain meaning of its state. */
+const cardResult = (a: CardView) => a.outcome || cardState(a.status).text;
+const NOUNS: Record<string, [string, string]> = {
+  assign_leads: ['lead', 'leads'], distribute_unassigned: ['lead', 'leads'], update_lead_stage: ['lead', 'leads'], update_lead_temperature: ['lead', 'leads'],
+  create_followup: ['lead', 'leads'], distribute_call_list_batch: ['number to call', 'numbers to call'], message_staff: ['person', 'people'],
+};
+const countWords = (a: CardView) => {
+  const [one, many] = NOUNS[a.tool] ?? ['record', 'records'];
+  return `${a.count} ${a.count === 1 ? one : many}`;
+};
+/** Server times are UTC 'YYYY-MM-DD HH:MM:SS'; anything else is left to the browser. */
+const utcMs = (t: string) => Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(t) ? `${t.replace(' ', 'T')}Z` : t);
+/** Local clock time of a server UTC time, for screen readers and lists. */
+const expiresAt = (t: string) => {
+  const ms = utcMs(t);
+  return Number.isFinite(ms) ? new Date(ms).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) : t;
+};
+const timeLeft = (ms: number) => {
+  if (ms <= 0) return 'Expires now';
+  const s = Math.ceil(ms / 1000);
+  if (s < 90) return `Expires in ${s} s`;
+  const m = Math.round(s / 60);
+  if (m < 90) return `Expires in ${m} min`;
+  return `Expires in ${Math.round(m / 60)} h`;
+};
+/**
+ * A past chat: each card goes back under the answer that proposed it. Answers saved with the card's id get exactly that
+ * card (under the newest answer when the same card was offered twice); older answers without an id fall back to the
+ * order of the server's fixed "I've prepared this." line. The outcome line the server added after a decision is not
+ * repeated, because the card already shows it.
+ */
+function withCards(lines: Line[], actions: CardView[]): Line[] {
+  const cards = [...actions].sort((a, b) => a.id - b.id);
+  const byId = new Map(cards.map((a) => [a.id, a]));
+  const outcomes = new Set(cards.map((a) => a.outcome).filter(Boolean));
+  const lastLineFor = new Map<number, number>();
+  lines.forEach((l, i) => { if (l.role === 'assistant' && l.action_id !== undefined && byId.has(l.action_id)) lastLineFor.set(l.action_id, i); });
+  const used = new Set(lastLineFor.keys());
+  const rest = cards.filter((a) => !used.has(a.id));
+  const out: Line[] = [];
+  let k = 0;
+  lines.forEach((line, i) => {
+    const { action_id: actionId, ...l } = line;
+    if (l.role === 'assistant' && outcomes.has(l.text)) return;
+    if (actionId !== undefined && byId.has(actionId)) {
+      out.push(lastLineFor.get(actionId) === i ? { ...l, action: byId.get(actionId) } : l);
+    } else if (actionId === undefined && l.role === 'assistant' && k < rest.length && l.text.startsWith(PREPARED)) out.push({ ...l, action: rest[k++] });
+    else out.push(l);
+  });
+  for (; k < rest.length; k++) out.push({ role: 'assistant', text: '', action: rest[k] });
+  return out;
+}
+/** Said when a card has to be answered by tap: high risk, a reason or a typed count is needed, or voice answers are off. */
+const ON_SCREEN: Record<VoiceLang, string> = {
+  en: 'Please check and confirm this one on screen.',
+  hi: 'कृपया इसे स्क्रीन पर देखकर पुष्टि करें।',
+  mr: 'कृपया हे स्क्रीनवर पाहून खात्री करा.',
+};
+const SAY_YES_NO: Record<VoiceLang, string> = {
+  en: 'Please say yes or no, or tap the card.',
+  hi: 'कृपया हाँ या नहीं बोलें, या कार्ड पर टैप करें।',
+  mr: 'कृपया हो किंवा नाही म्हणा, किंवा कार्डवर टॅप करा.',
+};
+const TAP_CARD: Record<VoiceLang, string> = {
+  en: 'Tap Yes or No on the card.',
+  hi: 'कार्ड पर Yes या No टैप करें।',
+  mr: 'कार्डवर Yes किंवा No टॅप करा.',
+};
+
+/** A clock that ticks once a second while `on`, for the expiry countdown. */
+function useNow(on: boolean) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    if (!on) return;
+    setNow(Date.now());
+    const t = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [on]);
+  return now;
+}
+
+/**
+ * The card for one prepared change. Yes is never focused for the person and is a plain button: Enter in the message box
+ * cannot reach it. The card shows only what the server sent, and every answer goes back to the server for the real result.
+ */
+function ActionCard({ card, onDecide, onRefresh }: {
+  card: CardView;
+  onDecide: (card: CardView, kind: Decision, extra?: DecideExtra) => Promise<Decided>;
+  onRefresh: (card: CardView) => Promise<CardView | null>;
+}) {
+  const uid = useId();
+  const [reason, setReason] = useState('');
+  const [typed, setTyped] = useState('');
+  const [busy, setBusy] = useState<Decision | 'check' | null>(null);
+  const [error, setError] = useState('');
+  const open = OPEN_CARD.has(card.status);
+  const pending = card.status === 'pending';
+  const high = card.risk === 'high';
+  const now = useNow(open);
+  const left = utcMs(card.expires_at) - now;
+  const timedOut = open && Number.isFinite(left) && left <= 0;
+  // When the clock says it has run out, ask the server once: it decides (this device's clock may be off).
+  const asked = useRef('');
+  useEffect(() => {
+    if (!timedOut || asked.current === card.expires_at) return;
+    asked.current = card.expires_at;
+    void onRefresh(card);
+  }, [timedOut, card, onRefresh]);
+
+  const go = async (kind: Decision) => {
+    if (busy) return;
+    const extra: DecideExtra = { via: 'tap' };
+    if (kind === 'confirm' && pending) {
+      if (card.needs_reason) {
+        if (reason.trim().length < 5) { setError('Type a reason of at least 5 characters.'); return; }
+        extra.reason = reason.trim();
+      }
+      if (high) {
+        if (!/^\d+$/.test(typed.trim())) { setError('Type the number of records to confirm.'); return; }
+        extra.typed_count = Number(typed.trim());
+      }
+    }
+    setBusy(kind);
+    setError('');
+    const r = await onDecide(card, kind, extra);
+    setBusy(null);
+    setError(r.error);
+  };
+  const check = async () => {
+    setBusy('check');
+    const r = await onRefresh(card);
+    setBusy(null);
+    setError(r ? '' : 'Could not reach the server to check this card. Try again in a moment.');
+  };
+
+  const state = cardState(card.status);
+  const shown = card.records.slice(0, 10);
+  const more = Math.max(0, card.records.length - shown.length);
+  const border = state.tone === 'green' ? 'border-ok/40' : state.tone === 'red' ? 'border-danger/40' : state.tone === 'amber' ? 'border-warn/40' : open ? 'border-brand/40' : 'border-line';
+  return (
+    <div role="group" aria-label={`Change prepared by the assistant: ${card.label || card.summary}`} className={cx('ai-card mt-2 rounded-2xl border bg-surface p-3 shadow-sm', border)}>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <p className="flex items-center gap-1.5 text-[12.5px] font-bold text-muted"><ShieldCheck size={14} aria-hidden />{card.label || 'Change'}</p>
+        <Badge tone={state.tone}>{state.label}</Badge>
+      </div>
+      <p className="mt-1.5 text-[15px] font-semibold break-words text-ink">{card.summary}</p>
+      {card.question && <p className="mt-1 text-[12.5px] break-words text-muted">You asked: “{card.question}”</p>}
+
+      <p className="num mt-2.5 text-[12.5px] font-bold text-ink">{countWords(card)}</p>
+      {!!shown.length && (
+        <ul className="mt-1 divide-y divide-line/70 rounded-xl border border-line/70 px-2.5 text-[13px]">
+          {shown.map((r, i) => (
+            <li key={`${r.lead_id ?? ''}-${r.user_id ?? ''}-${i}`} className="py-1.5 break-words">
+              <span className="font-medium text-ink">{r.name}</span>
+              {r.lead_id ? <span className="num text-muted"> #{r.lead_id}</span> : null}
+              {(r.from || r.to) && <span className="text-body"> · {r.from || '—'} → {r.to || '—'}</span>}
+              {r.note && <span className="block text-[12.5px] text-muted">{r.note}</span>}
+            </li>
+          ))}
+        </ul>
+      )}
+      {more > 0 && <p className="num mt-1 text-[12.5px] text-muted">and {more} more</p>}
+
+      {!!card.warnings?.length && open && (
+        <ul className="mt-2 space-y-1">
+          {card.warnings.map((w) => <li key={w} className="flex items-start gap-1.5 text-[12.5px] text-warn-ink"><TriangleAlert size={13} className="mt-0.5 shrink-0" aria-hidden />{w}</li>)}
+        </ul>
+      )}
+
+      {open && Number.isFinite(left) && (
+        // The ticking countdown is kept out of the chat's live region (it would be read out every second); screen
+        // readers get the fixed expiry time instead.
+        <p className="num mt-2 text-[12px] text-muted" aria-live="off">
+          <span aria-hidden>{timedOut ? 'Expires now' : timeLeft(left)}</span>
+          <span className="sr-only">{timedOut ? 'Expired' : `Expires at ${expiresAt(card.expires_at)}`}</span>
+        </p>
+      )}
+      {card.status === 'awaiting_approval' && <p className="mt-1.5 text-[13px] text-body">{cardResult(card)}</p>}
+
+      {pending && card.needs_reason && (
+        <div className="mt-2.5">
+          <label htmlFor={`${uid}-reason`} className="text-[12.5px] font-bold text-ink">Why move protected leads? (your own words, at least 5 characters)</label>
+          <textarea id={`${uid}-reason`} rows={2} maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)}
+            className="mt-1 w-full resize-none rounded-xl border border-line bg-surface px-3 py-2 text-[14px] text-ink focus:border-brand/60 focus:outline-none" />
+        </div>
+      )}
+      {pending && high && (
+        <div className="mt-2.5">
+          <label htmlFor={`${uid}-count`} className="text-[12.5px] font-bold text-ink">This is a large change. Type the number ({card.count}) to confirm</label>
+          <input id={`${uid}-count`} type="text" inputMode="numeric" autoComplete="off" maxLength={4} value={typed} onChange={(e) => setTyped(e.target.value.replace(/\D/g, ''))}
+            className="num mt-1 h-10 w-28 rounded-xl border border-line bg-surface px-3 text-[14px] text-ink focus:border-brand/60 focus:outline-none" />
+        </div>
+      )}
+      {pending && card.needs_approval && <p className="mt-2 text-[12.5px] text-body">An admin must approve this before anything changes. Yes sends it to them.</p>}
+
+      {open && (
+        <div className="mt-3 grid grid-cols-2 gap-2">
+          {pending && (
+            <button type="button" onClick={() => void go('confirm')} disabled={!!busy}
+              className="press inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl bg-brand px-3 text-[14px] font-semibold text-white hover:bg-brand-strong disabled:opacity-50 dark:text-slate-950">
+              {busy === 'confirm' && <LoaderCircle size={15} className="animate-spin" aria-hidden />}{card.needs_approval ? 'Send for admin approval' : 'Yes, do it'}
+            </button>
+          )}
+          <button type="button" onClick={() => void go('cancel')} disabled={!!busy}
+            className={cx('press inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3 text-[14px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-50', !pending && 'col-span-2')}>
+            {busy === 'cancel' && <LoaderCircle size={15} className="animate-spin" aria-hidden />}No, cancel
+          </button>
+        </div>
+      )}
+      {card.status === 'running' && (
+        <p className="mt-2 flex items-center gap-1.5 text-[13px] text-body" role="status"><LoaderCircle size={14} className="animate-spin" aria-hidden />{cardResult(card)}</p>
+      )}
+      {!open && card.status !== 'running' && (
+        <p className={cx('mt-2 text-[13.5px] break-words', state.tone === 'green' ? 'text-ok-ink' : state.tone === 'red' ? 'text-danger-ink' : 'text-body')}>{cardResult(card)}</p>
+      )}
+      {error && (open || card.status === 'running') && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-danger-ink" role="alert">
+          <span className="break-words">{error}</span>
+          <button type="button" onClick={() => void check()} disabled={!!busy} className="rounded-md px-1 text-[12.5px] font-semibold text-brand-ink underline disabled:opacity-50">
+            {busy === 'check' ? 'Checking…' : 'Check again'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
 
 /**
  * Opens the assistant from anywhere: with a question ready (a string), or straight into listening ({ voice: true }).
@@ -111,6 +368,8 @@ export function Assistant() {
   const panel = useRef<HTMLElement>(null);
   const micBtn = useRef<HTMLButtonElement>(null);
   const startRef = useRef<() => void>(() => undefined);
+  // The card a spoken yes or no would answer: bound to that card's id and key, never "the latest card".
+  const awaiting = useRef<{ id: number; key: string; tries: number } | null>(null);
 
   const setConv = (id: number | null) => { conv.current = id; setConversationId(id); };
 
@@ -148,6 +407,7 @@ export function Assistant() {
     sid.current++;
     speechGen.current++;
     inSession.current = false;
+    awaiting.current = null; // Stop, Esc, a hidden tab or a closed panel never answers a card.
     listening.current?.cancel();
     listening.current = null;
     stopSpeech.current?.();
@@ -225,10 +485,20 @@ export function Assistant() {
     document.addEventListener('visibilitychange', onHide);
     return () => { document.removeEventListener('visibilitychange', onHide); if (inSession.current) endRef.current(); };
   }, []);
+  // Cards waiting for an admin, or still being done, are checked now and then while the panel is open, so the real result shows up.
+  const refreshRef = useRef<(card: CardView) => Promise<CardView | null>>(async () => null);
+  useEffect(() => {
+    if (!open) return;
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      for (const l of linesNow.current) if (l.action && (l.action.status === 'awaiting_approval' || l.action.status === 'running')) void refreshRef.current(l.action);
+    }, 30000);
+    return () => clearInterval(t);
+  }, [open]);
 
   if (!can('ai.use')) return null;
 
-  const ask = async (question: string, voice?: { lang: VoiceLang }): Promise<{ text: string; failed: boolean } | null> => {
+  const ask = async (question: string, voice?: { lang: VoiceLang }): Promise<{ text: string; failed: boolean; action?: CardView } | null> => {
     const q = question.trim();
     if (!q || asking.current) return null;
     setLines((l) => [...l, { role: 'user', text: q }]);
@@ -247,8 +517,13 @@ export function Assistant() {
       }, ctl.signal);
       if (mine !== chat.current) return null;
       setConv(r.conversation_id);
-      setLines((l) => [...l, { role: 'assistant', text: r.text, tools: r.tools }]);
-      return { text: r.text, failed: false };
+      const action: CardView | undefined = r.action ?? undefined;
+      // The same open card offered again moves under this answer, so one card is never drawn twice.
+      setLines((l) => [
+        ...l.map((x) => (action && x.action?.id === action.id ? (({ action: _old, ...rest }) => rest)(x) : x)),
+        { role: 'assistant', text: r.text, tools: r.tools, ...(action ? { action } : {}) },
+      ]);
+      return { text: r.text, failed: false, action };
     } catch (err) {
       if (mine !== chat.current) return null;
       if (isCancel(err)) {
@@ -285,7 +560,9 @@ export function Assistant() {
     try {
       const c = await api.get(`/ai/conversations/${id}`);
       if (mine !== chat.current) return;
-      setLines(c.lines.map((l: { role: 'user' | 'assistant'; text: string }) => ({ role: l.role, text: l.text })));
+      setLines(withCards(c.lines.map((l: { role: 'user' | 'assistant'; text: string; action_id?: number }) => ({
+        role: l.role, text: l.text, ...(typeof l.action_id === 'number' ? { action_id: l.action_id } : {}),
+      })), Array.isArray(c.actions) ? c.actions : []));
       setConv(c.id);
     } catch (err) {
       setLines([{ role: 'assistant', text: (err as Error).message, failed: true }]);
@@ -298,6 +575,71 @@ export function Assistant() {
       e.preventDefault();
       void ask(text);
     }
+  };
+
+  // ---------- Cards ----------
+  /** Puts the server's latest view of a card on screen. A view without a key keeps the one we were given. */
+  const putAction = (a: CardView) => setLines((ls) => {
+    let changed = false;
+    const next = ls.map((l) => {
+      if (!l.action || l.action.id !== a.id) return l;
+      const action = { ...a, key: a.key || l.action.key };
+      if (JSON.stringify(action) === JSON.stringify(l.action)) return l;
+      changed = true;
+      return { ...l, action };
+    });
+    // Unchanged: keep the same list, so a routine check does not scroll the chat.
+    return changed ? next : ls;
+  });
+  const refreshAction = async (card: CardView): Promise<CardView | null> => {
+    try {
+      const r = await api.get<{ action: CardView }>(`/ai/actions/${card.id}`);
+      if (r?.action) { putAction(r.action); return r.action; }
+    } catch { /* Unreachable or gone; the caller says so. */ }
+    return null;
+  };
+  refreshRef.current = refreshAction;
+  /**
+   * Answers a card on the server. Only the server's reply changes what the card shows: after a lost connection, a Stop or a
+   * refusal the card is fetched again, so it never shows "done" unless the CRM said so.
+   */
+  const decide = async (card: CardView, kind: Decision, extra: DecideExtra = {}): Promise<Decided> => {
+    const body = kind === 'confirm'
+      ? { key: card.key, via: extra.via ?? 'tap', ...(extra.reason ? { reason: extra.reason } : {}), ...(extra.typed_count !== undefined ? { typed_count: extra.typed_count } : {}) }
+      : { key: card.key };
+    try {
+      const r = await api.post<{ action: CardView; replayed?: boolean }>(`/ai/actions/${card.id}/${kind}`, body);
+      if (r?.action) putAction(r.action);
+      return { action: r?.action ?? null, error: '' };
+    } catch (e) {
+      const message = plainError(e);
+      // A plain input problem (reason, typed number, voice not allowed): the card has not changed.
+      if (e instanceof ApiError && e.status === 400) return { action: null, error: message };
+      const now = await refreshAction(card);
+      if (!now) {
+        const lost = e instanceof TypeError || (e instanceof ApiError && e.status === 0);
+        return { action: null, error: lost && kind === 'confirm' ? 'We could not confirm the result. Check again before trying again.' : message };
+      }
+      return { action: now, error: OPEN_CARD.has(now.status) || now.status === 'running' ? message : '' };
+    }
+  };
+  /** A tap on a card takes over from a spoken answer that was being waited for. */
+  const tapDecide = (card: CardView, kind: Decision, extra?: DecideExtra) => {
+    if (awaiting.current?.id === card.id) {
+      awaiting.current = null;
+      if (inSession.current) {
+        speechGen.current++;
+        stopSpeech.current?.();
+        stopSpeech.current = null;
+        stopSpeaking();
+        listening.current?.cancel();
+        listening.current = null;
+        setLevel(0);
+        setPhase('idle');
+        setStatus('');
+      }
+    }
+    return decide(card, kind, { ...extra, via: 'tap' });
   };
 
   // ---------- Voice ----------
@@ -348,13 +690,60 @@ export function Assistant() {
     });
   };
 
-  /** One turn: listen, turn speech into words, ask, show and read the answer. */
-  const listenTurn = async (s: number): Promise<void> => {
+  /** Stops waiting for a spoken yes or no; the card stays on screen for a tap. */
+  const confirmStop = (s: number) => {
+    awaiting.current = null;
+    if (!alive(s)) return;
+    setLevel(0);
+    setPhase('idle');
+    setStatus(TAP_CARD[voiceNow().lang]);
+  };
+  /**
+   * The answer to a card, by voice. Only a whole-utterance yes or no counts (confirmWord); anything else asks once more,
+   * then leaves the card for a tap. The request goes to the card that was read out, with its own key.
+   */
+  const answerCard = async (s: number, words: string) => {
+    const target = awaiting.current;
+    if (!target || !alive(s)) return;
+    const v = voiceNow();
+    if (!words.trim()) { confirmStop(s); return; }
+    const card = linesNow.current.find((l) => l.action?.id === target.id)?.action;
+    if (!card || card.status !== 'pending') {
+      awaiting.current = null;
+      setPhase('idle');
+      setStatus(card ? cardResult(card) : '');
+      return;
+    }
+    const word = heardWords(words) ? confirmWord(words, v.lang) : null;
+    if (word !== 'yes' && word !== 'no') {
+      target.tries++;
+      if (target.tries >= 2) { confirmStop(s); return; }
+      setStatus(SAY_YES_NO[v.lang]);
+      sayThen(s, SAY_YES_NO[v.lang], () => { if (alive(s) && awaiting.current === target) void listenTurn(s, true); });
+      return;
+    }
+    awaiting.current = null;
+    setPhase('processing');
+    setStatus(word === 'yes' ? 'Doing it…' : 'Cancelling…');
+    const r = await decide({ ...card, key: target.key }, word === 'yes' ? 'confirm' : 'cancel', { via: 'voice' });
+    if (!alive(s)) return;
+    // Only what the server reported is said: its outcome, or why the card could not be answered.
+    const said = r.action && !OPEN_CARD.has(r.action.status) && r.action.status !== 'running' ? cardResult(r.action) : r.error || (r.action ? cardResult(r.action) : '') || TAP_CARD[v.lang];
+    const spoken = speakable(said, { lang: v.lang, names: voiceNow().c?.speak_names ?? false });
+    setStatus(spoken || said);
+    sayThen(s, spoken, () => afterReply(s));
+  };
+
+  /** One turn: listen, turn speech into words, ask, show and read the answer. With `forCard`, the words answer the card being waited on instead. */
+  const listenTurn = async (s: number, forCard = false): Promise<void> => {
     if (!alive(s)) return;
     const v = voiceNow();
     const c = v.c;
-    if (!c || !v.on || !v.engine) { fail(s, 'Voice is not available right now.'); return; }
-    const continuous = v.mode === 'continuous';
+    if (!c || !v.on || !v.engine) { awaiting.current = null; fail(s, 'Voice is not available right now.'); return; }
+    // A yes or no is listened for once, the same in both modes: no waiting through a quiet spell for it.
+    const continuous = v.mode === 'continuous' && !forCard;
+    // A tap on the card while listening took over; this turn ends quietly.
+    const tapped = () => forCard && !awaiting.current;
     const idleLeft = Math.max(2, c.continuous_idle_seconds - (Date.now() - idleSince.current) / 1000);
     setPhase('listening');
     setStatus('Listening…');
@@ -366,9 +755,9 @@ export function Assistant() {
         listening.current = rec;
         const clip = await rec.done;
         if (listening.current === rec) listening.current = null;
-        if (!alive(s)) return;
+        if (!alive(s) || tapped()) return;
         setLevel(0);
-        if (!clip) { if (continuous) quietEnd(); else notCaught(s); return; }
+        if (!clip) { if (forCard) confirmStop(s); else if (continuous) quietEnd(); else notCaught(s); return; }
         setPhase('processing');
         setStatus('Working out what you said…');
         const ctl = new AbortController();
@@ -379,11 +768,12 @@ export function Assistant() {
           if (request.current === ctl) request.current = null;
         }
       } else {
-        const rec = listenBrowser({ lang: v.lang, onInterim: (t) => { if (alive(s)) setStatus(t); } });
+        // A card's Yes counts only from final words with a clean end: never a half-heard word or an error.
+        const rec = listenBrowser({ lang: v.lang, finalOnly: forCard, onInterim: (t) => { if (alive(s)) setStatus(t); } });
         listening.current = rec;
         words = await rec.done;
         if (listening.current === rec) listening.current = null;
-        if (!alive(s)) return;
+        if (!alive(s) || tapped()) return;
         // The browser gives up after a few quiet seconds; in continuous mode keep waiting until the idle time is used up.
         if (!words?.trim() && continuous) {
           if (Date.now() - idleSince.current < c.continuous_idle_seconds * 1000) { void listenTurn(s); return; }
@@ -392,9 +782,11 @@ export function Assistant() {
         }
       }
     } catch (e) {
-      if (!alive(s) || isCancel(e)) return;
+      if (!alive(s) || isCancel(e) || tapped()) return;
       setLevel(0);
       const message = plainError(e);
+      // Speech to text failed (or its budget is used up): never an answer to the card. It stays for a tap.
+      if (forCard) { awaiting.current = null; fail(s, `${message} ${TAP_CARD[v.lang]}`); return; }
       // A problem with the speech service (not the mic, the clip or a limit): the next turn tries the other way, if this device has it.
       const other: Engine = v.engine === 'gemini' ? 'browser' : 'gemini';
       const micProblem = e instanceof VoiceError && (e.code === 'denied' || e.code === 'no-mic');
@@ -405,8 +797,10 @@ export function Assistant() {
       } else fail(s, message);
       return;
     }
-    if (!alive(s)) return;
+    if (!alive(s) || tapped()) return;
     const question = (words ?? '').trim();
+    // A yes or no never goes to the AI as a question.
+    if (forCard) { idleSince.current = Date.now(); void answerCard(s, question); return; }
     // An unclear or empty transcript (or only noise tags) is never sent as a question.
     if (!heardWords(question)) { notCaught(s); return; }
     idleSince.current = Date.now();
@@ -415,6 +809,23 @@ export function Assistant() {
     const reply = await ask(question, { lang: v.lang });
     if (!alive(s) || !reply) return;
     if (reply.failed) { fail(s, reply.text); return; }
+    const card = reply.action;
+    if (card && card.status === 'pending') {
+      // The card is read out, not the answer text; the mic opens for the yes or no only after the voice has finished.
+      const said = cardSpoken(card.summary, v.lang, c.speak_names);
+      if (card.voice_ok) {
+        const target = { id: card.id, key: card.key, tries: 0 };
+        awaiting.current = target;
+        const words = `${said} ${confirmPrompt(v.lang)}`.trim();
+        setStatus(words);
+        sayThen(s, words, () => { if (alive(s) && awaiting.current === target) void listenTurn(s, true); });
+      } else {
+        const words = `${said} ${ON_SCREEN[v.lang]}`.trim();
+        setStatus(words);
+        sayThen(s, words, () => { if (alive(s)) setPhase('idle'); });
+      }
+      return;
+    }
     const spoken = speakable(reply.text, { lang: v.lang, names: c.speak_names });
     setStatus(spoken || 'The answer is on screen.');
     sayThen(s, spoken, () => afterReply(s));
@@ -469,7 +880,8 @@ export function Assistant() {
     } else unlockSpeech();
     setNotice('');
     idleSince.current = Date.now();
-    void listenTurn(s);
+    // While a card waits for a spoken yes or no, the next words answer that card.
+    void listenTurn(s, !!awaiting.current);
   };
   const toggleMute = () => {
     const next = !voiceNow().muted;
@@ -514,7 +926,7 @@ export function Assistant() {
             <span className="brand-grad relative flex size-9 items-center justify-center rounded-xl text-white shadow-md dark:text-slate-950"><Sparkles size={17} /></span>
             <div className="relative min-w-0 flex-1">
               <p className="truncate text-[15px] font-bold">{c?.assistant_name || 'Archstone Assistant'}</p>
-              <p className="truncate text-xs" style={{ color: 'var(--nav-muted)' }}>{leadId ? 'Knows this lead' : 'Looks up your leads, follow-ups and reports'}</p>
+              <p className="truncate text-xs" style={{ color: 'var(--nav-muted)' }}>{leadId ? 'Knows this lead · changes need your Yes' : 'Looks things up · changes need your Yes'}</p>
             </div>
             <IconButton label="Past chats" onClick={() => void showPast()} className="relative !text-[color:var(--nav-ink)]"><History size={17} /></IconButton>
             {lines.length > 0 && <IconButton label="New chat" onClick={newChat} className="relative !text-[color:var(--nav-ink)]"><RotateCcw size={17} /></IconButton>}
@@ -557,13 +969,14 @@ export function Assistant() {
                 <div key={i} className="flex gap-2.5">
                   <span className={cx('mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full', l.failed ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300' : 'bg-brand-soft text-brand-ink')}><Sparkles size={14} /></span>
                   <div className="min-w-0 flex-1">
-                    <RichText text={l.text} className={cx('text-[15px] leading-relaxed', l.failed ? 'text-red-700 dark:text-red-300' : 'text-ink')} />
+                    {!!l.text && <RichText text={l.text} className={cx('text-[15px] leading-relaxed', l.failed ? 'text-red-700 dark:text-red-300' : 'text-ink')} />}
                     {!!l.tools?.length && (
                       <p className="mt-1.5 flex flex-wrap items-center gap-1 text-[11.5px] text-muted">
                         <Search size={12} aria-hidden />Looked up: {[...new Set(l.tools.map((t) => t.label))].join(', ')}
                       </p>
                     )}
-                    {!l.failed && <div className="-ml-2 mt-1"><CopyButton text={l.text} /></div>}
+                    {l.action && <ActionCard card={l.action} onDecide={tapDecide} onRefresh={refreshAction} />}
+                    {!l.failed && !!l.text && <div className="-ml-2 mt-1"><CopyButton text={l.text} /></div>}
                   </div>
                 </div>
               ))}
@@ -645,7 +1058,7 @@ export function Assistant() {
                   </button>
                 )}
               </div>
-              <p className="mt-1.5 text-center text-[11px] text-muted">AI can make mistakes. Check prices and dates before sending.</p>
+              <p className="mt-1.5 text-center text-[11px] text-muted">AI can make mistakes. Nothing in the CRM changes until you press Yes on a card.</p>
             </form>
           )}
         </aside>

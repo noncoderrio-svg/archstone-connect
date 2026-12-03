@@ -1120,6 +1120,41 @@ CREATE INDEX IF NOT EXISTS idx_ai_usage_day ON ai_usage(created_at);
 CREATE INDEX IF NOT EXISTS idx_ai_usage_user ON ai_usage(user_id, created_at);
 `);
 
+// ---------- AI executive (Release C): changes waiting for the employee's Yes. Additive only. ----------
+db.exec(`
+CREATE TABLE IF NOT EXISTS ai_pending_actions (
+  id INTEGER PRIMARY KEY,
+  conversation_id INTEGER REFERENCES ai_conversations(id) ON DELETE SET NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  tool TEXT NOT NULL,
+  args TEXT NOT NULL DEFAULT '{}',
+  summary TEXT NOT NULL DEFAULT '',
+  records TEXT NOT NULL DEFAULT '[]',
+  record_count INTEGER NOT NULL DEFAULT 0,
+  fingerprint TEXT NOT NULL DEFAULT '',
+  risk TEXT NOT NULL DEFAULT 'normal',
+  needs_reason INTEGER NOT NULL DEFAULT 0,
+  question TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'pending',
+  confirm_key TEXT NOT NULL UNIQUE,
+  dedupe_key TEXT NOT NULL DEFAULT '',
+  expires_at TEXT NOT NULL,
+  decided_by INTEGER REFERENCES users(id),
+  decided_at TEXT,
+  decided_via TEXT NOT NULL DEFAULT '',
+  approved_by INTEGER REFERENCES users(id),
+  approved_at TEXT,
+  reason TEXT NOT NULL DEFAULT '',
+  result TEXT NOT NULL DEFAULT '{}',
+  outcome TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  created_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_pending_actions_user ON ai_pending_actions(user_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_ai_pending_actions_conversation ON ai_pending_actions(conversation_id, id);
+CREATE INDEX IF NOT EXISTS idx_ai_pending_actions_open ON ai_pending_actions(status, expires_at);
+`);
+
 type Row = Record<string, any>;
 type Params = SQLInputValue[];
 
@@ -1131,20 +1166,38 @@ export const run = (sql: string, ...p: Params) => {
 };
 
 let depth = 0;
+let afterCommitQueue: (() => void)[] = [];
+/**
+ * Runs fn once the outermost transaction has committed (at once when there is none). Dropped on rollback, so an alert
+ * or push about a change is never sent when the change itself was undone.
+ */
+export function afterCommit(fn: () => void) {
+  if (depth > 0) { afterCommitQueue.push(fn); return; }
+  fn();
+}
 /** Runs fn in a transaction. Nested calls join the outer transaction. */
 export function tx<T>(fn: () => T): T {
   if (depth > 0) return fn();
   db.exec('BEGIN IMMEDIATE');
   depth++;
+  let committed = false;
   try {
     const out = fn();
     db.exec('COMMIT');
+    committed = true;
     return out;
   } catch (e) {
     db.exec('ROLLBACK');
     throw e;
   } finally {
     depth--;
+    const queued = afterCommitQueue;
+    afterCommitQueue = [];
+    if (committed) {
+      for (const f of queued) {
+        try { f(); } catch (e) { console.error('[db] after-commit step failed', e); }
+      }
+    }
   }
 }
 

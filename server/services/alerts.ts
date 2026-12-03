@@ -1,5 +1,5 @@
 import { ALERT_DEFAULTS, type AlertKind } from '../../shared/domain.ts';
-import { get, getSetting, run } from '../db.ts';
+import { afterCommit, get, getSetting, run } from '../db.ts';
 import { notify } from './core.ts';
 import { sendToStaff } from './whatsapp.ts';
 import { offDutyNow } from './workplace.ts';
@@ -54,5 +54,6 @@ export function alertUser(
   const rule = WHATSAPP_RULE[kind];
   if (!whatsapp || quiet || !rule || !rules[rule] || prefs.whatsapp[kind] === false) return;
   const phone = get<{ phone: string | null }>('SELECT phone FROM users WHERE id = ?', userId)?.phone;
-  if (phone) void sendToStaff(phone, whatsapp.template, whatsapp.vars).catch(() => undefined);
+  // Sent after the transaction commits, like the phone push: a rolled-back change sends nothing.
+  if (phone) afterCommit(() => void sendToStaff(phone, whatsapp.template, whatsapp.vars).catch(() => undefined));
 }

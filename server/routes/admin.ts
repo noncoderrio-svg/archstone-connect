@@ -854,9 +854,9 @@ admin.post('/settings/firebase/test', requirePermission('settings.manage'), asyn
 
 admin.post('/reports/send-now', requirePermission('settings.manage'), async (req, res) => {
   const { period } = z.object({ period: z.enum(['daily', 'weekly']) }).parse(req.body);
-  await sendReportTo(req.user.id, period);
+  const runs = await sendReportTo(req.user.id, period);
   audit(req, 'report.send_now', 'report', '', period);
-  res.json({ ok: true });
+  res.json({ ok: true, runs }); // each route's real result, so the screen can say when the email or WhatsApp failed
 });
 
 admin.put('/automations/:key', requirePermission('settings.manage'), (req, res) => {

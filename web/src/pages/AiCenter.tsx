@@ -1,11 +1,12 @@
-import { BrainCircuit, CircleDollarSign, KeyRound, ListChecks, Mic, ScrollText, Volume2, Wrench } from 'lucide-react';
-import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { BrainCircuit, CircleDollarSign, KeyRound, ListChecks, Mic, PencilLine, ScrollText, ShieldCheck, Volume2, Wrench } from 'lucide-react';
+import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Link, useLocation } from 'react-router-dom';
 import { ROLE_LABELS, type Role } from '../../../shared/domain.ts';
 import { LANG_NAMES, VOICE_LANGS, type VoiceLang } from '../../../shared/voiceText.ts';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, CardHeader, Chip, ErrorNote, Field, Input, Notice, PageHeader, Segmented, Spinner, Switch, Textarea, cx, useAction, useToast } from '../components/ui.tsx';
+import { Badge, Button, Card, CardHeader, Chip, ErrorNote, Field, Input, Notice, PageHeader, Segmented, Spinner, Switch, Textarea, cx, useAction, useConfirm, usePromptText, useRowAction, useToast } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
+import { useAuth } from '../lib/auth.tsx';
 import { speak, unlockSpeech, voicesFor } from '../lib/voice.ts';
 
 type Provider = 'auto' | 'claude' | 'gemini';
@@ -21,6 +22,9 @@ interface Settings {
   provider: Provider; fallback: boolean; claude_model: string; fast_model: string; effort: Effort; instructions: string;
   max_tool_calls: number; max_output_tokens: number; daily_budget_usd: number; monthly_budget_usd: number; user_daily_budget_usd: number;
   retention_days: number; prices: Record<string, Price>; tools: Record<string, { enabled: boolean; roles: Role[] }>;
+  // Changes by the AI (Release C). Off until an admin turns them on.
+  writes_enabled: boolean; action_expiry_minutes: number; approval_expiry_hours: number; max_writes_per_user_day: number;
+  high_risk_records: number; voice_confirm: boolean;
 }
 interface Tool { name: string; label: string; description: string; kind: string; permission: string | null; feature: string | null; fixed_roles: Role[] | null }
 interface State {
@@ -37,6 +41,7 @@ const dearest = (prices: Record<string, Price>): Price => {
 };
 const usd = (n: number) => `$${(n ?? 0).toFixed(n >= 1 ? 2 : 4)}`;
 const PURPOSES: Record<string, string> = { converse: 'Answers', voice_stt: 'Speech to text' };
+const ACTION_COUNTS: [string, string][] = [['proposed', 'Proposed'], ['done', 'Done'], ['failed', 'Failed'], ['cancelled', 'Cancelled']];
 const SAMPLES: Record<VoiceLang, string> = {
   en: 'Hello. This is how the assistant will sound on this device.',
   hi: 'नमस्ते। इस डिवाइस पर असिस्टेंट की आवाज़ ऐसी होगी।',
@@ -192,6 +197,9 @@ function Usage() {
   if (error) return <ErrorNote>{error}</ErrorNote>;
   if (!data) return <Spinner shape="list" />;
   const t = data.totals ?? {};
+  // Changes by the AI: how many cards were made and what became of them.
+  const acts = data.actions ?? {};
+  const actCount = (k: string) => Number(acts[k] ?? 0);
   return (
     <Card className="mb-4">
       <CardHeader icon={<CircleDollarSign size={16} />} title="Usage, last 30 days" hint="Costs are estimates from the prices below, in US dollars." />
@@ -201,6 +209,16 @@ function Usage() {
             <div key={String(k)} className="rounded-xl border border-line px-3 py-2"><p className="text-xs text-muted">{k}</p><p className="num text-lg font-bold text-ink">{v}</p></div>
           ))}
         </div>
+        {ACTION_COUNTS.some(([k]) => actCount(k) > 0) && (
+          <div>
+            <p className="mb-1 text-[13px] font-bold text-ink">Changes by the AI</p>
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
+              {ACTION_COUNTS.map(([k, label]) => (
+                <div key={k} className="rounded-xl border border-line px-3 py-2"><p className="text-xs text-muted">{label}</p><p className="num text-lg font-bold text-ink">{actCount(k)}</p></div>
+              ))}
+            </div>
+          </div>
+        )}
         {!!data.by_purpose?.length && (
           <div>
             <p className="mb-1 text-[13px] font-bold text-ink">By use</p>
@@ -229,7 +247,7 @@ function Usage() {
           <div>
             <p className="mb-1 text-[13px] font-bold text-ink">Tools used</p>
             <ul className="divide-y divide-line text-[13px]">
-              {data.tools.map((x: any) => <li key={x.tool} className="flex justify-between py-1.5"><span>{x.tool}</span><span className="num">{x.calls} · {x.denied ? `${x.denied} refused · ` : ''}{x.failed ? `${x.failed} failed · ` : ''}{x.avg_ms} ms</span></li>)}
+              {data.tools.map((x: any) => <li key={x.tool} className="flex justify-between py-1.5"><span>{x.tool}</span><span className="num">{x.calls} · {x.proposed ? `${x.proposed} proposed · ` : ''}{x.done ? `${x.done} done · ` : ''}{x.denied ? `${x.denied} refused · ` : ''}{x.failed ? `${x.failed} failed · ` : ''}{x.avg_ms} ms</span></li>)}
             </ul>
           </div>
         )}
@@ -240,7 +258,7 @@ function Usage() {
               {data.recent_tool_calls.map((c: any) => (
                 <li key={c.id} className="py-1.5">
                   <span className="text-muted">{c.created_at} · {c.user_name}</span> · <span className="font-medium text-ink">{c.tool}</span>{' '}
-                  <Badge tone={c.status === 'ok' ? 'green' : c.status === 'denied' ? 'amber' : 'red'}>{c.status}</Badge>
+                  <Badge tone={c.status === 'ok' || c.status === 'done' ? 'green' : c.status === 'proposed' ? 'info' : c.status === 'denied' ? 'amber' : 'red'}>{c.status}</Badge>
                   <code className="ml-1 break-all text-muted">{c.args}</code>{c.error && <span className="text-red-700 dark:text-red-300"> {c.error}</span>}
                 </li>
               ))}
@@ -259,6 +277,7 @@ export default function AiCenter() {
   const { busy, run } = useAction();
   const toast = useToast();
   const voice = useApi<VoiceState>('/ai/voice/settings');
+  const { user } = useAuth();
   const [vs, setVs] = useState<VoiceSettings | null>(null);
   const [vsSaved, setVsSaved] = useState('');
   useEffect(() => { if (data) setS(data.settings); }, [data]);
@@ -267,7 +286,8 @@ export default function AiCenter() {
   if (!data || !s) return <Page><Spinner /></Page>;
 
   const set = <K extends keyof Settings>(k: K, v: Settings[K]) => setS({ ...s, [k]: v });
-  const toolSwitch = (name: string) => s.tools[name] ?? { enabled: true, roles: [] };
+  // A tool with no saved switch: look-ups on, changes off (the server reads them the same way).
+  const toolSwitch = (t: Tool) => s.tools[t.name] ?? { enabled: t.kind !== 'write', roles: [] };
   const setTool = (name: string, next: { enabled: boolean; roles: Role[] }) => set('tools', { ...s.tools, [name]: next });
   const save = async () => {
     const voiceChanged = vs !== null && JSON.stringify(vs) !== vsSaved;
@@ -292,10 +312,11 @@ export default function AiCenter() {
     void reload();
   };
   const noKey = !data.keys.claude && !data.keys.gemini;
+  const isAdmin = user?.role === 'admin';
 
   return (
     <Page>
-      <PageHeader title="AI Command Center" subtitle="How the AI assistant thinks, what it may look up, and what it may spend." icon={<BrainCircuit size={20} />} tone="violet"
+      <PageHeader title="AI Command Center" subtitle="How the AI assistant thinks, what it may look up or change, and what it may spend." icon={<BrainCircuit size={20} />} tone="violet"
         actions={<Button variant="primary" busy={busy} onClick={() => void save()}>Save changes</Button>} />
 
       <Card className="mb-4">
@@ -362,39 +383,16 @@ export default function AiCenter() {
         </div>
       </Card>
 
-      <Card className="mb-4">
-        <CardHeader icon={<Wrench size={16} />} title="What the AI may look up" hint="These tools only read. Each one also follows the person's own CRM permissions and lead visibility; switching a role on here never gives more access than the CRM does." />
-        <ul className="divide-y divide-line px-4 pb-2">
-          {data.tools.map((t) => {
-            const sw = toolSwitch(t.name);
-            return (
-              <li key={t.name} className="py-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <p className="font-bold text-ink">{t.label} <Badge>read only</Badge></p>
-                    <p className="text-[13px] text-muted">{t.description}</p>
-                    {(t.permission || t.feature || t.fixed_roles) && (
-                      <p className="mt-0.5 text-xs text-muted">
-                        {t.permission && <>Needs the “{t.permission}” permission. </>}{t.feature && <>Part: {t.feature}. </>}{t.fixed_roles && <>Only {t.fixed_roles.map((r) => ROLE_LABELS[r]).join(', ')}.</>}
-                      </p>
-                    )}
-                  </div>
-                  <Switch label={`Allow ${t.label}`} checked={sw.enabled} onChange={(v) => setTool(t.name, { ...sw, enabled: v })} />
-                </div>
-                {sw.enabled && (
-                  <div className="mt-2 flex flex-wrap items-center gap-1.5">
-                    <span className="text-xs text-muted">Roles:</span>
-                    <Chip pressed={!sw.roles.length} onClick={() => setTool(t.name, { ...sw, roles: [] })}>Everyone allowed by the CRM</Chip>
-                    {data.roles.map((r) => (
-                      <Chip key={r} pressed={sw.roles.includes(r)} onClick={() => setTool(t.name, { ...sw, roles: sw.roles.includes(r) ? sw.roles.filter((x) => x !== r) : [...sw.roles, r] })}>{ROLE_LABELS[r]}</Chip>
-                    ))}
-                  </div>
-                )}
-              </li>
-            );
-          })}
-        </ul>
-      </Card>
+      <ChangesCard s={s} set={set} />
+
+      <ToolList title="What the AI may look up" icon={<Wrench size={16} />}
+        hint="These tools only read. Each one also follows the person's own CRM permissions and lead visibility; switching a role on here never gives more access than the CRM does."
+        tools={data.tools.filter((t) => t.kind !== 'write')} roles={data.roles} toolSwitch={toolSwitch} setTool={setTool} />
+      <ToolList title="What the AI may change (each needs the employee's Yes)" icon={<PencilLine size={16} />}
+        hint="Off until switched on here, and only while changes by the AI are on above. The AI only prepares a card; nothing changes until the employee presses Yes, and the CRM checks their permissions, team and lead visibility again at that moment."
+        tools={data.tools.filter((t) => t.kind === 'write')} roles={data.roles} toolSwitch={toolSwitch} setTool={setTool} write />
+
+      {isAdmin && <Approvals />}
 
       {voice.error ? <div className="mb-4"><ErrorNote onRetry={voice.reload}>{voice.error}</ErrorNote></div>
         : vs ? <VoiceCard v={vs} set={setVs} geminiReady={voice.data?.gemini_ready ?? false} /> : <div className="mb-4"><Spinner shape="list" /></div>}
@@ -443,6 +441,176 @@ function AddModel({ onAdd }: { onAdd: (model: string) => void }) {
     <div className="mt-2 flex items-center gap-2">
       <Input aria-label="Model name" placeholder="Add a model, e.g. claude-sonnet-5-5" value={name} onChange={(e) => setName(e.target.value.trim())} className="w-72" />
       <Button disabled={!ok} onClick={() => { onAdd(name); setName(''); }}>Add</Button>
+    </div>
+  );
+}
+
+/** One list of tools with their on/off switch and roles. Write tools say so, and default to off. */
+function ToolList({ title, hint, icon, tools, roles, toolSwitch, setTool, write }: {
+  title: string; hint: string; icon: ReactNode; tools: Tool[]; roles: Role[]; write?: boolean;
+  toolSwitch: (t: Tool) => { enabled: boolean; roles: Role[] }; setTool: (name: string, next: { enabled: boolean; roles: Role[] }) => void;
+}) {
+  if (!tools.length) return null;
+  return (
+    <Card className="mb-4">
+      <CardHeader icon={icon} title={title} hint={hint} />
+      <ul className="divide-y divide-line px-4 pb-2">
+        {tools.map((t) => {
+          const sw = toolSwitch(t);
+          return (
+            <li key={t.name} className="py-3">
+              <div className="flex items-start justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="font-bold text-ink">{t.label} {write ? <Badge tone="amber">changes data · needs Yes</Badge> : <Badge>read only</Badge>}</p>
+                  <p className="text-[13px] text-muted">{t.description}</p>
+                  {(t.permission || t.feature || t.fixed_roles) && (
+                    <p className="mt-0.5 text-xs text-muted">
+                      {t.permission && <>Needs the “{t.permission}” permission. </>}{t.feature && <>Part: {t.feature}. </>}{t.fixed_roles && <>Only {t.fixed_roles.map((r) => ROLE_LABELS[r]).join(', ')}.</>}
+                    </p>
+                  )}
+                </div>
+                <Switch label={`Allow ${t.label}`} checked={sw.enabled} onChange={(v) => setTool(t.name, { ...sw, enabled: v })} />
+              </div>
+              {sw.enabled && (
+                <div className="mt-2 flex flex-wrap items-center gap-1.5">
+                  <span className="text-xs text-muted">Roles:</span>
+                  <Chip pressed={!sw.roles.length} onClick={() => setTool(t.name, { ...sw, roles: [] })}>Everyone allowed by the CRM</Chip>
+                  {roles.map((r) => (
+                    <Chip key={r} pressed={sw.roles.includes(r)} onClick={() => setTool(t.name, { ...sw, roles: sw.roles.includes(r) ? sw.roles.filter((x) => x !== r) : [...sw.roles, r] })}>{ROLE_LABELS[r]}</Chip>
+                  ))}
+                </div>
+              )}
+            </li>
+          );
+        })}
+      </ul>
+    </Card>
+  );
+}
+
+/** The master switch and limits for changes by the AI. Saved with the page's Save button. */
+function ChangesCard({ s, set }: { s: Settings; set: <K extends keyof Settings>(k: K, v: Settings[K]) => void }) {
+  const on = Boolean(s.writes_enabled);
+  return (
+    <Card className="mb-4">
+      <CardHeader icon={<ShieldCheck size={16} />} title="Changes by the AI" hint="The AI can prepare a change (a follow-up, a stage, reassigning leads, a message to staff). It shows the employee a card, and only their Yes on the card makes the change. Saved with the page's Save button." />
+      <div className="space-y-4 px-4 pb-4">
+        <div className="flex items-center gap-1">
+          <Switch label="Let the AI prepare changes" checked={on} onChange={(x) => set('writes_enabled', x)} />
+          <span className="text-[13px] text-body">Changes by the AI are {on ? 'on' : 'off'}{on ? '' : ': the AI can only look things up'}</span>
+        </div>
+        <p className="rounded-xl bg-surface-2 px-3 py-2 text-xs text-muted">
+          The AI never gets more than the employee: every change is checked again against their permissions, team and lead visibility when they press Yes. It cannot delete anything, take payments, change permissions or touch HR. Large changes need the number typed on the card, and an admin's approval when the employee is not an admin.
+        </p>
+        <div className="flex flex-wrap gap-4">
+          <NumberField label="A card expires after (minutes)" hint="2 to 60" min={2} max={60} value={s.action_expiry_minutes} onChange={(n) => set('action_expiry_minutes', n)} />
+          <NumberField label="Admin approval waits for (hours)" hint="1 to 72" min={1} max={72} value={s.approval_expiry_hours} onChange={(n) => set('approval_expiry_hours', n)} />
+          <NumberField label="Changes per person per day" hint="0 means no limit; up to 500" min={0} max={500} value={s.max_writes_per_user_day} onChange={(n) => set('max_writes_per_user_day', n)} />
+          <NumberField label="Large change from (records)" hint="More than this needs the typed number; 1 to 500" min={1} max={500} value={s.high_risk_records} onChange={(n) => set('high_risk_records', n)} />
+        </div>
+        <div className="flex items-center gap-1">
+          <Switch label="Allow a spoken yes" checked={Boolean(s.voice_confirm)} onChange={(x) => set('voice_confirm', x)} />
+          <span className="text-[13px] text-body">Allow a spoken “yes” for small changes (large changes and changes that need a reason are always confirmed on screen)</span>
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+interface ApprovalRecord { lead_id?: number; user_id?: number; name: string; from?: string; to?: string; note?: string }
+interface Approval {
+  id: number; tool: string; label: string; summary: string; question: string; records: ApprovalRecord[]; count: number; expires_at: string;
+  warnings?: string[]; requester_name?: string; user_name?: string; requester?: { id?: number; name?: string } | null;
+}
+/** Server times are UTC 'YYYY-MM-DD HH:MM:SS': shown in this browser's own time. */
+const localTime = (t: string) => {
+  const ms = Date.parse(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}(:\d{2})?$/.test(t) ? `${t.replace(' ', 'T')}Z` : t);
+  return Number.isFinite(ms) ? new Date(ms).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : t;
+};
+const whoAsked = (a: Approval) => a.requester_name || a.requester?.name || a.user_name || 'Someone';
+
+/** Large changes that non-admins asked the AI for, waiting for an admin's Yes. Approving runs the change as the person who asked. */
+function Approvals() {
+  const { data, error, reload } = useApi<any>('/ai/approvals', ['ai']);
+  const { busyId, run } = useRowAction<string>();
+  const confirm = useConfirm();
+  const promptText = usePromptText();
+  const toast = useToast();
+  const location = useLocation();
+  const box = useRef<HTMLDivElement>(null);
+  const list: Approval[] = Array.isArray(data) ? data : data?.approvals ?? data?.actions ?? [];
+  // A link to /ai-center#approvals (the admin's alert) lands here once the list has loaded.
+  useEffect(() => {
+    if (location.hash === '#approvals' && data) box.current?.scrollIntoView({ block: 'start' });
+  }, [location.hash, data]);
+
+  const approve = async (a: Approval) => {
+    const ok = await confirm({
+      title: 'Approve this change?',
+      body: <><p className="font-medium text-ink">{a.summary}</p><p className="mt-1 text-[13px] text-muted">It runs now, as {whoAsked(a)}, after the CRM checks their permissions again. {a.count} {a.count === 1 ? 'record' : 'records'}.</p></>,
+      confirmLabel: 'Approve and run',
+    });
+    if (!ok) return;
+    const r = await run(`a${a.id}`, () => api.post<{ action?: { outcome?: string; status?: string } }>(`/ai/approvals/${a.id}/approve`, {}));
+    if (r) toast(r.action?.outcome || 'Approved.', r.action?.status === 'failed' || r.action?.status === 'stale');
+    void reload();
+  };
+  const reject = async (a: Approval) => {
+    const note = await promptText({ title: 'Do not approve this change?', label: 'Note for the person who asked (optional)', confirmLabel: 'Do not approve', multiline: true, maxLength: 300 });
+    if (note === null) return;
+    await run(`r${a.id}`, () => api.post(`/ai/approvals/${a.id}/reject`, note ? { note } : {}), 'Not approved. Nothing was changed.');
+    // Reload whatever happened: a card another admin already handled (or that expired) must leave the list.
+    void reload();
+  };
+
+  return (
+    <div id="approvals" ref={box} className="scroll-mt-20">
+      <Card className="mb-4">
+        <CardHeader icon={<ShieldCheck size={16} />} title="Approvals" count={list.length || undefined}
+          hint="Large changes that people asked the AI for. Nothing has changed yet. Approving runs the change as the person who asked, with their permissions." />
+        <div className="px-4 pb-4">
+          {error ? <ErrorNote onRetry={reload}>{error}</ErrorNote>
+            : !data ? <Spinner shape="list" />
+            : !list.length ? <p className="text-[13px] text-muted">Nothing is waiting for approval.</p>
+            : (
+              <ul className="space-y-3">
+                {list.map((a) => {
+                  const shown = (a.records ?? []).slice(0, 10);
+                  const more = Math.max(0, (a.records?.length ?? 0) - shown.length);
+                  return (
+                    <li key={a.id} className="rounded-2xl border border-line p-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="text-xs text-muted">{a.label || a.tool} · asked by <span className="font-medium text-ink">{whoAsked(a)}</span> · expires {localTime(a.expires_at)}</p>
+                          <p className="mt-0.5 font-bold break-words text-ink">{a.summary}</p>
+                          {a.question && <p className="text-[12.5px] break-words text-muted">They asked: “{a.question}”</p>}
+                        </div>
+                        <Badge tone="amber">{a.count} {a.count === 1 ? 'record' : 'records'}</Badge>
+                      </div>
+                      {!!shown.length && (
+                        <ul className="mt-2 divide-y divide-line/70 rounded-xl border border-line/70 px-2.5 text-[13px]">
+                          {shown.map((r, i) => (
+                            <li key={i} className="py-1.5 break-words">
+                              <span className="font-medium text-ink">{r.name}</span>{r.lead_id ? <span className="num text-muted"> #{r.lead_id}</span> : null}
+                              {(r.from || r.to) && <span className="text-body"> · {r.from || '—'} → {r.to || '—'}</span>}
+                              {r.note && <span className="block text-[12.5px] text-muted">{r.note}</span>}
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                      {more > 0 && <p className="num mt-1 text-[12.5px] text-muted">and {more} more</p>}
+                      {!!a.warnings?.length && <ul className="mt-1.5 list-disc pl-5 text-[12.5px] text-warn-ink">{a.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+                      <div className="mt-3 flex flex-wrap gap-2">
+                        <Button variant="primary" size="sm" busy={busyId === `a${a.id}`} disabled={busyId !== null} onClick={() => void approve(a)}>Approve</Button>
+                        <Button size="sm" busy={busyId === `r${a.id}`} disabled={busyId !== null} onClick={() => void reject(a)}>Reject</Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+        </div>
+      </Card>
     </div>
   );
 }

@@ -4,12 +4,11 @@ import { z } from 'zod';
 import { HttpError } from '../auth.ts';
 import { all, get, nowIso, run, setSetting } from '../db.ts';
 import { audit, broadcast, leadScope, presentLead, visibleLead, workableLead } from '../services/core.ts';
-import { isManager } from '../../shared/domain.ts';
-import { BOARD_COLUMNS, DEFAULT_RULES, FACTORS, KEPT_FROM_EARLIER, boardColumn, temperatureFor, factorsFor, rescoreAll, scoringRules, setTemperature, type Temperature } from '../services/scoring.ts';
+import { BOARD_COLUMNS, DEFAULT_RULES, FACTORS, KEPT_FROM_EARLIER, boardColumn, factorsFor, rescoreAll, scoringRules, setTemperature, type Temperature } from '../services/scoring.ts';
+import { assertMayDecideTemperature, setLeadTemperature } from '../services/leadWrites.ts';
 
 export const scoring = Router();
 const id = (v: string) => Number(v);
-const TEMPS = ['Hot', 'Warm', 'Cold'] as const;
 
 /** Why a lead has its score: the points now, the history of changes, who set the temperature, and AI suggestions waiting. */
 scoring.get('/leads/:id/score', (req, res) => {
@@ -34,30 +33,12 @@ scoring.get('/leads/:id/score', (req, res) => {
   });
 });
 
-/**
- * Who may decide a lead's temperature: its owner, or a manager. A Hot set by hand protects the lead's owner,
- * so a colleague cannot lock someone else's lead, and only a manager overrides what another person set.
- */
-function mayDecide(user: { id: number; role: string }, lead: any) {
-  if (isManager(user.role as never)) return;
-  if (lead.owner_id !== user.id) throw new HttpError(403, 'Only the lead\'s owner or a manager can set its temperature.');
-  if (lead.temperature_set_by != null && lead.temperature_set_by !== user.id && lead.temperature_set_by !== KEPT_FROM_EARLIER) {
-    throw new HttpError(403, 'A manager set this temperature. Ask a manager to change it.');
-  }
-}
+/** Who may decide a lead's temperature: its owner, or a manager (the rule lives in services/leadWrites.ts). */
+const mayDecide = assertMayDecideTemperature;
 
 /** A person sets the temperature, or hands it back to the score (temperature null). */
 scoring.post('/leads/:id/temperature', (req, res) => {
-  const lead = workableLead(req.user, id(req.params.id));
-  mayDecide(req.user, lead);
-  const b = z.object({ temperature: z.enum(TEMPS).nullable(), note: z.string().trim().max(200).default('') }).parse(req.body);
-  // A hand-set Hot protects the lead's owner, so only a manager may make a lead hotter than its score says.
-  if (b.temperature === 'Hot' && !isManager(req.user.role as never) && temperatureFor(lead.score) !== 'Hot') {
-    throw new HttpError(403, 'Ask a manager to mark this lead Hot. Its score says it is not Hot yet.');
-  }
-  setTemperature(lead.id, b.temperature, { id: req.user.id, name: req.user.name }, b.note);
-  audit(req, 'lead.temperature', 'lead', lead.id, `${b.temperature ?? 'automatic'}${b.note ? `: ${b.note}` : ''}`);
-  broadcast('leads');
+  setLeadTemperature({ user: req.user, ip: req.ip }, id(req.params.id), req.body);
   res.json({ ok: true });
 });
 

@@ -1,6 +1,6 @@
 # CRM Voice AI Executive — Stage 1: audit and plan
 
-Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Still open: D1 (phone-app microphone) and D3 (model); then Release C.** See sections 10 and 11.
+Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) built and tested, waiting for your approval to go live, because it adds one table. Still open: D1 (phone-app microphone) and D3 (model).** See sections 10, 11 and 12.
 Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
 
 ---
@@ -182,3 +182,80 @@ Every release adds automated tests (the CRM has 541 today) covering: permissions
 **Checked in a browser** (sandbox, with a stand-in for speech and for the AI): mic buttons, the full spoken turn, the spoken summary, Hindi with no Hindi voice on the device, no-speech, Stop while thinking, and the Voice settings saving and reloading.
 
 **Not checked:** a real microphone (the test browser blocks it), real Gemini speech to text, or real phones. The first real use on Chrome and an Android phone is the real test.
+
+## 12. Release C: changes with your Yes (2026-12-03, not live yet)
+
+**What it does**
+- The assistant can now prepare 8 kinds of change. It never makes a change on its own:
+  - a follow-up;
+  - a lead's temperature;
+  - a lead's stage;
+  - giving leads to a person;
+  - sharing out unassigned leads;
+  - sharing out a call-list batch;
+  - a message to staff;
+  - sending your own report now.
+- Each change shows as a card under the answer. The card shows:
+  - what will happen, in plain words, and "You asked: …" with the employee's own words;
+  - the exact leads or people (count always shown);
+  - warnings and an expiry countdown (10 minutes by default);
+  - **Yes, do it** / **No, cancel**.
+- Nothing changes until the employee says Yes. The card then shows the CRM's own result: Done, Failed with the reason, or Cancelled. It never shows the model's claim.
+- The AI gets no more power than the employee. At proposal and again at Yes, the server re-checks:
+  - the employee's live permissions, data scope and team limits;
+  - feature switches, the AI tool switches and the daily change limit.
+- The same CRM services the screens use do the work, so the rules are the same: protected leads, routing, activity log and alerts.
+- Activity written through the AI ends with "(via AI assistant)". The audit log names the AI action number.
+- **Bigger changes** (more than 25 records by default):
+  - the employee must type the number of records to confirm;
+  - a non-admin's card goes to an admin for approval (AI Command Center → Approvals, and an alert to admins);
+  - when approved, the change runs as the requester, with the requester's permissions re-checked;
+  - approval waits up to 24 hours by default.
+- **Reassigning a protected lead** needs a reason of at least 5 characters, typed by the employee on the card. The AI never fills it in and never moves protected leads automatically.
+- **By voice:** the card is read aloud, then "Say yes to go ahead, or no to cancel."
+  - Only a clear yes or no counts (English, हिन्दी, मराठी). Anything else ("yes but tomorrow") is asked again and never taken as approval.
+  - Bigger changes and reason-needed changes can't be confirmed by voice; they need a tap.
+- **Model safety:**
+  - Lead ids the model uses must come from the employee's own words or from what the CRM returned in that chat. Numbers such as "11 am", "50 lakh" or "3 days" do not count as ids.
+  - One change at a time. A newer card replaces an older one.
+  - If a lead changed after the card was made, the card turns stale and nothing is done.
+  - The model cannot add tools, run SQL, shell commands or URLs, delete anything, move money, or change permissions or HR.
+
+**Off by default.** The master switch "Changes by the AI" and every change tool start off. An admin turns them on, tool by tool and role by role, in AI Command Center.
+
+**Settings (AI Command Center → Changes by the AI):**
+
+| Setting | Default |
+|---|---|
+| Card expiry | 10 minutes |
+| Approval wait | 24 hours |
+| Changes per person per day | 40 |
+| "Bigger change" threshold | 25 records |
+| Allow Yes by voice | on |
+
+**Other behaviour changes:**
+- "Send report now" (Settings) now uses each recipient's data scope, as the scheduled report already did. It also says honestly who got it and who didn't.
+- Alerts, pushes and urgent emails raised inside a database change are now sent only after the change is saved, so they are never sent for a change that was rolled back.
+- Lead data shown to the model is escaped so it cannot break out of its data block.
+- Reassign, stage and distribution code moved into shared services. The screens use the same code, and their output is unchanged.
+
+**Changes:**
+- New:
+  - `server/services/leadWrites.ts`, `server/services/staffMessages.ts`;
+  - `server/services/aiExec/actions.ts`, `server/services/aiExec/toolBase.ts`;
+  - `tests/lead-writes.test.ts`, `tests/bulk-writes.test.ts`, `tests/ai-actions.test.ts`, `tests/ai-action-fixes.test.ts`.
+- Changed:
+  - server: `server/db.ts`, `server/services/{core,leads,callLists,scheduler,alerts,ai}.ts`, `server/services/aiExec/{settings,tools,orchestrator}.ts`, `server/routes/{crm,scoring,dialer,admin,aiExec}.ts`, `shared/voiceText.ts`;
+  - web: `web/src/components/Assistant.tsx`, `web/src/lib/voice.ts`, `web/src/pages/{AiCenter,Settings}.tsx`, `web/src/styles.css`;
+  - tests: `tests/ai-exec.test.ts`, `tests/voice-text.test.ts`.
+
+**Database:** one new table, `ai_pending_actions` (the cards: who, what, which records, status, result), with 3 indexes. It is additive only: no existing table or column changes, and no data is changed by the update. Settings are one more part of the existing `ai_exec` settings row.
+
+**Tests:** 734 in the full suite, all pass. They include 67 new tests for the services, cards, approvals, provenance, limits, the sweeper and voice confirmation words. Typecheck and build are clean.
+
+**Checked in a browser** (sandbox, with stand-ins for the AI and for speech):
+- The "Changes by the AI" section, off by default.
+- A card: Yes without a reason is blocked; with a reason it confirms and shows the server's outcome.
+- A full voice turn: the card is read aloud, "yes but tomorrow" is asked again, "yes" confirms by voice, and the result is spoken.
+
+**Not checked:** a real AI model proposing changes, a real microphone, and real phones. The first real use, with the switch on for one admin first, is the real test.
