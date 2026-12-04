@@ -1152,5 +1152,21 @@ html.page-hidden .voice-orb-ring2 { animation-play-state: paused; }
 .ai-cmd-row { scrollbar-width: none; overscroll-behavior-x: contain; }
 .ai-cmd-row::-webkit-scrollbar { display: none; }
 .ai-cmd { overflow-wrap: anywhere; }
+/* The ask bar (Release G): a soft lift, a brand ring on focus, a moving edge while the AI works. */
+.ai-composer { box-shadow: 0 8px 28px -14px rgb(15 23 42 / 0.28); transition: border-color 0.15s, box-shadow 0.15s; }
+/* The whole bar shows the focus ring, so the box inside it does not draw its own. */
+.ai-composer textarea:focus, .ai-composer textarea:focus-visible { outline: none !important; box-shadow: none !important; }
+.ai-composer:focus-within { border-color: color-mix(in oklab, var(--brand) 60%, transparent); box-shadow: 0 0 0 4px var(--brand-soft), 0 8px 28px -14px rgb(15 23 42 / 0.28); }
+.ai-composer-busy { background-image: linear-gradient(90deg, transparent, var(--brand-soft), transparent); background-size: 200% 100%; background-repeat: no-repeat; animation: composer-sweep 1.6s linear infinite; }
+@keyframes composer-sweep { from { background-position: 150% 0; } to { background-position: -50% 0; } }
+html.page-hidden .ai-composer-busy { animation-play-state: paused; }
+/* Suggested questions fade out at the edges so it is clear the row scrolls. */
+.ai-fade-x { -webkit-mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 24px), transparent); mask-image: linear-gradient(90deg, transparent, #000 12px, #000 calc(100% - 24px), transparent); }
+.ai-suggest { transition: transform 0.15s, background-color 0.15s, border-color 0.15s, color 0.15s; }
+@media (hover: hover) { .ai-suggest:not(:disabled):hover { transform: translateY(-1px); } }
+/* The keyboard hint only where there is a keyboard and room for it. */
+.ai-keyhint { display: none; }
+@media (pointer: fine) and (min-width: 640px) { .ai-keyhint { display: inline; } }
+@media (prefers-reduced-motion: reduce) { .ai-composer-busy { animation: none; background-position: 50% 0; } .ai-suggest { transition: none; } .ai-suggest:hover { transform: none; } }
 .ai-cmd-editor .ai-cmd-step { background: var(--surface); }
 @media (prefers-reduced-motion: reduce) { .ai-job { animation: none; } }
