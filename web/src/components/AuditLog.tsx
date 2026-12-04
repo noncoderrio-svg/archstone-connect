@@ -53,14 +53,43 @@ const SENTENCES: Record<string, string> = {
   'payment.record': 'recorded a payment',
   'settings.update': 'changed a setting',
   'settings.features': 'changed the feature switches',
+  'ai.converse': 'asked the AI assistant',
+  'ai.settings': 'changed the AI settings',
+  'ai.voice_settings': 'changed the AI voice settings',
+  'ai.action.requested': 'asked for approval of an AI change',
+  'ai.action.approved': 'approved an AI change',
+  'ai.action.rejected': 'rejected an AI change',
+  'ai.audit.view_conversation': 'opened an AI chat in AI Audit',
+  'ai.audit.export': 'downloaded an AI Audit file',
+  'ai.audit.purge': 'removed old AI logs',
+};
+
+/** AI commands and runs: 'ai.command.publish', 'ai.job.start' and so on, in plain words. */
+const AI_COMMAND_WORDS: Record<string, string> = {
+  create: 'created a custom AI command', save: 'changed a custom AI command', update: 'changed a custom AI command', publish: 'made a custom AI command live',
+  disable: 'switched off a custom AI command', enable: 'switched on a custom AI command', delete: 'deleted a custom AI command', test: 'tested a custom AI command',
+};
+const AI_JOB_WORDS: Record<string, string> = {
+  start: 'started a custom AI command', cancel: 'asked to stop a custom AI command', done: 'finished a custom AI command',
+  failed: 'had a custom AI command fail', cancelled: 'stopped a custom AI command',
+};
+const sentence = (action: string): string | undefined => {
+  if (SENTENCES[action]) return SENTENCES[action];
+  // A change the AI prepared and the employee confirmed: 'ai.action.<tool>'.
+  if (action.startsWith('ai.action.')) return 'made a change through the AI assistant';
+  const m = /^ai\.(command|job)\.(.+)$/.exec(action);
+  if (!m) return undefined;
+  return m[1] === 'command' ? AI_COMMAND_WORDS[m[2]] ?? 'changed a custom AI command' : AI_JOB_WORDS[m[2]] ?? 'ran a custom AI command';
 };
 
 const humanize = (action: string) => action.replace(/[._]/g, ' ');
-const AREAS: Record<string, string> = { call: 'Calls', recording: 'Recordings', permissions: 'Permissions', lead: 'Leads', kyc: 'KYC', document: 'Documents', user: 'Team', auth: 'Sign-in', callsync: 'Phones', backup: 'Backups', report: 'Reports', booking: 'Bookings', payment: 'Payments', settings: 'Settings', erase: 'Erased data' };
+/** Plain words for an audit action, e.g. 'changed a custom AI command'. */
+export const actionSentence = (action: string) => sentence(action) ?? humanize(action);
+const AREAS: Record<string, string> = { call: 'Calls', recording: 'Recordings', permissions: 'Permissions', lead: 'Leads', kyc: 'KYC', document: 'Documents', user: 'Team', auth: 'Sign-in', callsync: 'Phones', backup: 'Backups', report: 'Reports', booking: 'Bookings', payment: 'Payments', settings: 'Settings', erase: 'Erased data', ai: 'AI' };
 export const areaLabel = (g: string) => AREAS[g] ?? g.charAt(0).toUpperCase() + g.slice(1);
 
 /** Actions that deserve a second look: private recordings, permissions, deleted data, new devices, exports and failed sign-ins. */
-const SENSITIVE = /^(call\.recording_played|recording\.|permissions\.|lead\.(delete|erase|export)|erase\.|kyc\.view|callsync\.(login|device_)|backup\.|report\.export|auth\.failed|user\.reset_password)/;
+const SENSITIVE = /^(call\.recording_played|recording\.|permissions\.|lead\.(delete|erase|export)|erase\.|kyc\.view|callsync\.(login|device_)|backup\.|report\.export|auth\.failed|user\.reset_password|ai\.audit\.(view_conversation|export))/;
 export const isSensitive = (action: string) => SENSITIVE.test(action);
 
 const dayOf = (s: string) => dateTime(s).split(',')[0];
@@ -114,7 +143,7 @@ export function AuditLog() {
                     <span className="w-16 shrink-0 text-xs whitespace-nowrap text-muted tabular-nums">{timeOnly(e.created_at)}</span>
                     <div className="min-w-0 flex-1">
                       <p className="break-words text-ink">
-                        <b className="font-medium">{e.actor ?? 'The system'}</b> {SENTENCES[e.action] ?? humanize(e.action)}
+                        <b className="font-medium">{e.actor ?? 'The system'}</b> {sentence(e.action) ?? humanize(e.action)}
                         {t && (t.to ? <> · <Link to={t.to} className="text-brand-ink underline-offset-2 hover:underline">{t.label}</Link></> : <span className="text-muted"> · {t.label}</span>)}
                       </p>
                       {e.detail && <p className="text-[13px] break-words text-muted">{e.detail}</p>}

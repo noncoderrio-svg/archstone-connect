@@ -20,7 +20,7 @@ import { REPORT_DEFAULTS, sendReportTo } from '../scheduler.ts';
 import { temperatureFor } from '../scoring.ts';
 import { planStaffMessage, resolveStaffRecipients, sendStaffMessage, type StaffMessagePlan } from '../staffMessages.ts';
 import type { ToolCall, ToolResult } from './providers.ts';
-import { hideDetails, toIst } from './scrub.ts';
+import { hideDetails, storedArgs, toIst } from './scrub.ts';
 import { execSettings, type ExecSettings } from './settings.ts';
 import { toolAllowed, type Outcome, type Prepared, type WriteTool } from './toolBase.ts';
 
@@ -631,19 +631,8 @@ function checkProvenance(user: SessionUser, tool: WriteTool, args: unknown, prov
 // ---------- Proposal (inside an answer) ----------
 export interface PendingProposal { tool: WriteTool; prepared: Prepared; callId: string; result: ToolResult }
 
-/** Free-text arguments (a message, a note, a reason): admins read this log, so only their length is kept. */
-const FREE_TEXT_ARGS = new Set(['text', 'notes', 'note', 'reason']);
-/**
- * Arguments as logged in ai_tool_calls: free text dropped, every other string scrubbed BEFORE it is shortened (so a
- * phone number cut in half is still hidden).
- */
-export const storedArgs = (args: unknown) =>
-  JSON.stringify(args ?? {}, (k, v) => {
-    if (typeof v !== 'string') return v;
-    if (FREE_TEXT_ARGS.has(k)) return `[${v.length} chars]`;
-    const h = hideDetails(v);
-    return h.length > 80 ? `${h.slice(0, 80)}…` : h;
-  }).slice(0, 2000);
+// Arguments as logged in ai_tool_calls: see storedArgs in scrub.ts (shared with read tools).
+export { storedArgs } from './scrub.ts';
 
 /**
  * A change call from the AI: checks and prepares it, writes nothing in the CRM. Never throws: a refusal goes back to the

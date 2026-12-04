@@ -7,7 +7,8 @@ import { z } from 'zod';
 import { HttpError, adminTwoFactorRequired, requirePermission, verifyPassword } from '../auth.ts';
 import { config, googleReady } from '../config.ts';
 import { get, run } from '../db.ts';
-import { alertPrefs, quietStatus, saveAlertPrefs } from '../services/alerts.ts';
+import { SPOKEN_KEYS } from '../../shared/spokenAlerts.ts';
+import { alertPrefs, alertRules, quietStatus, saveAlertPrefs, spokenAllowed } from '../services/alerts.ts';
 import { audit, notify, visibleLead, workableLead } from '../services/core.ts';
 import { deviceCount, fcmClient, fcmReady, removeDevice, saveDevice } from '../services/fcm.ts';
 import { authUrl, disconnect, finishConnect, isConnected, saveContact } from '../services/google.ts';
@@ -38,6 +39,8 @@ account.get('/account', (req, res) => {
     app_push_ready: fcmReady(),
     app_devices: deviceCount(req.user.id),
     quiet: quietStatus(),
+    /** Release E: whether the company has spoken alerts on, and whether this person may use them. */
+    spoken_company: { enabled: alertRules().spoken_enabled === true, allowed: spokenAllowed(req.user) },
   });
 });
 
@@ -138,7 +141,13 @@ account.post('/account/push/remove', (req, res) => {
 
 account.put('/account/alerts', (req, res) => {
   const choices = z.object({ new_lead: z.boolean(), followup: z.boolean(), overdue: z.boolean(), team: z.boolean() }).partial();
-  saveAlertPrefs(req.user.id, z.object({ push: choices, whatsapp: choices }).parse(req.body));
+  const spokenKinds = z.object(Object.fromEntries(SPOKEN_KEYS.map((k) => [k, z.boolean()])) as Record<(typeof SPOKEN_KEYS)[number], z.ZodBoolean>).partial();
+  // Each branch is optional: one that is not sent keeps what was saved (Release E).
+  saveAlertPrefs(req.user.id, z.object({
+    push: choices.optional(),
+    whatsapp: choices.optional(),
+    spoken: z.object({ enabled: z.boolean(), kinds: spokenKinds.optional() }).optional(),
+  }).parse(req.body));
   res.json({ ok: true });
 });
 

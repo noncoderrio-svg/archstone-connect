@@ -167,6 +167,8 @@ export interface MyCommand { id: number; name: string; description: string; trig
 export interface CommandRow {
   id: number; name: string; status: 'draft' | 'published' | 'disabled' | string; version: number; published_version: number | null;
   tested_version: number | null; draft: CommandDef | string; published: CommandDef | string | null; updated_at: string; last_test?: JobView | null;
+  /** More steps than the company's current limit: it will not run until shortened (Release E). */
+  over_limit?: boolean;
 }
 /** A run still going: keep checking it. */
 export const JOB_ACTIVE = new Set(['queued', 'running', 'awaiting_confirm']);

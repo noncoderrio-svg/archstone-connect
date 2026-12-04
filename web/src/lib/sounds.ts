@@ -5,6 +5,7 @@ import { BUILTIN_NOTES, SOUND_PRIORITY, SOUND_TYPES } from '../../../shared/soun
 import { api, liveUpdates } from './api.ts';
 import { inAndroidApp } from './device.ts';
 import { soundOn } from './alerts.ts';
+import { unlockSpeech } from './voice.ts';
 
 export interface SoundConfig {
   types: readonly { key: string; label: string; builtin: string }[];
@@ -179,7 +180,8 @@ export async function testAllSounds(choices: Record<string, string>, volume: num
 /** Starts listening for settings changes and the first tap. Returns the clean-up. */
 export function startSounds() {
   void loadSounds();
-  const unlock = () => unlockSound();
+  // The same first tap also primes speech (iOS/Safari), so spoken alerts can be heard later.
+  const unlock = () => { unlockSound(); unlockSpeech(); };
   const events = ['pointerdown', 'keydown', 'touchstart'] as const;
   for (const e of events) window.addEventListener(e, unlock, { once: true, passive: true });
   const changed = (e: Event) => { if ((e as CustomEvent).detail === 'sounds') void loadSounds(); };

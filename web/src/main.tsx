@@ -28,6 +28,7 @@ const Team = lazyPage(() => import('./pages/Team.tsx'));
 const Settings = lazyPage(() => import('./pages/Settings.tsx'));
 const SecurityAlerts = lazyPage(() => import('./pages/SecurityAlerts.tsx'));
 const AiCenter = lazyPage(() => import('./pages/AiCenter.tsx'));
+const AiAudit = lazyPage(() => import('./pages/AiAudit.tsx'));
 const WorkQueue = lazyPage(() => import('./pages/WorkQueue.tsx'));
 const HotLeads = lazyPage(() => import('./pages/HotLeads.tsx'));
 const Workplace = lazyPage(() => import('./pages/Workplace.tsx'));
@@ -132,6 +133,7 @@ function Screens() {
           <Route path="settings" element={<Lazy><Settings /></Lazy>} />
           <Route path="security" element={<Lazy><SecurityAlerts /></Lazy>} />
           <Route path="ai-center" element={<FeatureGuard feature="ai"><Lazy><AiCenter /></Lazy></FeatureGuard>} />
+          <Route path="ai-audit" element={<FeatureGuard feature="ai"><Lazy><AiAudit /></Lazy></FeatureGuard>} />
           <Route path="queue" element={<Lazy><WorkQueue /></Lazy>} />
           <Route path="hot" element={<Lazy><HotLeads /></Lazy>} />
           <Route path="workplace" element={<Lazy><Workplace /></Lazy>} />

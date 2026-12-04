@@ -56,6 +56,19 @@ export const execSettingsSchema = z.object({
   commands_enabled: z.boolean().default(true),
   /** Command runs one person may start in an India day. 0 means no limit. */
   jobs_per_user_day: z.number().int().min(0).max(500).default(30),
+  // ---------- Limits and audit (Release E). All optional on save, so an older screen can still save. ----------
+  /** One person's AI spend in an India month, in US dollars. 0 means no limit. */
+  user_monthly_budget_usd: z.number().min(0).max(10000).default(0),
+  /** Minutes a chat may stay open after its first question. 0 means no limit. */
+  max_conversation_minutes: z.number().int().min(0).max(1440).default(0),
+  /** Most steps a custom command may have (never more than 40). */
+  max_workflow_steps: z.number().int().min(1).max(40).default(10),
+  /** AI requests (questions, voice clips) one person may have running at once. */
+  max_concurrent_per_user: z.number().int().min(1).max(10).default(2),
+  /** AI requests running at once for the whole company. 0 means no limit. */
+  max_concurrent_total: z.number().int().min(0).max(200).default(0),
+  /** Days tool-call and cost logs are kept (never less than 62). 0 means keep for ever. */
+  audit_retention_days: z.number().int().min(0).max(3650).default(0),
 });
 export type ExecSettings = z.infer<typeof execSettingsSchema>;
 
@@ -90,6 +103,12 @@ export const DEFAULT_EXEC: ExecSettings = {
   voice_confirm: true,
   commands_enabled: true,
   jobs_per_user_day: 30,
+  user_monthly_budget_usd: 0,
+  max_conversation_minutes: 0,
+  max_workflow_steps: 10,
+  max_concurrent_per_user: 2,
+  max_concurrent_total: 0,
+  audit_retention_days: 0,
 };
 
 const toolSwitch = z.object({ enabled: z.boolean(), roles: z.array(z.string()) });

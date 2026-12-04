@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { Router, type Request } from 'express';
 import { z } from 'zod';
 import { soundTypeFor } from '../../shared/sounds.ts';
+import { SPOKEN_PRIORITIES } from '../../shared/spokenAlerts.ts';
 import { ALERT_DEFAULTS, ROLES, SOURCES, isManager } from '../../shared/domain.ts';
 import {
   assertNotLocked, clearFailures, createSession, destroySession, destroyUserSessions, generatePassword, hashPassword,
@@ -11,7 +12,7 @@ import {
 } from '../auth.ts';
 import { config, telephonyLive, whatsappLive } from '../config.ts';
 import { all, db, get, getSetting, nowIso, run, setSetting, tx } from '../db.ts';
-import { alertRules, quietStatus } from '../services/alerts.ts';
+import { alertRules, quietStatus, spokenFor, spokenState } from '../services/alerts.ts';
 import { writeBackup } from '../services/backup.ts';
 import { connectionList, saveConnection } from '../services/connections.ts';
 import { AI_CHOICES, aiChoice, pickAi } from '../services/aiChoice.ts';
@@ -284,9 +285,15 @@ admin.get('/events', (req, res) => {
 
 // ---------- Notifications ----------
 admin.get('/notifications', (req, res) => {
+  // Release E: spoken alerts. A row gets only a key from the shared dictionary, never words; none at all when off.
+  const spoken = spokenState(req.user);
   res.json({
-    notifications: all<any>('SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 30', req.user.id).map((n) => ({ ...n, sound: soundTypeFor(n.kind ?? '', n.title ?? '') })),
+    notifications: all<any>('SELECT * FROM notifications WHERE user_id = ? ORDER BY id DESC LIMIT 30', req.user.id).map((n) => {
+      const said = spoken.on ? spokenFor(n, spoken) : null;
+      return { ...n, sound: soundTypeFor(n.kind ?? '', n.title ?? ''), ...(said ?? {}) };
+    }),
     unread: get<{ n: number }>('SELECT COUNT(*) n FROM notifications WHERE user_id = ? AND read_at IS NULL', req.user.id)!.n,
+    spoken: { on: spoken.on, min_priority: spoken.min_priority },
   });
 });
 
@@ -795,9 +802,23 @@ admin.put('/settings/alerts', requirePermission('settings.manage'), (req, res) =
     whatsapp_new_lead: z.boolean(),
     whatsapp_followup: z.boolean(),
     whatsapp_overdue: z.boolean(),
+    // Release E: spoken alerts. Optional, so an older screen that does not send them keeps what was saved.
+    spoken_enabled: z.boolean().optional(),
+    spoken_roles: z.array(z.enum(ROLES)).max(ROLES.length).optional(),
+    spoken_blocked_users: z.array(z.number().int().positive()).max(1000).optional(),
+    spoken_min_priority: z.enum(SPOKEN_PRIORITIES).optional(),
+    spoken_respect_duty: z.boolean().optional(),
   }).parse(req.body);
-  setSetting('alert_rules', rules);
-  audit(req, 'settings.alerts', 'settings');
+  const current = alertRules();
+  const spoken = {
+    spoken_enabled: rules.spoken_enabled ?? current.spoken_enabled,
+    spoken_roles: [...new Set(rules.spoken_roles ?? current.spoken_roles)],
+    spoken_blocked_users: [...new Set(rules.spoken_blocked_users ?? current.spoken_blocked_users)],
+    spoken_min_priority: rules.spoken_min_priority ?? current.spoken_min_priority,
+    spoken_respect_duty: rules.spoken_respect_duty ?? current.spoken_respect_duty,
+  };
+  setSetting('alert_rules', { ...rules, ...spoken });
+  audit(req, 'settings.alerts', 'settings', '', `spoken alerts ${spoken.spoken_enabled ? 'on' : 'off'}`);
   res.json({ ok: true });
 });
 

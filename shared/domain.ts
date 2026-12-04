@@ -161,6 +161,16 @@ export const ALERT_DEFAULTS = {
   whatsapp_new_lead: true,
   whatsapp_followup: true,
   whatsapp_overdue: true,
+  // Release E: spoken alerts (a fixed sentence read aloud in the open CRM tab). Off until an admin turns them on.
+  spoken_enabled: false,
+  /** Roles that may hear spoken alerts. Empty: every role. */
+  spoken_roles: [] as string[],
+  /** People who never hear spoken alerts (user ids). */
+  spoken_blocked_users: [] as number[],
+  /** The lowest priority that is spoken. */
+  spoken_min_priority: 'normal' as 'high' | 'normal' | 'low',
+  /** Not while the person is off duty (weekly off, absent, outside their shift). */
+  spoken_respect_duty: true,
 };
 
 export const REDEVELOPMENT_STAGES = [

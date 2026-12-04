@@ -11,6 +11,9 @@ import { useAuth } from '../lib/auth.tsx';
 import { inAndroidApp, registerDevice } from '../lib/device.ts';
 import { enableWebPush, webPushSupported } from '../lib/install.ts';
 import { dateTime } from '../lib/format.ts';
+import { SPOKEN_LABELS, type SpokenKey } from '../../../shared/spokenAlerts.ts';
+import { setSpokenOnDevice, spokenOnDevice, testSpokenAlert } from '../lib/spokenAlerts.ts';
+import { voiceSupport } from '../lib/voice.ts';
 
 function Section({ id, icon, tone = 'brand', title, hint, status, children }: { id?: string; icon: ReactNode; tone?: Accent; title: string; hint: string; status?: ReactNode; children?: ReactNode }) {
   return (
@@ -91,8 +94,70 @@ export function TwoFactorSetup({ onDone }: { onDone: () => void }) {
   );
 }
 
-function AlertChoices({ prefs, hasPhone }: { prefs: { push: Record<string, boolean>; whatsapp: Record<string, boolean> }; hasPhone: boolean }) {
-  const [f, setF] = useState(prefs);
+interface SpokenPrefs { enabled: boolean; kinds?: Partial<Record<SpokenKey, boolean>> }
+interface Prefs { push: Record<string, boolean>; whatsapp: Record<string, boolean>; spoken?: SpokenPrefs }
+interface SpokenCompany { enabled: boolean; allowed: boolean }
+
+/** Spoken alert kinds in plain words, grouped. Every key here must be a SpokenKey. */
+const SPOKEN_GROUPS: { title: string; kinds: SpokenKey[] }[] = [
+  { title: 'Leads', kinds: ['new_lead', 'hot_lead', 'response_due', 'missed_call'] },
+  { title: 'Follow-ups and visits', kinds: ['followup_due', 'followup_overdue', 'team_overdue', 'site_visit'] },
+  { title: 'Messages', kinds: ['staff_message', 'whatsapp'] },
+  { title: 'Approvals and other', kinds: ['approval', 'ai_change', 'ai_job', 'payment_overdue', 'security'] },
+];
+
+/** Read new alerts aloud while this tab is open. Saved with the other alert choices. */
+function SpokenChoices({ value, onChange, company }: { value: SpokenPrefs; onChange: (v: SpokenPrefs) => void; company?: SpokenCompany }) {
+  const toast = useToast();
+  const [device, setDevice] = useState(spokenOnDevice);
+  const support = voiceSupport();
+  const app = inAndroidApp();
+  const kinds = value.kinds ?? {};
+  const companyOff = company ? !company.enabled : false;
+  const notAllowed = company ? company.enabled && !company.allowed : false;
+  return (
+    <div className="mt-4 space-y-2 border-t border-line pt-3">
+      <p className="text-[14px] font-semibold text-ink">Spoken alerts</p>
+      <p className="text-[13px] text-muted">
+        A short fixed sentence such as &quot;You have a new lead.&quot; is read aloud when an alert arrives. It never reads a customer&apos;s name, a number or a message.
+        It works only while the CRM is open in this browser tab, not in the Android app and not in a closed tab.
+      </p>
+      {companyOff && <Notice>Your company has not turned on spoken alerts.</Notice>}
+      {notAllowed && <Notice>Your company has not turned on spoken alerts for you.</Notice>}
+      {app && <Notice>Spoken alerts do not work in the Android app. Open the CRM in Chrome to use them.</Notice>}
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" className="accent-[var(--brand)]" checked={value.enabled === true} onChange={(e) => onChange({ ...value, enabled: e.target.checked })} />
+        Read new alerts aloud
+      </label>
+      {value.enabled && (
+        <div className="grid gap-3 sm:grid-cols-2">
+          {SPOKEN_GROUPS.map((g) => (
+            <fieldset key={g.title} className="space-y-1">
+              <legend className="text-[13px] font-medium text-ink">{g.title}</legend>
+              {g.kinds.map((key) => (
+                <label key={key} className="flex items-center gap-2 text-sm">
+                  <input type="checkbox" className="accent-[var(--brand)]" checked={kinds[key] !== false}
+                    onChange={(e) => onChange({ ...value, kinds: { ...kinds, [key]: e.target.checked } })} />
+                  {SPOKEN_LABELS[key]}
+                </label>
+              ))}
+            </fieldset>
+          ))}
+        </div>
+      )}
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" className="accent-[var(--brand)]" checked={device} onChange={(e) => { setDevice(e.target.checked); setSpokenOnDevice(e.target.checked); }} />
+        Speak on this device
+      </label>
+      <p className="text-xs text-muted">This switch is kept on this device only, and takes effect straight away.</p>
+      <Button size="sm" disabled={!support.tts || app} onClick={() => testSpokenAlert(undefined, () => toast('This device could not read the alert aloud. Check its volume and voices.', true))}>Test</Button>
+      {!support.tts && !app && <p className="text-xs text-muted">This browser cannot read text aloud.</p>}
+    </div>
+  );
+}
+
+function AlertChoices({ prefs, hasPhone, spokenCompany }: { prefs: Prefs; hasPhone: boolean; spokenCompany?: SpokenCompany }) {
+  const [f, setF] = useState<Prefs>({ ...prefs, spoken: prefs.spoken ?? { enabled: false } });
   const { busy, run } = useAction();
   const toast = useToast();
   const flip = (channel: 'push' | 'whatsapp', key: string, on: boolean) => setF((s) => ({ ...s, [channel]: { ...s[channel], [key]: on } }));
@@ -121,6 +186,7 @@ function AlertChoices({ prefs, hasPhone }: { prefs: { push: Record<string, boole
         </tbody>
       </table>
       {!hasPhone && <p className="mt-1 text-[13px] text-muted">Ask your administrator to add your mobile number to get WhatsApp alerts.</p>}
+      <SpokenChoices value={f.spoken ?? { enabled: false }} onChange={(spoken) => setF((x) => ({ ...x, spoken }))} company={spokenCompany} />
       <div className="mt-3 flex gap-2">
         <Button variant="primary" busy={busy} onClick={() => run(() => api.put('/account/alerts', f), 'Alert choices saved')}>Save</Button>
         <Button busy={busy} onClick={sendTest}>Send test alert</Button>
@@ -323,7 +389,7 @@ export default function Account() {
             : <Button variant="primary" onClick={() => setSettingUp(true)}>Set up</Button>}
         </Section>
 
-        <AlertChoices prefs={data.alert_prefs} hasPhone={data.has_phone} />
+        <AlertChoices prefs={data.alert_prefs} hasPhone={data.has_phone} spokenCompany={data.spoken_company} />
         <MySounds />
         {inAndroidApp()
           ? <AppPushSection ready={data.app_push_ready} devices={data.app_devices} reload={reload} />

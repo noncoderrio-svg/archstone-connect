@@ -36,6 +36,9 @@ export interface CommandDef {
   max_minutes: number;
 }
 
+/** Release E: the most steps a command may have now (the admin's setting, never more than 40). */
+export const stepCap = () => Math.min(40, execSettings().max_workflow_steps);
+
 export const LIMITS = { steps: 10, aiSteps: 4, triggers: 5, name: 60, description: 200, instructions: 2000, label: 60 } as const;
 
 // ---------- Text ----------
@@ -167,7 +170,8 @@ export function validateDef(raw: unknown, opts: { selfId?: number | null; userId
     if (!roles.includes(r as Role)) roles.push(r as Role);
   }
 
-  if (!d.steps.length || d.steps.length > LIMITS.steps) throw new HttpError(400, `A command needs 1 to ${LIMITS.steps} steps.`);
+  const cap = stepCap();
+  if (!d.steps.length || d.steps.length > cap) throw new HttpError(400, `A command can have 1 to ${cap} steps.`);
   if (d.steps.filter((s) => s.kind === 'ai').length > LIMITS.aiSteps) throw new HttpError(400, `A command can have at most ${LIMITS.aiSteps} AI steps.`);
   if (d.steps[d.steps.length - 1].kind !== 'ai') throw new HttpError(400, 'The last step must be an AI step: it writes the answer.');
 
@@ -273,10 +277,14 @@ function mustRow(id: number) {
 }
 
 /** What the Command Center sees of one command. */
+const overLimit = (def: CommandDef | null) => Boolean(def && def.steps.length > stepCap());
+
 export function commandAdminView(row: any) {
   return {
     id: row.id, name: row.name, status: row.status, version: row.version, published_version: row.published_version ?? null, tested_version: row.tested_version ?? null,
     draft: parseStoredDef(row.draft), published: parseStoredDef(row.published), updated_at: row.updated_at,
+    // Release E: the live (or draft) command has more steps than the current limit allows; it will not run.
+    over_limit: overLimit(parseStoredDef(row.published) ?? parseStoredDef(row.draft)),
   };
 }
 

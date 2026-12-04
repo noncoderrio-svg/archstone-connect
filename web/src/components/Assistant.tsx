@@ -5,7 +5,7 @@ import { LANG_NAMES, cardSpoken, confirmPrompt, confirmWord, speakable, type Voi
 import { ApiError, JOB_ACTIVE, api, type AiCardView, type JobView, type MyCommand } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { inAndroidApp } from '../lib/device.ts';
-import { VoiceError, listenBrowser, recordClip, speak, stopSpeaking, unlockSpeech, voiceSupport, type Listening } from '../lib/voice.ts';
+import { VoiceError, listenBrowser, recordClip, setAssistantBusy, speak, stopSpeaking, unlockSpeech, voiceSupport, type Listening } from '../lib/voice.ts';
 import { RichText, plainText } from './RichText.tsx';
 import { Badge, IconButton, Progress, Skyline, cx } from './ui.tsx';
 
@@ -50,6 +50,9 @@ const readPrefs = (): Prefs => {
 const isCancel = (e: unknown) => e instanceof ApiError && e.status === 0 && e.message === 'Cancelled.';
 /** True when a transcript has real words: not empty, not only noise tags like "[inaudible]" or "(music)", not only dots. */
 const heardWords = (t: string) => /[\p{L}\p{N}]/u.test(t.replace(/\[[^\]]*\]|\([^)]*\)/g, ' '));
+/** The server's words when a chat is older than the company's chat time limit (Release E). */
+const CHAT_TIME_LIMIT = 'This chat has reached its time limit. Start a new chat.';
+const timedOut = (e: unknown) => e instanceof ApiError && e.status === 409 && e.message === CHAT_TIME_LIMIT;
 const plainError = (e: unknown) => (e instanceof TypeError ? 'Could not reach the server. Check your connection and try again.' : (e as Error)?.message || 'Something went wrong. Please try again.');
 
 // ---------- Cards: changes the AI prepared, waiting for the employee's Yes ----------
@@ -462,6 +465,11 @@ export function Assistant() {
   const [phase, setPhase] = useState<Phase>('idle');
   const phaseNow = useRef(phase);
   phaseNow.current = phase;
+  // While the microphone is open (or the spoken question is being worked on), spoken alerts stay quiet.
+  useEffect(() => {
+    setAssistantBusy(phase === 'listening' || phase === 'processing');
+    return () => setAssistantBusy(false);
+  }, [phase]);
   const [status, setStatus] = useState('');
   const [notice, setNotice] = useState('');
   const inSession = useRef(false);
@@ -671,7 +679,7 @@ export function Assistant() {
       }
       // The chat was cleared on the server (kept for a set number of days): the next question starts a new one.
       const gone = err instanceof ApiError && err.status === 404 && id !== null && !leadNow;
-      if (gone) setConv(null);
+      if (gone || timedOut(err)) setConv(null); // A chat past its time limit: the next question starts a new chat.
       const message = gone ? 'That earlier chat is no longer kept. Ask again and I will start a new chat.' : plainError(err);
       setLines((l) => [...l, { role: 'assistant', text: message, failed: true }]);
       return { text: message, failed: true };
@@ -698,7 +706,7 @@ export function Assistant() {
     } catch (err) {
       if (mine !== chat.current) return;
       const gone = err instanceof ApiError && err.status === 404 && id !== null;
-      if (gone) setConv(null);
+      if (gone || timedOut(err)) setConv(null);
       const message = gone ? 'That earlier chat is no longer kept. Tap the command again to start it in a new chat.' : plainError(err);
       setLines((l) => [...l, { role: 'assistant', text: message, failed: true }]);
     } finally {

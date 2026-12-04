@@ -11,10 +11,11 @@ import type { VoiceLang } from '../../../shared/voiceText.ts';
 import type { JobView } from './jobs.ts';
 import { ProviderError, providerFor, withSignal, type ModelReply, type ProviderName, type ToolCall, type ToolResult, type Turn } from './providers.ts';
 import { costOf, execSettings, voiceSettings, type ExecSettings } from './settings.ts';
-import { forAi, hideDetails } from './scrub.ts';
+import { acquireSlot } from './concurrency.ts';
+import { forAi, hideDetails, msOf, storedArgs } from './scrub.ts';
 import { TOOLS, toolAllowed, toolByName, toolSpec } from './tools.ts';
 import {
-  actionStateNote, cardView, collectSeenIds, conversationActions, newProvenance, proposeChange, PROPOSED_TEXT, saveProposal, scrubOrphanCards, storedArgs,
+  actionStateNote, cardView, collectSeenIds, conversationActions, newProvenance, proposeChange, PROPOSED_TEXT, saveProposal, scrubOrphanCards,
   type CardView, type PendingProposal, type Provenance, type WriteTool,
 } from './actions.ts';
 
@@ -62,14 +63,19 @@ export interface ConverseResult {
 }
 
 // ---------- Budgets ----------
-const spent = (sinceSql: string, userId?: number) =>
-  get<{ c: number }>(`SELECT COALESCE(SUM(cost_usd), 0) c FROM ai_usage WHERE created_at >= ${sinceSql}${userId ? ' AND user_id = ?' : ''}`, ...(userId ? [userId] : []))!.c;
 // India day and month, as stored UTC times.
 const IST_DAY = `datetime(date('now', '+330 minutes'), '-330 minutes')`;
 const IST_MONTH = `datetime(date('now', '+330 minutes', 'start of month'), '-330 minutes')`;
 
-export function budgetState(s: ExecSettings, userId: number) {
-  return { today: spent(IST_DAY), month: spent(IST_MONTH), user_today: spent(IST_DAY, userId) };
+/** Spend so far (US dollars): the company today and this month, and this person today and this month. One query. */
+export function budgetState(_s: ExecSettings, userId: number) {
+  const r = get<{ today: number; month: number; user_today: number; user_month: number }>(`SELECT
+      COALESCE(SUM(CASE WHEN created_at >= ${IST_DAY} THEN cost_usd END), 0) today,
+      COALESCE(SUM(cost_usd), 0) month,
+      COALESCE(SUM(CASE WHEN created_at >= ${IST_DAY} AND user_id = ? THEN cost_usd END), 0) user_today,
+      COALESCE(SUM(CASE WHEN user_id = ? THEN cost_usd END), 0) user_month
+    FROM ai_usage WHERE created_at >= ${IST_MONTH}`, userId, userId)!;
+  return { today: r.today, month: r.month, user_today: r.user_today, user_month: r.user_month };
 }
 
 export function assertBudget(s: ExecSettings, userId: number) {
@@ -77,6 +83,7 @@ export function assertBudget(s: ExecSettings, userId: number) {
   if (s.daily_budget_usd > 0 && b.today >= s.daily_budget_usd) throw new HttpError(429, "Today's AI budget is used up. An admin can raise it in the AI Command Center.");
   if (s.monthly_budget_usd > 0 && b.month >= s.monthly_budget_usd) throw new HttpError(429, "This month's AI budget is used up. An admin can raise it in the AI Command Center.");
   if (s.user_daily_budget_usd > 0 && b.user_today >= s.user_daily_budget_usd) throw new HttpError(429, 'You have reached your AI limit for today.');
+  if (s.user_monthly_budget_usd > 0 && b.user_month >= s.user_monthly_budget_usd) throw new HttpError(429, 'You have used your AI limit for this month.');
 }
 
 /** Costs one AI call and stores it. `input_tokens` holds text and audio input together. */
@@ -110,7 +117,16 @@ export function claudeModelFor(s: ExecSettings, message: string) {
 }
 
 // ---------- History ----------
-interface Stored { turn: Turn; display?: string; action_id?: number }
+/** One stored message. `via`/`lang` (Release E) are on the person's own questions; older rows have none (= typed). */
+interface Stored { turn: Turn; display?: string; action_id?: number; via?: 'voice' | 'text'; lang?: VoiceLang }
+
+/** Release E: the chat's time limit. A chat whose first question was longer ago than the limit takes no more questions. */
+export const CHAT_TIME_LIMIT = 'This chat has reached its time limit. Start a new chat.';
+export function assertChatAge(s: ExecSettings, createdAt: string | null | undefined, now = Date.now()) {
+  if (!(s.max_conversation_minutes > 0)) return;
+  const started = msOf(createdAt);
+  if (Number.isFinite(started) && now - started > s.max_conversation_minutes * 60000) throw new HttpError(409, CHAT_TIME_LIMIT);
+}
 
 /**
  * The turn that proposed a change, as the AI reads it later: its own words beside the change call are replaced by the
@@ -201,8 +217,8 @@ export function runTool(user: SessionUser, call: ToolCall, s: ExecSettings, conv
     if (!(e instanceof HttpError)) console.error('[ai-exec] tool failed', call.name, e);
     content = error;
   }
-  // Arguments are stored without free text longer than 80 characters.
-  const args = JSON.stringify(call.args ?? {}, (_k, v) => (typeof v === 'string' && v.length > 80 ? `${v.slice(0, 80)}…` : v)).slice(0, 2000);
+  // Arguments are stored scrubbed, like a change tool's: free text dropped, phone numbers and IDs hidden.
+  const args = storedArgs(call.args);
   run('INSERT INTO ai_tool_calls(conversation_id, user_id, tool, args, status, error, result_rows, duration_ms) VALUES(?,?,?,?,?,?,?,?)',
     conversationId, user.id, call.name.slice(0, 60), args, status, error.slice(0, 500), rows, Date.now() - started);
   return { id: call.id, name: call.name, content, isError: status !== 'ok', ok: status === 'ok' };
@@ -377,9 +393,11 @@ export async function converse(user: SessionUser, input: ConverseInput, signal?:
 
   let conversationId: number | null = input.conversation_id ?? null;
   if (conversationId) {
-    const c = get<{ user_id: number }>('SELECT user_id FROM ai_conversations WHERE id = ?', conversationId);
+    const c = get<{ user_id: number; created_at: string }>('SELECT user_id, created_at FROM ai_conversations WHERE id = ?', conversationId);
     // Someone else's conversation looks the same as a missing one.
     if (!c || c.user_id !== user.id) throw new HttpError(404, 'Conversation not found.');
+    // Before any AI call or cost.
+    assertChatAge(s, c.created_at);
     // Release D: a command run writes into its chat; a question meanwhile would interleave with it.
     if (get(`SELECT 1 AS x FROM ai_jobs WHERE conversation_id = ? AND status IN ('queued','running','awaiting_confirm')`, conversationId)) {
       throw new HttpError(409, 'A command is still running in this chat. Wait for it or stop it.');
@@ -398,8 +416,11 @@ export async function converse(user: SessionUser, input: ConverseInput, signal?:
   if (!conversationId) conversationId = run('INSERT INTO ai_conversations(user_id, title, lead_id) VALUES(?, ?, ?)', user.id, input.message.slice(0, 80), input.lead_id ?? null).id;
   const cid = conversationId;
   if (busy.has(cid)) throw new HttpError(409, 'Still answering your previous question in this conversation.');
+  // Release E: AI requests running at once, per person and for the company. Released exactly once, in finally.
+  let release: (() => void) | null = null;
   busy.add(cid);
   try {
+    release = acquireSlot(user.id, 'converse', s);
     return await answer(user, input, s, order, cid, history, leadNote + stateNote, signal);
   } catch (e) {
     // A first question that failed leaves no empty conversation behind; its cost and tool logs stay.
@@ -411,16 +432,22 @@ export async function converse(user: SessionUser, input: ConverseInput, signal?:
     throw e;
   } finally {
     busy.delete(cid);
+    release?.();
   }
 }
 
 async function answer(user: SessionUser, input: ConverseInput, s: ExecSettings, order: ProviderName[], conversationId: number, history: Turn[], leadNote: string, signal?: AbortSignal): Promise<ConverseResult> {
   const fresh: Stored[] = [];
   const turns = [...history];
-  const add = (turn: Turn, display?: string) => { turns.push(turn); fresh.push({ turn, ...(display !== undefined ? { display } : {}) }); };
+  const add = (turn: Turn, display?: string, extra?: Pick<Stored, 'via' | 'lang'>) => {
+    turns.push(turn);
+    fresh.push({ turn, ...(display !== undefined ? { display } : {}), ...extra });
+  };
   // The person sees their own words; the AI gets them with contact and ID numbers hidden.
   const spoken = input.voice ? voiceNote(input.lang) : '';
-  add({ role: 'user', text: `[${istNow()} IST. Employee: ${user.name}, ${ROLE_LABELS[user.role as Role] ?? user.role}.${leadNote}${spoken}]\n${hideDetails(input.message)}` }, input.message);
+  add({ role: 'user', text: `[${istNow()} IST. Employee: ${user.name}, ${ROLE_LABELS[user.role as Role] ?? user.role}.${leadNote}${spoken}]\n${hideDetails(input.message)}` }, input.message,
+  // Release E: voice or typed, recorded for the audit center (the language only for voice).
+  input.voice ? { via: 'voice', ...(input.lang ? { lang: input.lang } : {}) } : { via: 'text' });
 
   // With nothing allowed, the full list is still described (each call is refused), because a history that
   // holds earlier tool calls cannot be sent with no tools at all.
@@ -466,7 +493,10 @@ async function answer(user: SessionUser, input: ConverseInput, s: ExecSettings, 
       const isProposal = Boolean(proposal && card && m === lastAssistant);
       const turn = isProposal ? asProposed(m.turn) : m.turn;
       run('INSERT INTO ai_messages(conversation_id, role, content, provider) VALUES(?, ?, ?, ?)', conversationId, role,
-        JSON.stringify({ turn, ...(display !== undefined ? { display } : {}), ...(isProposal ? { action_id: card.id } : {}) }), role === 'assistant' ? (m.turn as any).provider : '');
+        JSON.stringify({
+          turn, ...(display !== undefined ? { display } : {}), ...(isProposal ? { action_id: card.id } : {}),
+          ...(m.via ? { via: m.via } : {}), ...(m.lang ? { lang: m.lang } : {}),
+        }), role === 'assistant' ? (m.turn as any).provider : '');
     }
     run("UPDATE ai_conversations SET updated_at = datetime('now') WHERE id = ?", conversationId);
   });

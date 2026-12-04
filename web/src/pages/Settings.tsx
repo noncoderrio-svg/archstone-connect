@@ -109,8 +109,82 @@ function Workflows() {
   );
 }
 
+/** Company spoken-alert defaults, used when the saved rules are from before spoken alerts existed. */
+const SPOKEN_RULE_DEFAULTS = { spoken_enabled: false, spoken_roles: [] as string[], spoken_blocked_users: [] as number[], spoken_min_priority: 'normal', spoken_respect_duty: true };
+
+/** Spoken alerts for the whole company: who may hear them and which alerts are read aloud. */
+function SpokenRules({ f, setF }: { f: any; setF: (next: any) => void }) {
+  const people = useApi<{ users: { id: number; name: string; role: string; status: string }[] }>('/users');
+  const roles: string[] = Array.isArray(f.spoken_roles) ? f.spoken_roles : [];
+  const blocked: number[] = Array.isArray(f.spoken_blocked_users) ? f.spoken_blocked_users : [];
+  const [pick, setPick] = useState('');
+  const toggleRole = (r: string, on: boolean) => setF({ ...f, spoken_roles: on ? [...roles, r] : roles.filter((x) => x !== r) });
+  const nameOf = (id: number) => people.data?.users.find((u) => u.id === id)?.name ?? `Person #${id}`;
+  const choices = (people.data?.users ?? []).filter((u) => u.status === 'active' && !blocked.includes(u.id));
+  return (
+    <section className="space-y-3">
+      <h2 className="text-[15px] font-semibold">Spoken alerts</h2>
+      <p className="text-[13px] text-muted">
+        Spoken alerts read a short fixed sentence, never a customer&apos;s name or number. They work only while the CRM is open in a browser tab, not in the Android app and not in a closed tab.
+        Each person must also turn them on in their own account.
+      </p>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" className="accent-[var(--brand)]" checked={f.spoken_enabled === true} onChange={(e) => setF({ ...f, spoken_enabled: e.target.checked })} />
+        Allow spoken alerts
+      </label>
+      <fieldset className="space-y-1.5">
+        <legend className="text-[13px] font-medium text-ink">Roles that may hear them</legend>
+        <p className="text-xs text-muted">None ticked means every role.</p>
+        <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+          {ROLES.map((r) => (
+            <label key={r} className="flex items-center gap-2 text-sm">
+              <input type="checkbox" className="accent-[var(--brand)]" checked={roles.includes(r)} onChange={(e) => toggleRole(r, e.target.checked)} />
+              {ROLE_LABELS[r]}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      <div className="max-w-64">
+        <SelectField label="Read aloud" value={f.spoken_min_priority ?? 'normal'} onChange={(e) => setF({ ...f, spoken_min_priority: e.target.value })}>
+          <option value="high">Only urgent alerts</option>
+          <option value="normal">Urgent and normal alerts</option>
+          <option value="low">All alerts, even small ones</option>
+        </SelectField>
+      </div>
+      <label className="flex items-center gap-2 text-sm">
+        <input type="checkbox" className="accent-[var(--brand)]" checked={f.spoken_respect_duty !== false} onChange={(e) => setF({ ...f, spoken_respect_duty: e.target.checked })} />
+        Not when off duty
+      </label>
+      <div className="space-y-1.5">
+        <p className="text-[13px] font-medium text-ink">People who never hear spoken alerts</p>
+        {blocked.length ? (
+          <ul className="flex flex-wrap gap-2">
+            {blocked.map((id) => (
+              <li key={id} className="flex items-center gap-1 rounded-full border border-line py-0.5 pl-3 pr-1 text-[13px]">
+                {nameOf(id)}
+                <IconButton label={`Remove ${nameOf(id)}`} onClick={() => setF({ ...f, spoken_blocked_users: blocked.filter((x) => x !== id) })}><Trash2 size={14} /></IconButton>
+              </li>
+            ))}
+          </ul>
+        ) : <p className="text-xs text-muted">Nobody.</p>}
+        {people.error ? <p className="text-xs text-muted">The team list could not be loaded, so nobody can be added here right now.</p> : (
+          <div className="flex flex-wrap items-end gap-2">
+            <div className="min-w-52">
+              <SelectField label="Add a person" value={pick} onChange={(e) => setPick(e.target.value)}>
+                <option value="">Choose a person</option>
+                {choices.map((u) => <option key={u.id} value={u.id}>{u.name} · {ROLE_LABELS[u.role as keyof typeof ROLE_LABELS] ?? u.role}</option>)}
+              </SelectField>
+            </div>
+            <Button size="sm" disabled={!pick} onClick={() => { setF({ ...f, spoken_blocked_users: [...blocked, Number(pick)] }); setPick(''); }}><Plus size={14} />Add</Button>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 function AlertRules({ initial, onSaved }: { initial: any; onSaved: () => void }) {
-  const [f, setF] = useState(initial);
+  const [f, setF] = useState({ ...SPOKEN_RULE_DEFAULTS, ...initial });
   const { busy, run } = useAction();
   const num = (k: string) => ({ type: 'number', value: f[k], onChange: (e: { target: { value: string } }) => setF({ ...f, [k]: Number(e.target.value) }) });
   const hours = Array.from({ length: 24 }, (_, h) => h);
@@ -152,6 +226,7 @@ function AlertRules({ initial, onSaved }: { initial: any; onSaved: () => void })
         {check('whatsapp_followup', 'Follow-up reminder and morning summary')}
         {check('whatsapp_overdue', 'Overdue follow-up')}
       </section>
+      <SpokenRules f={f} setF={setF} />
       <Button variant="primary" busy={busy} onClick={async () => { if (await run(() => api.put('/settings/alerts', f), 'Alert rules saved')) onSaved(); }}>Save</Button>
     </Card>
   );

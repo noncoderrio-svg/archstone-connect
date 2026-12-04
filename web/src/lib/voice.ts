@@ -203,6 +203,16 @@ export function speak(
   return stop;
 }
 
+/** True while something started by speak() is still being read aloud. */
+export function isSpeaking(): boolean {
+  return currentStop !== null;
+}
+
+// The assistant marks itself busy while the microphone is open, so spoken alerts never talk over it.
+let assistantIsBusy = false;
+export function setAssistantBusy(busy: boolean): void { assistantIsBusy = busy; }
+export function assistantBusy(): boolean { return assistantIsBusy; }
+
 export function stopSpeaking(): void {
   const stop = currentStop;
   currentStop = null;

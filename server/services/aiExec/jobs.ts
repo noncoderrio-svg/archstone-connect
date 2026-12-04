@@ -13,12 +13,12 @@ import {
   appendOutcome, cancelAction, cardView, expireDue, newProvenance, proposeChange, saveProposal,
   type CardView, type PendingProposal, type Provenance,
 } from './actions.ts';
-import { parseStoredDef, resolveTemplates, type AiStep, type CommandDef, type LookupStep, type Step } from './commands.ts';
+import { parseStoredDef, resolveTemplates, stepCap, type AiStep, type CommandDef, type LookupStep, type Step } from './commands.ts';
 import {
-  assertBudget, baseSystem, closeLoop, conversationBusy, istNow, mainClaudeModel, modelLoop, providerOrder, runTool, withConversationLock,
+  assertBudget, assertChatAge, baseSystem, closeLoop, conversationBusy, istNow, mainClaudeModel, modelLoop, providerOrder, runTool, withConversationLock,
 } from './orchestrator.ts';
 import type { ToolResult, Turn } from './providers.ts';
-import { hideDetails } from './scrub.ts';
+import { hideDetails, msOf } from './scrub.ts';
 import { execSettings, type ExecSettings } from './settings.ts';
 import { TOOLS, toolAllowed, toolByName, toolSpec } from './tools.ts';
 
@@ -31,6 +31,7 @@ const TOO_LONG = 'This took too long and was stopped.';
 const NOT_STARTED = 'Could not start in time.';
 const BROKEN = 'The command stopped because of a problem. Nothing more was done.';
 const NOT_IN_COMMAND = 'This tool is not part of this command.';
+const OVER_STEPS = 'This command has more steps than the current limit. An admin must shorten it.';
 
 const ACTIVE = ['queued', 'running', 'awaiting_confirm'] as const;
 /** Work done in one pass of the runner before it lets the rest of the scheduler go on. */
@@ -104,7 +105,6 @@ class JobStop extends Error {
 
 const parse = <T>(text: string | null | undefined, fallback: T): T => { try { return text ? JSON.parse(text) as T : fallback; } catch { return fallback; } };
 const jobRow = (id: number) => get<any>('SELECT * FROM ai_jobs WHERE id = ?', id);
-const msOf = (stored: string | null | undefined) => (stored ? Date.parse(`${stored.replace(' ', 'T')}Z`) : Number.NaN);
 const stateOf = (job: any): JobState => {
   const s = parse<Partial<JobState>>(job.state, {});
   return {
@@ -217,6 +217,8 @@ export interface StartJobInput {
   conversationId?: number;
   /** An admin's test run of the current draft: no card, no chat. */
   dryRun?: boolean;
+  /** Release E: started by a spoken or a typed message (recorded on the chat's message). */
+  via?: 'voice' | 'text';
 }
 
 export function startJob(user: SessionUser, input: StartJobInput): JobView {
@@ -238,6 +240,7 @@ export function startJob(user: SessionUser, input: StartJobInput): JobView {
     if (!def || (def.roles.length && !def.roles.includes(user.role))) throw new HttpError(404, 'This command is not available.');
   }
   if (!def) throw new HttpError(400, 'This command could not be read. Open it and save it again.');
+  if (def.steps.length > stepCap()) throw new HttpError(409, OVER_STEPS);
   if (get(`SELECT 1 AS x FROM ai_jobs WHERE user_id = ? AND status IN ('queued','running','awaiting_confirm')`, user.id)) {
     throw new HttpError(409, 'A command is already running. Stop it or wait for it to finish.');
   }
@@ -248,8 +251,9 @@ export function startJob(user: SessionUser, input: StartJobInput): JobView {
   assertBudget(s, user.id);
   let conversationId: number | null = null;
   if (!input.dryRun && input.conversationId) {
-    const c = get<{ user_id: number }>('SELECT user_id FROM ai_conversations WHERE id = ?', input.conversationId);
+    const c = get<{ user_id: number; created_at: string }>('SELECT user_id, created_at FROM ai_conversations WHERE id = ?', input.conversationId);
     if (!c || c.user_id !== user.id) throw new HttpError(404, 'Conversation not found.');
+    assertChatAge(s, c.created_at);
     if (conversationBusy(input.conversationId)) throw new HttpError(409, 'Wait for the answer to finish.');
     conversationId = input.conversationId;
   }
@@ -261,7 +265,7 @@ export function startJob(user: SessionUser, input: StartJobInput): JobView {
       conversationId ??= run('INSERT INTO ai_conversations(user_id, title) VALUES(?, ?)', user.id, commandDef.name.slice(0, 80)).id;
       // Stored as chat stores a question: the AI's version (details hidden) and the person's own words.
       const turn: Turn = { role: 'user', text: `[${istNow()} IST. Employee: ${user.name}, ${ROLE_LABELS[user.role as Role] ?? user.role}.] Command "${commandDef.name}": ${message}` };
-      run('INSERT INTO ai_messages(conversation_id, role, content, provider) VALUES(?, ?, ?, ?)', conversationId, 'user', JSON.stringify({ turn, display: words.slice(0, 4000) }), '');
+      run('INSERT INTO ai_messages(conversation_id, role, content, provider) VALUES(?, ?, ?, ?)', conversationId, 'user', JSON.stringify({ turn, display: words.slice(0, 4000), ...(input.via ? { via: input.via } : {}) }), '');
       run("UPDATE ai_conversations SET updated_at = datetime('now') WHERE id = ?", conversationId);
     }
     const id = run(
@@ -359,6 +363,7 @@ function checkStep(job: any): StepCtx | null {
   if (!s.commands_enabled) { failJob(job, COMMANDS_OFF); return null; }
   const def = parseStoredDef(job.def);
   if (!def) { failJob(job, BROKEN); return null; }
+  if (def.steps.length > stepCap()) { failJob(job, OVER_STEPS); return null; }
   if (job.dry_run) {
     if (!user.permissions.includes('settings.manage')) { failJob(job, NO_AI); return null; }
   } else {

@@ -1,12 +1,13 @@
 import {
   Check, Palette, Activity, AlarmClock, Award, BadgeCheck, Bell, Building2, CalendarCheck, CalendarDays, ChartColumn, FolderOpen, Handshake, Landmark, LayoutDashboard, LogOut, Megaphone, Menu, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, ReceiptIndianRupee, Route, Search, Settings, Sparkles, Sun, Users, UserCog, Wallet, WifiOff, X,
-  CalendarClock, Ellipsis, UserPlus, ArrowDown, ArrowUp, GripVertical, Pin, PinOff, ShieldAlert, BrainCircuit, ListChecks, Flame, ListOrdered,
+  CalendarClock, Ellipsis, UserPlus, ArrowDown, ArrowUp, GripVertical, Pin, PinOff, ShieldAlert, BrainCircuit, ListChecks, Flame, ListOrdered, ScrollText,
 } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { BOOKING_ROLES, CLOSING_ROLES, LEAD_ROLES, ROLE_LABELS, type Action, type FeatureKey } from '../../../shared/domain.ts';
 import { POPUP_KINDS } from '../lib/alerts.ts';
 import { alertSounds, startSounds } from '../lib/sounds.ts';
+import { speakAlerts } from '../lib/spokenAlerts.ts';
 import { SoundHint } from './SoundHint.tsx';
 import { api, connectLiveUpdates, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -53,6 +54,7 @@ const NAV: NavItem[] = [
   { to: '/team', label: 'Team', icon: <UserCog size={19} />, group: 'Admin', need: 'user.manage' },
   { to: '/workplace', label: 'Duty & Bulletin', icon: <CalendarClock size={19} />, group: 'Admin', show: ({ can, on }) => (on('duty') && can('duty.manage')) || (on('bulletin') && can('bulletin.manage')) },
   { to: '/ai-center', label: 'AI Command Center', icon: <BrainCircuit size={19} />, group: 'Admin', need: 'settings.manage', feature: 'ai' },
+  { to: '/ai-audit', label: 'AI Audit', icon: <ScrollText size={19} />, group: 'Admin', need: 'settings.manage', feature: 'ai' },
   { to: '/security', label: 'Security alerts', icon: <ShieldAlert size={19} />, group: 'Admin', roles: ['admin'] },
   { to: '/settings', label: 'Settings', icon: <Settings size={19} />, group: 'Admin', need: 'settings.manage' },
 ];
@@ -568,6 +570,7 @@ function Notifications() {
     const fresh = arrived.filter((n: any) => POPUP_KINDS.includes(n.kind));
     seen.current = newest;
     alertSounds(arrived.map((n: any) => n.sound)); // New alerts only, never the old ones loading on page open. The player picks the most important and limits the pace.
+    speakAlerts(arrived, data.spoken); // A short fixed sentence, only when the server says this person may hear it now.
     if (!fresh.length) return;
     setLive((l) => [...fresh, ...l].slice(0, 3));
     for (const n of fresh) setTimeout(() => dismiss(n.id), 25000);

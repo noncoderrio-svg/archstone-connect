@@ -431,6 +431,7 @@ export async function tick() {
   try { checkOfflinePhones(); } catch (e) { console.error('Phone health check failed:', (e as Error).message); }
   void import('./aiExec/actions.ts').then((m) => m.sweepAiActions()).catch((e) => console.error('AI change sweep failed:', (e as Error).message)); // expire old AI change cards
   void import('./aiExec/jobs.ts').then((m) => m.aiJobsTick()).catch((e) => console.error('AI command runs failed:', (e as Error).message)); // custom command runs (Release D)
+  void import('./aiExec/audit.ts').then((m) => m.pruneAiAuditHourly()).catch((e) => console.error('AI history clean-up failed:', (e as Error).message)); // old AI chats and logs, hourly (Release E)
   if (featureOn('calls')) void callAiTick().catch((e) => console.error('Call AI failed:', e.message));
   void marketingTick().catch((e) => console.error('Marketing team failed:', e.message));
   void checkPendingTemplates().catch((e) => console.error('Template status check failed:', e.message));

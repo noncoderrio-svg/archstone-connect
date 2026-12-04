@@ -26,6 +26,9 @@ export function toIst(value: string): string | null {
   return `${new Date(ms + 330 * 60000).toISOString().slice(0, 16).replace('T', ' ')} IST`;
 }
 
+/** A stored UTC time ("YYYY-MM-DD HH:MM:SS", no zone) in milliseconds; NaN when empty or unreadable. */
+export const msOf = (stored: string | null | undefined) => (stored ? Date.parse(`${stored.replace(' ', 'T')}Z`) : Number.NaN);
+
 export function hideDetails(text: string): string {
   const kept: string[] = [];
   const marked = text.replace(DATE_TOKEN, (d) => `\u0000${kept.push(d) - 1}\u0000`);
@@ -49,3 +52,22 @@ export function forAi(value: unknown, depth = 0): unknown {
   }
   return value;
 }
+
+/** Free-text arguments (a message, a note, a reason): admins read this log, so only their length is kept. */
+const FREE_TEXT_ARGS = new Set(['text', 'notes', 'note', 'reason']);
+/**
+ * Arguments as logged in ai_tool_calls (read and change tools alike): free text dropped, every other string scrubbed
+ * BEFORE it is shortened (so a phone number cut in half is still hidden).
+ */
+export const storedArgs = (args: unknown) =>
+  JSON.stringify(args ?? {}, (k, v) => {
+    if (typeof v === 'number' || typeof v === 'bigint') {
+      // A phone or Aadhaar sent as a JSON number is hidden too; ordinary numbers (ids, limits) are kept as numbers.
+      const h = hideDetails(String(v));
+      return h === String(v) ? v : h;
+    }
+    if (typeof v !== 'string') return v;
+    if (FREE_TEXT_ARGS.has(k)) return `[${v.length} chars]`;
+    const h = hideDetails(v);
+    return h.length > 80 ? `${h.slice(0, 80)}…` : h;
+  }).slice(0, 2000);

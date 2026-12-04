@@ -29,11 +29,16 @@ interface Settings {
   high_risk_records: number; voice_confirm: boolean;
   // Custom commands (Release D).
   commands_enabled: boolean; jobs_per_user_day: number;
+  // Limits and audit (Release E). Optional: an older server does not send them.
+  user_monthly_budget_usd?: number; max_conversation_minutes?: number; max_workflow_steps?: number;
+  max_concurrent_per_user?: number; max_concurrent_total?: number; audit_retention_days?: number;
 }
 interface Tool { name: string; label: string; description: string; kind: string; permission: string | null; feature: string | null; fixed_roles: Role[] | null }
 interface State {
   settings: Settings; keys: { claude: boolean; gemini: boolean }; models: { claude: string; gemini: string }; which_ai: Provider;
-  order: ('claude' | 'gemini')[]; budget: { today: number; month: number; user_today: number }; roles: Role[]; tools: Tool[];
+  order: ('claude' | 'gemini')[]; budget: { today: number; month: number; user_today: number; user_month?: number }; roles: Role[]; tools: Tool[];
+  /** AI requests running right now for the whole company (Release E). */
+  running?: number;
 }
 
 const AI = { claude: 'Claude', gemini: 'Gemini' } as const;
@@ -213,7 +218,8 @@ function Usage() {
   const actCount = (k: string) => Number(acts[k] ?? 0);
   return (
     <Card className="mb-4">
-      <CardHeader icon={<CircleDollarSign size={16} />} title="Usage, last 30 days" hint="Costs are estimates from the prices below, in US dollars." />
+      <CardHeader icon={<CircleDollarSign size={16} />} title="Usage, last 30 days" hint="Costs are estimates from the prices below, in US dollars."
+        action={<Link to="/ai-audit" className="text-[13px] font-medium text-brand-ink underline">Open AI Audit</Link>} />
       <div className="space-y-4 px-4 pb-4">
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
           {[['AI calls', t.calls ?? 0], ['Chats', t.conversations ?? 0], ['Estimated cost', usd(t.cost_usd ?? 0)], ['Tokens read from cache', (t.cache_read_tokens ?? 0).toLocaleString('en-IN')]].map(([k, v]) => (
@@ -388,8 +394,12 @@ export default function AiCenter() {
             <NumberField label="Per day, whole company" step={0.5} value={s.daily_budget_usd} onChange={(n) => set('daily_budget_usd', n)} />
             <NumberField label="Per month, whole company" step={1} value={s.monthly_budget_usd} onChange={(n) => set('monthly_budget_usd', n)} />
             <NumberField label="Per person per day" step={0.1} value={s.user_daily_budget_usd} onChange={(n) => set('user_daily_budget_usd', n)} />
+            <NumberField label="Per person per month" hint="0 means no limit" step={1} max={10000} value={s.user_monthly_budget_usd ?? 0} onChange={(n) => set('user_monthly_budget_usd', n)} />
           </div>
-          <p className="text-[13px] text-muted">Spent today {usd(data.budget.today)} · this month {usd(data.budget.month)}</p>
+          <p className="text-[13px] text-muted">
+            Spent today {usd(data.budget.today)} · this month {usd(data.budget.month)}
+            {' '}· you today {usd(data.budget.user_today)}{data.budget.user_month != null ? ` · you this month ${usd(data.budget.user_month)}` : ''}
+          </p>
         </div>
       </Card>
 
@@ -398,6 +408,25 @@ export default function AiCenter() {
         <div className="space-y-3 px-4 pb-4">
           <Textarea aria-label="Company instructions" rows={5} maxLength={4000} value={s.instructions} onChange={(e) => set('instructions', e.target.value)} className="w-full" />
           <NumberField label="Keep chats for (days)" value={s.retention_days} min={1} onChange={(n) => set('retention_days', n)} />
+        </div>
+      </Card>
+
+      <Card className="mb-4">
+        <CardHeader icon={<ShieldCheck size={16} />} title="Limits" hint="These keep AI use and cost under control. The server checks them on every request." />
+        <div className="space-y-3 px-4 pb-4">
+          <div className="flex flex-wrap gap-4">
+            <NumberField label="Chat time limit (minutes)" hint="From a chat's first question, idle time included. 0 means no limit." min={0} max={1440}
+              value={s.max_conversation_minutes ?? 0} onChange={(n) => set('max_conversation_minutes', n)} />
+            <NumberField label="Most steps in a command" hint="1 to 40. Longer commands stop until an admin shortens them." min={1} max={40}
+              value={s.max_workflow_steps ?? 10} onChange={(n) => set('max_workflow_steps', n)} />
+            <NumberField label="AI requests at once, per person" hint="1 to 10. Questions and voice clips." min={1} max={10}
+              value={s.max_concurrent_per_user ?? 2} onChange={(n) => set('max_concurrent_per_user', n)} />
+            <NumberField label="AI requests at once, whole company" hint="0 means no limit; up to 200." min={0} max={200}
+              value={s.max_concurrent_total ?? 0} onChange={(n) => set('max_concurrent_total', n)} />
+            <NumberField label="Keep tool and cost logs for (days)" hint="0 means keep for ever. Never less than 62 days." min={0} max={3650}
+              value={s.audit_retention_days ?? 0} onChange={(n) => set('audit_retention_days', n)} />
+          </div>
+          {typeof data.running === 'number' && <p className="text-[13px] text-muted">Running now: <span className="num font-medium text-ink">{data.running}</span> AI {data.running === 1 ? 'request' : 'requests'}.</p>}
         </div>
       </Card>
 
@@ -410,7 +439,7 @@ export default function AiCenter() {
         hint="Off until switched on here, and only while changes by the AI are on above. The AI only prepares a card; nothing changes until the employee presses Yes, and the CRM checks their permissions, team and lead visibility again at that moment."
         tools={data.tools.filter((t) => t.kind === 'write')} roles={data.roles} toolSwitch={toolSwitch} setTool={setTool} write />
 
-      {can('settings.manage') && <CommandsCard pageTools={data.tools} roles={data.roles} />}
+      {can('settings.manage') && <CommandsCard pageTools={data.tools} roles={data.roles} maxSteps={Math.min(40, Math.max(1, data.settings.max_workflow_steps ?? 10))} />}
 
       {isAdmin && <Approvals />}
 
@@ -725,7 +754,7 @@ const passedTest = (c: CommandRow) => c.tested_version != null && c.tested_versi
 const isLive = (c: CommandRow) => c.status === 'published' && c.published_version === c.version;
 
 /** Admin-made commands: a phrase the employee says or taps runs a fixed set of look-ups and AI steps. */
-function CommandsCard({ pageTools, roles }: { pageTools: Tool[]; roles: Role[] }) {
+function CommandsCard({ pageTools, roles, maxSteps }: { pageTools: Tool[]; roles: Role[]; maxSteps: number }) {
   const { data, error, reload } = useApi<{ commands: CommandRow[]; tools?: Tool[] }>('/ai/commands', ['ai']);
   const { busyId, run } = useRowAction<string>();
   const confirm = useConfirm();
@@ -794,6 +823,7 @@ function CommandsCard({ pageTools, roles }: { pageTools: Tool[]; roles: Role[] }
                         {t ? <>Last test: <span className="font-medium text-ink">{jobTone(t.status).label}</span>{t.error ? ` (${t.error})` : ''} · {localTime(t.finished_at || t.created_at)}.</> : 'Not tested yet.'}
                         {t && !passedTest(c) ? ' This version has not passed a test yet.' : ''}
                       </p>
+                      {c.over_limit && <p className="mt-1 text-xs text-warn-ink">This command has more steps than the limit of {maxSteps}. It will not run until you shorten it.</p>}
                       <div className="mt-2.5 flex flex-wrap gap-2">
                         <Button size="sm" onClick={() => edit(c)}><PencilLine size={14} />Edit</Button>
                         <Button size="sm" onClick={() => setTesting(c)}><FlaskConical size={14} />Test</Button>
@@ -834,7 +864,7 @@ function CommandsCard({ pageTools, roles }: { pageTools: Tool[]; roles: Role[] }
         </Modal>
       )}
       {editing && (
-        <CommandEditor id={editing.id} initial={editing.def} tools={tools} roles={roles} onClose={() => setEditing(null)}
+        <CommandEditor id={editing.id} initial={editing.def} tools={tools} roles={roles} maxSteps={maxSteps} onClose={() => setEditing(null)}
           onSaved={(row, thenTest) => { setEditing(null); void reload(); if (thenTest && row) setTesting(row); }} />
       )}
       {testing && <TestPanel command={testing} onClose={() => setTesting(null)} onFinished={() => void reload()} />}
@@ -843,8 +873,8 @@ function CommandsCard({ pageTools, roles }: { pageTools: Tool[]; roles: Role[] }
 }
 
 /** The editor for one command. The server checks everything again on Save and says what is wrong. */
-function CommandEditor({ id, initial, tools, roles, onClose, onSaved }: {
-  id: number | null; initial: EditDef; tools: Tool[]; roles: Role[]; onClose: () => void; onSaved: (row: CommandRow | null, thenTest: boolean) => void;
+function CommandEditor({ id, initial, tools, roles, maxSteps, onClose, onSaved }: {
+  id: number | null; initial: EditDef; tools: Tool[]; roles: Role[]; maxSteps: number; onClose: () => void; onSaved: (row: CommandRow | null, thenTest: boolean) => void;
 }) {
   const [d, setD] = useState<EditDef>(initial);
   const [phrase, setPhrase] = useState('');
@@ -962,7 +992,7 @@ function CommandEditor({ id, initial, tools, roles, onClose, onSaved }: {
 
         <div>
           <p className="text-[13px] font-bold text-ink">Steps</p>
-          <p className="mb-2 text-xs text-muted">Up to 10 steps, at most 4 of them AI steps. Look-ups run without the AI. The last step must be an AI step: it writes the answer.</p>
+          <p className="mb-2 text-xs text-muted">Up to {maxSteps} steps, at most 4 of them AI steps. Look-ups run without the AI. The last step must be an AI step: it writes the answer.</p>
           <ol className="space-y-3">
             {d.steps.map((st, i) => (
               <li key={st.key} className="ai-cmd-step rounded-2xl border border-line p-3">
@@ -1022,8 +1052,8 @@ function CommandEditor({ id, initial, tools, roles, onClose, onSaved }: {
             ))}
           </ol>
           <div className="mt-2 flex flex-wrap gap-2">
-            <Button size="sm" disabled={d.steps.length >= 10} onClick={() => put('steps', [...d.steps, lookup(readTools[0]?.name ?? '', {})])}><Plus size={14} />Add a look-up step</Button>
-            <Button size="sm" disabled={d.steps.length >= 10 || aiCount >= 4} onClick={() => put('steps', [...d.steps, aiStep('')])}><Plus size={14} />Add an AI step</Button>
+            <Button size="sm" disabled={d.steps.length >= maxSteps} onClick={() => put('steps', [...d.steps, lookup(readTools[0]?.name ?? '', {})])}><Plus size={14} />Add a look-up step</Button>
+            <Button size="sm" disabled={d.steps.length >= maxSteps || aiCount >= 4} onClick={() => put('steps', [...d.steps, aiStep('')])}><Plus size={14} />Add an AI step</Button>
           </div>
           {last && last.kind !== 'ai' && <p className="mt-2 text-xs text-warn-ink">The last step must be an AI step.</p>}
         </div>

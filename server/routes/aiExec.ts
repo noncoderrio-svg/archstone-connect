@@ -19,6 +19,8 @@ import {
 } from '../services/aiExec/commands.ts';
 import { aiJobsTick, allJobs, cancelJob, getJob, kickForAction, lastTest, myJobs, startJob } from '../services/aiExec/jobs.ts';
 import { transcribeVoice, voiceClipType } from '../services/aiExec/voice.ts';
+import { acquireSlot, activeCounts, clearSlots } from '../services/aiExec/concurrency.ts';
+import { hideDetails } from '../services/aiExec/scrub.ts';
 
 export const aiExec = Router();
 
@@ -72,7 +74,7 @@ function assertJobRate(userId: number) {
 }
 
 /** For tests: forget who asked what in the last minute. */
-export const clearAiRateLimits = () => { recent.clear(); recentStt.clear(); sttBusy.clear(); recentConfirm.clear(); recentJobs.clear(); };
+export const clearAiRateLimits = () => { recent.clear(); recentStt.clear(); sttBusy.clear(); recentConfirm.clear(); recentJobs.clear(); clearSlots(); };
 
 /** Aborts when the browser goes away (Stop, a closed tab) before the answer was sent. */
 function cancelOnClose(res: express.Response) {
@@ -82,6 +84,9 @@ function cancelOnClose(res: express.Response) {
 }
 
 let lastPrune = 0;
+
+/** Release E: the audit line of a spoken question ends with "; voice <lang>" (never the words). */
+const voiceTag = (b: { voice?: boolean; lang?: VoiceLang }) => (b.voice ? `; voice ${b.lang ?? voiceSettings().default_language}` : '');
 
 aiExec.post('/ai/converse', async (req, res) => {
   assertCan(req.user, 'ai.use');
@@ -98,14 +103,14 @@ aiExec.post('/ai/converse', async (req, res) => {
   const match = matchCommand(req.user, body.message);
   if (match) {
     assertJobRate(req.user.id);
-    const job = startJob(req.user, { commandId: match.id, message: body.message, extra: match.extra, conversationId: body.conversation_id });
-    audit(req, 'ai.converse', 'ai_conversation', job.conversation_id ?? '', `command #${match.id}; job #${job.id}`);
+    const job = startJob(req.user, { commandId: match.id, message: body.message, extra: match.extra, conversationId: body.conversation_id, via: body.voice ? 'voice' : 'text' });
+    audit(req, 'ai.converse', 'ai_conversation', job.conversation_id ?? '', `command #${match.id}; job #${job.id}${voiceTag(body)}`);
     res.json({ conversation_id: job.conversation_id, text: '', tools: [], provider: 'crm', model: '', cost_usd: 0, job });
     return;
   }
   const out = await converse(req.user, body, cancelOnClose(res));
   // The question itself is not copied into the audit log: it can hold customer details.
-  audit(req, 'ai.converse', 'ai_conversation', out.conversation_id, `${out.provider} ${out.model}; tools: ${out.tools.map((t) => t.name).join(', ') || 'none'}`);
+  audit(req, 'ai.converse', 'ai_conversation', out.conversation_id, `${out.provider} ${out.model}; tools: ${out.tools.map((t) => t.name).join(', ') || 'none'}${voiceTag(body)}`);
   res.json(out);
 });
 
@@ -231,6 +236,8 @@ aiExec.post(
     if ((req.body as Buffer).length > maxClipBytes(v.max_clip_seconds)) {
       throw new HttpError(413, `That recording is too long. Please keep a question under ${v.max_clip_seconds} seconds.`);
     }
+    // Release E: AI requests running at once (per person and company). Taken last, so nothing above can leak it.
+    const release = acquireSlot(req.user.id, 'stt', execSettings());
     sttBusy.add(req.user.id);
     try {
       const t = await transcribeVoice(req.body as Buffer, mime, lang, cancelOnClose(res), v.max_clip_seconds);
@@ -244,6 +251,7 @@ aiExec.post(
       throw e;
     } finally {
       sttBusy.delete(req.user.id);
+      release();
     }
   },
 );
@@ -258,6 +266,8 @@ function centerState(userId: number) {
     which_ai: aiChoice(),
     order: providerOrder(s),
     budget: budgetState(s, userId),
+    /** Release E: AI requests (questions, voice clips) running right now, company-wide. */
+    running: activeCounts().total,
     roles: ROLES,
     system_prompt: SYSTEM_PROMPT,
     tools: TOOLS.map((t) => ({ name: t.name, label: t.label, description: t.description, kind: t.kind, permission: t.permission ?? null, feature: t.feature ?? null, fixed_roles: t.roles ?? null })),
@@ -266,13 +276,20 @@ function centerState(userId: number) {
 
 aiExec.get('/ai/exec/settings', requirePermission('settings.manage'), (req, res) => res.json(centerState(req.user.id)));
 
+/** Release E: the names of the settings that differ (never their values: instructions and prices stay out of the log). */
+export function changedKeys(before: Record<string, unknown>, after: Record<string, unknown>) {
+  return Object.keys(execSettingsSchema.shape).filter((k) => JSON.stringify(before[k] ?? null) !== JSON.stringify(after[k] ?? null));
+}
+
 aiExec.put('/ai/exec/settings', requirePermission('settings.manage'), (req, res) => {
+  const before = execSettings();
   const next = execSettingsSchema.parse(req.body);
   // Switches for tools that do not exist are dropped: the AI cannot be given new tools from here.
   next.tools = Object.fromEntries(Object.entries(next.tools).filter(([name]) => TOOLS.some((t) => t.name === name)));
   saveExecSettings(next);
+  const changed = changedKeys(before, execSettings());
   const writesOn = TOOLS.filter((t) => t.kind === 'write' && next.tools[t.name]?.enabled).map((t) => t.name);
-  audit(req, 'ai.settings', 'settings', 'ai_exec', `provider ${next.provider}, fallback ${next.fallback}, effort ${next.effort}, limits ${next.daily_budget_usd}/${next.monthly_budget_usd}/${next.user_daily_budget_usd} USD; changes ${next.writes_enabled ? 'on' : 'off'}${writesOn.length ? ` (${writesOn.join(', ')})` : ''}`);
+  audit(req, 'ai.settings', 'settings', 'ai_exec', `provider ${next.provider}, fallback ${next.fallback}, effort ${next.effort}, limits ${next.daily_budget_usd}/${next.monthly_budget_usd}/${next.user_daily_budget_usd} USD; changes ${next.writes_enabled ? 'on' : 'off'}${writesOn.length ? ` (${writesOn.join(', ')})` : ''}; changed: ${changed.join(', ') || 'nothing'}`);
   res.json(centerState(req.user.id));
 });
 
@@ -294,7 +311,9 @@ aiExec.get('/ai/exec/usage', requirePermission('settings.manage'), (req, res) =>
     /** Change cards made in the period, by what became of them. `proposed` counts every card. */
     actions: actionCounts(since),
     recent_tool_calls: all(`SELECT c.id, c.created_at, c.tool, c.args, c.status, c.error, c.duration_ms, u.name AS user_name FROM ai_tool_calls c LEFT JOIN users u ON u.id = c.user_id
-      ORDER BY c.id DESC LIMIT 40`),
+      ORDER BY c.id DESC LIMIT 40`)
+      // Older rows kept read-tool args as typed (phone numbers included), so they are scrubbed again on the way out.
+      .map((c: any) => ({ ...c, args: hideDetails(c.args ?? ''), error: hideDetails(c.error ?? '') })),
   });
 });
 
