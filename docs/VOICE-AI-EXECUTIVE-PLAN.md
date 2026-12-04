@@ -1,6 +1,6 @@
 # CRM Voice AI Executive — Stage 1: audit and plan
 
-Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Release D (custom commands and jobs) live (2026-12-04), adds the tables ai_commands, ai_jobs and ai_job_steps; no commands exist until an admin makes them. Release E (AI audit, limits, spoken alerts) live (2026-12-04), no database changes; new limits and spoken alerts are off until an admin turns them on. Release F (voice in the Android app 1.4, AI records erased with a lead) built (2026-12-04), not yet live, no database changes. D1 and D3 are decided.** See sections 10 to 15.
+Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Release D (custom commands and jobs) live (2026-12-04), adds the tables ai_commands, ai_jobs and ai_job_steps; no commands exist until an admin makes them. Release E (AI audit, limits, spoken alerts) live (2026-12-04), no database changes; new limits and spoken alerts are off until an admin turns them on. Release F (voice in the Android app 1.4, AI records erased with a lead) live (2026-12-04), no database changes; app 1.4 must be uploaded in Settings and installed on phones. D1 and D3 are decided.** See sections 10 to 15.
 Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
 
 ---
@@ -372,6 +372,8 @@ Every release adds automated tests (the CRM has 541 today) covering: permissions
 - Erasing AI audit rows when a lead is erased. Chats, tool calls, usage and change cards stay after a lead is erased. They are scrubbed whenever they are shown or exported, and the retention settings can prune them. **Follow-up:** add these rows to the lead erase. `tests/erase.test.ts` does not cover them yet. (Done in Release F: see section 15, `tests/ai-erase.test.ts`.)
 
 ## 15. Release F: voice in the Android app, AI records erased with a lead (2026-12-04)
+
+**Live** on 2026-12-04 (commit 136fa21). The app file 1.4 was built at `D:/Archstone-Connect-1.4.apk` (versionCode 5, signed with the same debug key as 1.2 and 1.3, SHA-256 4f4218b8...6232f2).
 
 **Built, not yet live.** No new tables or columns. Needs a new Android app (1.4) for voice in the app; the web part ships with the normal deploy.
 
