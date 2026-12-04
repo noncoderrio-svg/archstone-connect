@@ -1,6 +1,6 @@
 # CRM Voice AI Executive — Stage 1: audit and plan
 
-Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Still open: D1 (phone-app microphone) and D3 (model).** See sections 10, 11 and 12.
+Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Release D (custom commands and jobs) built and tested, waiting for your approval to go live, because it adds tables. Still open: D1 (phone-app microphone) and D3 (model).** See sections 10 to 13.
 Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
 
 ---
@@ -259,3 +259,64 @@ Every release adds automated tests (the CRM has 541 today) covering: permissions
 - A full voice turn: the card is read aloud, "yes but tomorrow" is asked again, "yes" confirms by voice, and the result is spoken.
 
 **Not checked:** a real AI model proposing changes, a real microphone, and real phones. The first real use, with the switch on for one admin first, is the real test.
+
+## 13. Release D: custom commands and multi-step jobs (2026-12-04, not live yet)
+
+**What it does**
+- An admin can make commands in AI Command Center → **Custom commands** without changing code. Each command has:
+  - a name, a short description and 1 to 5 phrases that start it ("good morning crm");
+  - general instructions;
+  - who can use it (roles);
+  - which AI tools it may use;
+  - the answer format (short, bullets, short report, read aloud);
+  - whether changes need the employee's Yes only or an admin's approval too;
+  - the model: main, or "fast and cheaper";
+  - limits: look-ups per AI step, changes per run (0 to 3), and the longest run in minutes.
+- A command is a list of steps:
+  - **Look-up steps** are run by the CRM itself, with no AI and no cost. Dates can be written as `{{today}}`, `{{yesterday}}`, `{{days_ago:N}}`, `{{week_start}}`, `{{month_start}}`, and the person as `{{me}}`.
+  - **AI steps** read the earlier results and answer, or prepare at most one change. A change is a normal Release C card that needs the employee's Yes. The last step is always an AI step, which writes the answer.
+- **Test before going live:** "Test" runs the draft as the admin. Look-ups are real, but changes are only shown as "Would ask for a Yes: …", and nothing is changed or sent. "Publish" unlocks only after a test of that exact version finishes without a problem. Editing a live command keeps the old version running until the new one is tested and published.
+- **Running a command:** say or type its phrase, or tap its button under "Your commands" in the assistant. It runs in the background as a job:
+  - the assistant shows "Step 2 of 5", a progress bar, the steps and a Stop button;
+  - any change appears as the usual card;
+  - the answer comes at the end, and is read aloud when the command was spoken.
+  - One run at a time per person, and at most 30 runs a day by default.
+- **Safety at every step:** before every step the CRM checks again, as the person is now:
+  - their account is active and may use the AI;
+  - the command is still live, unchanged and allowed for their role;
+  - each tool is in the command and allowed for them (tool switches, permissions, features);
+  - budgets and the time limit.
+- A look-up the person may not use is skipped, and the answer is made from what they may see. A tool outside the command is refused even if the AI asks for it. Lead and person ids for a change must come from the employee's words or from what earlier steps found.
+- **Three examples to start from** (nothing is saved until Save): Morning sales summary ("good morning crm"), CP recovery (admin approves the batch), and Report to my manager.
+- **New tools**, off or on like any other:
+  - "Staff list": the person, their managers and their team; an admin sees everyone. No phone numbers or emails.
+  - "Send report": sends the daily or weekly report to your manager or team, after your Yes. Each person gets the report for what they can see.
+  - "Bookings" can now be limited to dates.
+- **Recent runs:** the Custom commands section lists who ran what, when, the result and the cost.
+
+**Settings:** "Custom commands on" (default on; no commands exist until an admin makes them) and "Command runs per person per day" (default 30).
+
+**Changes:**
+- New:
+  - server: `server/services/aiExec/commands.ts`, `server/services/aiExec/jobs.ts`;
+  - web: `web/src/lib/commandEdit.ts`;
+  - tests: `tests/ai-commands.test.ts`, `tests/ai-jobs.test.ts`, `tests/ai-tools-d.test.ts`.
+- Changed:
+  - server: `server/db.ts`, `server/routes/aiExec.ts`, `server/services/aiExec/{actions,orchestrator,providers,settings,tools}.ts`, `server/services/scheduler.ts`, `server/services/staffMessages.ts`;
+  - web: `web/src/components/Assistant.tsx`, `web/src/lib/api.ts`, `web/src/pages/AiCenter.tsx`, `web/src/styles.css`;
+  - tests: `tests/ai-actions.test.ts`. One expected list now includes the new "send report" tool.
+- Chat that matches no command works as before. The AI loop is now shared by chat and command steps.
+
+**Database:**
+- 3 new tables: `ai_commands` (the commands, draft and live versions), `ai_jobs` (each run) and `ai_job_steps` (each step of a run).
+- 2 new columns on `ai_pending_actions`: `job_id` (which run made the card) and `force_approval` (the admin must approve).
+- All additive. No existing data changes. Finished runs are deleted after the AI history retention period.
+
+**Tests:** 790 in the full suite, all pass (734 before; 56 new). An adversarial review from 4 angles (security, the job runner, regressions, screens) found 4 real problems; all 4 are fixed and have tests.
+
+**Checked in a browser** (sandbox, demo data):
+- The three examples save.
+- A real test run of "Morning sales summary": the 6 look-ups ran on demo data. The AI step failed honestly, because the sandbox has no real key. The command stayed untested, so it could not be published.
+- With stand-ins for the AI: a command button in the assistant, the job progress, the change card, Yes, and the CRM's outcome as the answer.
+
+**Not checked:** a real AI model running a command end to end, voice-started commands with a real microphone, and real phones.

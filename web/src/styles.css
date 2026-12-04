@@ -1104,3 +1104,18 @@ body:has(.action-bar) .assistant-mic { display: none; }
 /* Long names and ids wrap inside the card on a phone instead of widening the chat. */
 .ai-card { overflow-wrap: anywhere; animation: rise 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
 @media (prefers-reduced-motion: reduce) { .ai-card { animation: none; } }
+
+/* ---------- Custom commands (Release D): a command run in the chat, and the command buttons. ---------- */
+/* A run grows in place as its steps finish; long names and ids wrap inside it on a phone. */
+.ai-job { overflow-wrap: anywhere; animation: rise 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+.ai-job .ai-card { animation: none; }
+.ai-job-steps > summary { list-style: none; }
+.ai-job-steps > summary::-webkit-details-marker { display: none; }
+.ai-job-steps > summary::before { content: '▸ '; }
+.ai-job-steps[open] > summary::before { content: '▾ '; }
+/* The row of command buttons above the message box scrolls sideways instead of wrapping. */
+.ai-cmd-row { scrollbar-width: none; overscroll-behavior-x: contain; }
+.ai-cmd-row::-webkit-scrollbar { display: none; }
+.ai-cmd { overflow-wrap: anywhere; }
+.ai-cmd-editor .ai-cmd-step { background: var(--surface); }
+@media (prefers-reduced-motion: reduce) { .ai-job { animation: none; } }

@@ -136,7 +136,8 @@ test('change tools are off until switched on, and all of them are off while chan
 test('the Command Center lists the change tools and the settings PUT keeps their switches and the new fields', async () => {
   const state = (await h.call('GET', '/api/ai/exec/settings', 'admin')).data;
   const writes = state.tools.filter((t: any) => t.kind === 'write').map((t: any) => t.name);
-  assert.deepEqual(writes.sort(), [...WRITES].sort());
+  // Release D adds send_report (contract section 6); WRITES itself is unchanged, so enable() switches on the same tools as before.
+  assert.deepEqual(writes.sort(), [...WRITES, 'send_report'].sort());
   assert.equal(state.settings.writes_enabled, false, 'ships dark');
   assert.equal(state.settings.action_expiry_minutes, 10);
   assert.equal(state.settings.approval_expiry_hours, 24);

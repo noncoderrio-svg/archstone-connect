@@ -1155,6 +1155,69 @@ CREATE INDEX IF NOT EXISTS idx_ai_pending_actions_conversation ON ai_pending_act
 CREATE INDEX IF NOT EXISTS idx_ai_pending_actions_open ON ai_pending_actions(status, expires_at);
 `);
 
+// ---------- AI executive (Release D): custom commands and multi-step jobs. Additive only. ----------
+db.exec(`
+CREATE TABLE IF NOT EXISTS ai_commands (
+  id INTEGER PRIMARY KEY,
+  name TEXT NOT NULL,
+  draft TEXT NOT NULL DEFAULT '{}',
+  published TEXT,
+  version INTEGER NOT NULL DEFAULT 1,
+  published_version INTEGER,
+  tested_version INTEGER,
+  status TEXT NOT NULL DEFAULT 'draft',
+  created_by INTEGER REFERENCES users(id),
+  updated_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS ai_jobs (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  command_id INTEGER REFERENCES ai_commands(id) ON DELETE SET NULL,
+  command_version INTEGER,
+  conversation_id INTEGER REFERENCES ai_conversations(id) ON DELETE SET NULL,
+  title TEXT NOT NULL DEFAULT '',
+  def TEXT NOT NULL DEFAULT '{}',
+  message TEXT NOT NULL DEFAULT '',
+  dry_run INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'queued',
+  step_index INTEGER NOT NULL DEFAULT 0,
+  step_total INTEGER NOT NULL DEFAULT 0,
+  progress TEXT NOT NULL DEFAULT '',
+  state TEXT NOT NULL DEFAULT '{}',
+  cancel_requested INTEGER NOT NULL DEFAULT 0,
+  pending_action_id INTEGER REFERENCES ai_pending_actions(id) ON DELETE SET NULL,
+  final_text TEXT NOT NULL DEFAULT '',
+  error TEXT NOT NULL DEFAULT '',
+  cost_usd REAL NOT NULL DEFAULT 0,
+  heartbeat_at TEXT,
+  started_at TEXT,
+  finished_at TEXT,
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS idx_ai_jobs_user ON ai_jobs(user_id, status, created_at);
+CREATE INDEX IF NOT EXISTS idx_ai_jobs_status ON ai_jobs(status, heartbeat_at);
+CREATE TABLE IF NOT EXISTS ai_job_steps (
+  id INTEGER PRIMARY KEY,
+  job_id INTEGER NOT NULL REFERENCES ai_jobs(id) ON DELETE CASCADE,
+  idx INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  label TEXT NOT NULL DEFAULT '',
+  status TEXT NOT NULL DEFAULT 'running',
+  summary TEXT NOT NULL DEFAULT '',
+  result TEXT NOT NULL DEFAULT '',
+  preview TEXT,
+  error TEXT NOT NULL DEFAULT '',
+  started_at TEXT,
+  finished_at TEXT,
+  UNIQUE(job_id, idx)
+);
+`);
+addColumn('ai_pending_actions', 'job_id', 'INTEGER');
+addColumn('ai_pending_actions', 'force_approval', 'INTEGER NOT NULL DEFAULT 0');
+
 type Row = Record<string, any>;
 type Params = SQLInputValue[];
 

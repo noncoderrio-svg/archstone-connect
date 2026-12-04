@@ -1,23 +1,19 @@
-import { ArrowUp, AudioLines, Check, Copy, History, Languages, LoaderCircle, Mic, MicOff, RotateCcw, Search, ShieldCheck, Sparkles, Square, TriangleAlert, Volume2, VolumeX, X } from 'lucide-react';
+import { ArrowUp, AudioLines, Check, Copy, History, Languages, LoaderCircle, Mic, MicOff, RotateCcw, Search, ShieldCheck, Sparkles, Square, TriangleAlert, Volume2, VolumeX, X, Zap } from 'lucide-react';
 import { useEffect, useId, useMemo, useReducer, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
 import { useLocation } from 'react-router-dom';
 import { LANG_NAMES, cardSpoken, confirmPrompt, confirmWord, speakable, type VoiceLang } from '../../../shared/voiceText.ts';
-import { ApiError, api } from '../lib/api.ts';
+import { ApiError, JOB_ACTIVE, api, type AiCardView, type JobView, type MyCommand } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { inAndroidApp } from '../lib/device.ts';
 import { VoiceError, listenBrowser, recordClip, speak, stopSpeaking, unlockSpeech, voiceSupport, type Listening } from '../lib/voice.ts';
 import { RichText, plainText } from './RichText.tsx';
-import { Badge, IconButton, Skyline, cx } from './ui.tsx';
+import { Badge, IconButton, Progress, Skyline, cx } from './ui.tsx';
 
 interface Used { name: string; label: string; ok: boolean }
-interface CardRecord { lead_id?: number; user_id?: number; name: string; from?: string; to?: string; note?: string }
 /** A change the AI prepared, exactly as the server built it. Nothing on it comes from the browser or the model's own words. */
-interface CardView {
-  id: number; key: string; tool: string; label: string; summary: string; question: string; records: CardRecord[]; count: number;
-  risk: 'normal' | 'high'; needs_reason: boolean; warnings: string[]; status: string; expires_at: string; outcome: string;
-  voice_ok: boolean; needs_approval: boolean;
-}
-interface Line { role: 'user' | 'assistant'; text: string; failed?: boolean; note?: boolean; tools?: Used[]; action?: CardView; action_id?: number }
+type CardView = AiCardView;
+/** `job`: a custom command running on the server; the chat checks it until it ends. */
+interface Line { role: 'user' | 'assistant'; text: string; failed?: boolean; note?: boolean; tools?: Used[]; action?: CardView; action_id?: number; job?: JobView }
 type Decision = 'confirm' | 'cancel';
 interface DecideExtra { via?: 'tap' | 'voice'; reason?: string; typed_count?: number }
 interface Decided { action: CardView | null; error: string }
@@ -81,6 +77,7 @@ const cardResult = (a: CardView) => a.outcome || cardState(a.status).text;
 const NOUNS: Record<string, [string, string]> = {
   assign_leads: ['lead', 'leads'], distribute_unassigned: ['lead', 'leads'], update_lead_stage: ['lead', 'leads'], update_lead_temperature: ['lead', 'leads'],
   create_followup: ['lead', 'leads'], distribute_call_list_batch: ['number to call', 'numbers to call'], message_staff: ['person', 'people'],
+  send_report: ['person', 'people'],
 };
 const countWords = (a: CardView) => {
   const [one, many] = NOUNS[a.tool] ?? ['record', 'records'];
@@ -303,6 +300,113 @@ function ActionCard({ card, onDecide, onRefresh }: {
   );
 }
 
+// ---------- Custom commands: a run of several steps on the server ----------
+const JOB_STATE: Record<string, { label: string; tone: Tone }> = {
+  queued: { label: 'Starting', tone: 'info' },
+  running: { label: 'Working', tone: 'info' },
+  awaiting_confirm: { label: 'Waiting for your answer', tone: 'brand' },
+  done: { label: 'Done', tone: 'green' },
+  failed: { label: 'Failed', tone: 'red' },
+  cancelled: { label: 'Stopped', tone: 'neutral' },
+};
+const jobState = (status: string) => JOB_STATE[status] ?? { label: status, tone: 'neutral' as Tone };
+const STEP_MARK: Record<string, string> = { done: 'Done', failed: 'Failed', skipped: 'Skipped', running: 'Working' };
+/** What a finished run says: the server's own words, else the plain meaning of its state. */
+const jobResult = (j: JobView) => {
+  if (j.status === 'done') return j.final_text || 'Done.';
+  if (j.status === 'failed') return j.error || 'This command could not finish.';
+  if (j.status === 'cancelled') return j.error || 'Stopped. Nothing more was done.';
+  return '';
+};
+
+/**
+ * A custom command running in the chat: which step it is on, a Stop button, the change card when it needs a Yes (the same
+ * card and answers as any other change), and the final answer. Everything shown comes from the server.
+ */
+function JobBlock({ job, onStop, onDecide, onRefresh, onCheck }: {
+  job: JobView;
+  onStop: (job: JobView) => Promise<string>;
+  onDecide: (card: CardView, kind: Decision, extra?: DecideExtra) => Promise<Decided>;
+  onRefresh: (card: CardView) => Promise<CardView | null>;
+  onCheck: (job: JobView) => Promise<JobView | null>;
+}) {
+  const [busy, setBusy] = useState<'stop' | 'check' | null>(null);
+  const [error, setError] = useState('');
+  const active = JOB_ACTIVE.has(job.status);
+  const state = jobState(job.status);
+  const total = Math.max(job.step_total, job.steps?.length ?? 0, 1);
+  const doneSteps = job.status === 'done' ? total : Math.min(total, Math.max(0, job.step_index));
+  const stop = async () => {
+    if (busy) return;
+    setBusy('stop');
+    setError(await onStop(job));
+    setBusy(null);
+  };
+  const check = async () => {
+    setBusy('check');
+    const r = await onCheck(job);
+    setBusy(null);
+    setError(r ? '' : 'Could not reach the server to check this command. Try again in a moment.');
+  };
+  const result = jobResult(job);
+  const border = state.tone === 'green' ? 'border-ok/40' : state.tone === 'red' ? 'border-danger/40' : active ? 'border-brand/40' : 'border-line';
+  return (
+    <div role="group" aria-label={`Command: ${job.title}`} className={cx('ai-job mt-2 rounded-2xl border bg-surface p-3 shadow-sm', border)}>
+      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1">
+        <p className="flex min-w-0 items-center gap-1.5 text-[12.5px] font-bold text-muted"><Zap size={14} aria-hidden /><span className="truncate">{job.title || 'Command'}</span></p>
+        <Badge tone={state.tone}>{state.label}</Badge>
+      </div>
+      {active && (
+        <div className="mt-2">
+          <p className="flex items-center gap-1.5 text-[13px] text-body" role="status" aria-live="polite">
+            {job.status !== 'awaiting_confirm' && <LoaderCircle size={14} className="shrink-0 animate-spin" aria-hidden />}
+            <span className="break-words">{job.status === 'awaiting_confirm' ? 'Waiting for your answer on the card below.' : job.progress || 'Starting…'}</span>
+          </p>
+          <div className="mt-1.5"><Progress value={doneSteps} max={total} size="sm" label={`Steps done: ${doneSteps} of ${total}`} /></div>
+        </div>
+      )}
+      {!!job.steps?.length && (
+        <details className="ai-job-steps mt-2">
+          <summary className="cursor-pointer text-[12.5px] font-semibold text-muted">Steps ({job.steps.length})</summary>
+          <ol className="mt-1 space-y-1 text-[12.5px]">
+            {job.steps.map((st) => (
+              <li key={st.idx} className="break-words">
+                <span className="font-medium text-ink">{st.idx + 1}. {st.label || (st.kind === 'ai' ? 'AI step' : 'Look-up')}</span>
+                <span className="text-muted"> · {STEP_MARK[st.status] ?? st.status}{st.summary && st.summary !== (STEP_MARK[st.status] ?? st.status) ? `: ${st.summary}` : ''}</span>
+                {st.error && <span className="block text-danger-ink">{st.error}</span>}
+              </li>
+            ))}
+          </ol>
+        </details>
+      )}
+      {job.action && <ActionCard card={job.action} onDecide={onDecide} onRefresh={onRefresh} />}
+      {/* The card already shows the CRM's outcome: the same words are not repeated under it. */}
+      {!active && result && result.trim() !== (job.action?.outcome ?? '').trim() && (
+        job.status === 'done'
+          ? <RichText text={result} className="mt-2 text-[15px] leading-relaxed text-ink" />
+          : <p className={cx('mt-2 text-[13.5px] break-words', job.status === 'failed' ? 'text-danger-ink' : 'text-body')}>{result}</p>
+      )}
+      {!active && job.status === 'done' && !!job.final_text && <div className="-ml-2 mt-1"><CopyButton text={job.final_text} /></div>}
+      {active && (
+        <div className="mt-2.5 flex flex-wrap items-center gap-2">
+          <button type="button" onClick={() => void stop()} disabled={!!busy}
+            className="press inline-flex min-h-11 items-center justify-center gap-1.5 rounded-xl border border-line bg-surface px-3.5 text-[14px] font-semibold text-ink hover:bg-surface-2 disabled:opacity-50">
+            {busy === 'stop' ? <LoaderCircle size={15} className="animate-spin" aria-hidden /> : <Square size={12} fill="currentColor" aria-hidden />}Stop
+          </button>
+        </div>
+      )}
+      {error && (
+        <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-danger-ink" role="alert">
+          <span className="break-words">{error}</span>
+          <button type="button" onClick={() => void check()} disabled={!!busy} className="rounded-md px-1 text-[12.5px] font-semibold text-brand-ink underline disabled:opacity-50">
+            {busy === 'check' ? 'Checking…' : 'Check again'}
+          </button>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * Opens the assistant from anywhere: with a question ready (a string), or straight into listening ({ voice: true }).
  * Call the voice form inside a tap, so the device allows speech.
@@ -332,6 +436,8 @@ export function Assistant() {
   // The conversation lives on the server; the browser only keeps its number.
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [past, setPast] = useState<Past[] | null>(null);
+  // Custom commands this person may run, offered as buttons.
+  const [commands, setCommands] = useState<MyCommand[]>([]);
   // Bumped whenever the chat on screen changes, so a late answer never lands in another chat.
   const chat = useRef(0);
   const end = useRef<HTMLDivElement>(null);
@@ -354,6 +460,8 @@ export function Assistant() {
   const [, rerender] = useReducer((n: number) => n + 1, 0);
   const [session, setSession] = useState(false);
   const [phase, setPhase] = useState<Phase>('idle');
+  const phaseNow = useRef(phase);
+  phaseNow.current = phase;
   const [status, setStatus] = useState('');
   const [notice, setNotice] = useState('');
   const inSession = useRef(false);
@@ -370,6 +478,8 @@ export function Assistant() {
   const startRef = useRef<() => void>(() => undefined);
   // The card a spoken yes or no would answer: bound to that card's id and key, never "the latest card".
   const awaiting = useRef<{ id: number; key: string; tries: number } | null>(null);
+  // A command started by voice: its final answer is read out if the voice session is still on. Card ids already read out are kept.
+  const voiceJob = useRef<{ id: number; s: number; spoken: Set<number> } | null>(null);
 
   const setConv = (id: number | null) => { conv.current = id; setConversationId(id); };
 
@@ -408,6 +518,7 @@ export function Assistant() {
     speechGen.current++;
     inSession.current = false;
     awaiting.current = null; // Stop, Esc, a hidden tab or a closed panel never answers a card.
+    voiceJob.current = null; // A running command carries on and stays on screen; it is just not read out.
     listening.current?.cancel();
     listening.current = null;
     stopSpeech.current?.();
@@ -438,6 +549,16 @@ export function Assistant() {
   useEffect(() => {
     if (!can('ai.use') || inAndroidApp() || !(support.recorder || support.browserStt)) return;
     void loadVoice();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open]);
+  // The custom commands on offer, refreshed each time the panel opens.
+  useEffect(() => {
+    if (!open || !can('ai.use')) return;
+    let gone = false;
+    api.get<{ commands: MyCommand[] }>('/ai/commands/mine')
+      .then((r) => { if (!gone) setCommands(Array.isArray(r?.commands) ? r.commands : []); })
+      .catch(() => { if (!gone) setCommands([]); });
+    return () => { gone = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
   // Braces matter: newer browsers return a Promise from scrollIntoView, and React treats a returned value as a clean-up.
@@ -495,10 +616,26 @@ export function Assistant() {
     }, 30000);
     return () => clearInterval(t);
   }, [open]);
+  // A running command is checked every 1.5 s while the panel is open (not while the tab is hidden), until it ends.
+  const jobRef = useRef<(job: JobView) => Promise<JobView | null>>(async () => null);
+  const checking = useRef(new Set<number>());
+  useEffect(() => {
+    if (!open) return;
+    const t = setInterval(() => {
+      if (document.hidden) return;
+      for (const l of linesNow.current) {
+        const j = l.job;
+        if (!j || !JOB_ACTIVE.has(j.status) || checking.current.has(j.id)) continue;
+        checking.current.add(j.id);
+        void jobRef.current(j).finally(() => checking.current.delete(j.id));
+      }
+    }, 1500);
+    return () => clearInterval(t);
+  }, [open]);
 
   if (!can('ai.use')) return null;
 
-  const ask = async (question: string, voice?: { lang: VoiceLang }): Promise<{ text: string; failed: boolean; action?: CardView } | null> => {
+  const ask = async (question: string, voice?: { lang: VoiceLang }): Promise<{ text: string; failed: boolean; action?: CardView; job?: JobView } | null> => {
     const q = question.trim();
     if (!q || asking.current) return null;
     setLines((l) => [...l, { role: 'user', text: q }]);
@@ -518,12 +655,14 @@ export function Assistant() {
       if (mine !== chat.current) return null;
       setConv(r.conversation_id);
       const action: CardView | undefined = r.action ?? undefined;
+      // The words matched a custom command: the server started it, and the chat follows it.
+      const job: JobView | undefined = r.job ?? undefined;
       // The same open card offered again moves under this answer, so one card is never drawn twice.
       setLines((l) => [
         ...l.map((x) => (action && x.action?.id === action.id ? (({ action: _old, ...rest }) => rest)(x) : x)),
-        { role: 'assistant', text: r.text, tools: r.tools, ...(action ? { action } : {}) },
+        { role: 'assistant', text: r.text, tools: r.tools, ...(action ? { action } : {}), ...(job ? { job } : {}) },
       ]);
-      return { text: r.text, failed: false, action };
+      return { text: r.text, failed: false, action, job };
     } catch (err) {
       if (mine !== chat.current) return null;
       if (isCancel(err)) {
@@ -542,6 +681,30 @@ export function Assistant() {
     }
   };
   const stopAsk = () => request.current?.abort();
+  /** Runs a custom command from its button, in this chat. The server checks everything again before each step. */
+  const runCommand = async (cmd: MyCommand) => {
+    if (asking.current) return;
+    setLines((l) => [...l, { role: 'user', text: cmd.name }]);
+    setPast(null);
+    asking.current = true;
+    setBusy(true);
+    const mine = chat.current;
+    const id = conv.current;
+    try {
+      const r = await api.post<{ job: JobView }>('/ai/jobs', { command_id: cmd.id, ...(id ? { conversation_id: id } : {}) });
+      if (mine !== chat.current) return;
+      if (r.job?.conversation_id) setConv(r.job.conversation_id);
+      setLines((l) => [...l, { role: 'assistant', text: '', job: r.job }]);
+    } catch (err) {
+      if (mine !== chat.current) return;
+      const gone = err instanceof ApiError && err.status === 404 && id !== null;
+      if (gone) setConv(null);
+      const message = gone ? 'That earlier chat is no longer kept. Tap the command again to start it in a new chat.' : plainError(err);
+      setLines((l) => [...l, { role: 'assistant', text: message, failed: true }]);
+    } finally {
+      if (mine === chat.current) { asking.current = false; setBusy(false); }
+    }
+  };
   const leaveChat = () => {
     chat.current++;
     request.current?.abort();
@@ -582,6 +745,13 @@ export function Assistant() {
   const putAction = (a: CardView) => setLines((ls) => {
     let changed = false;
     const next = ls.map((l) => {
+      // A card a command prepared lives inside that command's block.
+      if (l.job?.action && l.job.action.id === a.id) {
+        const action = { ...a, key: a.key || l.job.action.key };
+        if (JSON.stringify(action) === JSON.stringify(l.job.action)) return l;
+        changed = true;
+        return { ...l, job: { ...l.job, action } };
+      }
       if (!l.action || l.action.id !== a.id) return l;
       const action = { ...a, key: a.key || l.action.key };
       if (JSON.stringify(action) === JSON.stringify(l.action)) return l;
@@ -599,6 +769,48 @@ export function Assistant() {
     return null;
   };
   refreshRef.current = refreshAction;
+
+  // ---------- Custom commands ----------
+  /** Puts the server's latest view of a command run on screen. A card view without a key keeps the one we were given. */
+  const putJob = (j: JobView) => setLines((ls) => {
+    let changed = false;
+    const next = ls.map((l) => {
+      if (!l.job || l.job.id !== j.id) return l;
+      const old = l.job.action;
+      const job: JobView = j.action && old && old.id === j.action.id ? { ...j, action: { ...j.action, key: j.action.key || old.key } } : j;
+      if (JSON.stringify(job) === JSON.stringify(l.job)) return l;
+      changed = true;
+      return { ...l, job };
+    });
+    return changed ? next : ls;
+  });
+  const refreshJob = async (job: JobView): Promise<JobView | null> => {
+    try {
+      const r = await api.get<{ job: JobView }>(`/ai/jobs/${job.id}`);
+      if (r?.job) { putJob(r.job); followJob(r.job); return r.job; }
+    } catch { /* Unreachable or gone; the caller says so. */ }
+    return null;
+  };
+  jobRef.current = refreshJob;
+  /** Asks the server to stop a run. Returns the problem to show, or '' when the server answered. */
+  const stopJob = async (job: JobView): Promise<string> => {
+    try {
+      const r = await api.post<{ job: JobView }>(`/ai/jobs/${job.id}/cancel`, {});
+      if (r?.job) { putJob(r.job); followJob(r.job); }
+      return '';
+    } catch (e) {
+      const now = await refreshJob(job);
+      return now && !JOB_ACTIVE.has(now.status) ? '' : plainError(e);
+    }
+  };
+  /** Finds a card on screen by id: a plain answer's card or a command's card. */
+  const cardOnScreen = (id: number) => {
+    for (const l of linesNow.current) {
+      if (l.action?.id === id) return l.action;
+      if (l.job?.action?.id === id) return l.job.action;
+    }
+    return undefined;
+  };
   /**
    * Answers a card on the server. Only the server's reply changes what the card shows: after a lost connection, a Stop or a
    * refusal the card is fetched again, so it never shows "done" unless the CRM said so.
@@ -707,7 +919,7 @@ export function Assistant() {
     if (!target || !alive(s)) return;
     const v = voiceNow();
     if (!words.trim()) { confirmStop(s); return; }
-    const card = linesNow.current.find((l) => l.action?.id === target.id)?.action;
+    const card = cardOnScreen(target.id);
     if (!card || card.status !== 'pending') {
       awaiting.current = null;
       setPhase('idle');
@@ -727,11 +939,65 @@ export function Assistant() {
     setStatus(word === 'yes' ? 'Doing it…' : 'Cancelling…');
     const r = await decide({ ...card, key: target.key }, word === 'yes' ? 'confirm' : 'cancel', { via: 'voice' });
     if (!alive(s)) return;
+    // A command's change that went through: the command carries on, and its final answer is read out when it ends.
+    const vj = voiceJob.current;
+    const ofJob = vj && linesNow.current.some((l) => l.job?.id === vj.id && l.job.action?.id === card.id);
+    if (ofJob && r.action && (r.action.status === 'done' || r.action.status === 'running')) {
+      setPhase('processing');
+      setStatus('Working on it…');
+      return;
+    }
+    if (ofJob) voiceJob.current = null;
     // Only what the server reported is said: its outcome, or why the card could not be answered.
     const said = r.action && !OPEN_CARD.has(r.action.status) && r.action.status !== 'running' ? cardResult(r.action) : r.error || (r.action ? cardResult(r.action) : '') || TAP_CARD[v.lang];
     const spoken = speakable(said, { lang: v.lang, names: voiceNow().c?.speak_names ?? false });
     setStatus(spoken || said);
     sayThen(s, spoken, () => afterReply(s));
+  };
+
+  /** Reads out a card and, when a spoken answer is allowed, listens once for the yes or no. Otherwise it asks for a tap. */
+  const sayCard = (s: number, card: CardView) => {
+    const v = voiceNow();
+    // The card is read out, not the answer text; the mic opens for the yes or no only after the voice has finished.
+    const said = cardSpoken(card.summary, v.lang, v.c?.speak_names ?? false);
+    if (card.voice_ok) {
+      const target = { id: card.id, key: card.key, tries: 0 };
+      awaiting.current = target;
+      const words = `${said} ${confirmPrompt(v.lang)}`.trim();
+      setStatus(words);
+      sayThen(s, words, () => { if (alive(s) && awaiting.current === target) void listenTurn(s, true); });
+    } else {
+      const words = `${said} ${ON_SCREEN[v.lang]}`.trim();
+      setStatus(words);
+      sayThen(s, words, () => { if (alive(s)) setPhase('idle'); });
+    }
+  };
+  /**
+   * Follows a command started by voice: shows its progress, reads out its card the same way as any card, and reads out its
+   * final answer (or why it stopped) when it ends. Only the server's words are said.
+   */
+  const followJob = (j: JobView) => {
+    const vj = voiceJob.current;
+    if (!vj || vj.id !== j.id) return;
+    if (!alive(vj.s) || !inSession.current) { voiceJob.current = null; return; }
+    if (awaiting.current) return; // A spoken yes or no is being waited for.
+    if (!JOB_ACTIVE.has(j.status)) {
+      voiceJob.current = null;
+      const said = jobResult(j);
+      const spoken = speakable(said, { lang: voiceNow().lang, names: voiceNow().c?.speak_names ?? false });
+      setStatus(spoken || 'The answer is on screen.');
+      sayThen(vj.s, spoken, () => afterReply(vj.s));
+      return;
+    }
+    const card = j.action;
+    if (j.status === 'awaiting_confirm') {
+      if (card && card.status === 'pending' && !vj.spoken.has(card.id)) { vj.spoken.add(card.id); sayCard(vj.s, card); }
+      return;
+    }
+    if (phaseNow.current === 'processing' || phaseNow.current === 'idle') {
+      setPhase('processing');
+      setStatus(j.progress || 'Working on it…');
+    }
   };
 
   /** One turn: listen, turn speech into words, ask, show and read the answer. With `forCard`, the words answer the card being waited on instead. */
@@ -809,23 +1075,16 @@ export function Assistant() {
     const reply = await ask(question, { lang: v.lang });
     if (!alive(s) || !reply) return;
     if (reply.failed) { fail(s, reply.text); return; }
-    const card = reply.action;
-    if (card && card.status === 'pending') {
-      // The card is read out, not the answer text; the mic opens for the yes or no only after the voice has finished.
-      const said = cardSpoken(card.summary, v.lang, c.speak_names);
-      if (card.voice_ok) {
-        const target = { id: card.id, key: card.key, tries: 0 };
-        awaiting.current = target;
-        const words = `${said} ${confirmPrompt(v.lang)}`.trim();
-        setStatus(words);
-        sayThen(s, words, () => { if (alive(s) && awaiting.current === target) void listenTurn(s, true); });
-      } else {
-        const words = `${said} ${ON_SCREEN[v.lang]}`.trim();
-        setStatus(words);
-        sayThen(s, words, () => { if (alive(s)) setPhase('idle'); });
-      }
+    if (reply.job) {
+      // A custom command started: it runs on the server; its progress shows, and its answer is read out when it ends.
+      voiceJob.current = { id: reply.job.id, s, spoken: new Set() };
+      setPhase('processing');
+      setStatus(reply.job.progress || 'Working on it…');
+      followJob(reply.job);
       return;
     }
+    const card = reply.action;
+    if (card && card.status === 'pending') { sayCard(s, card); return; }
     const spoken = speakable(reply.text, { lang: v.lang, names: c.speak_names });
     setStatus(spoken || 'The answer is on screen.');
     sayThen(s, spoken, () => afterReply(s));
@@ -950,6 +1209,19 @@ export function Assistant() {
               <div className="flex h-full flex-col justify-end pb-2">
                 <p className="text-2xl font-bold text-grad">{firstName ? `Hi ${firstName},` : 'Hi,'}</p>
                 <p className="mb-4 text-muted">how can I help{leadId ? ' with this lead' : ''}?</p>
+                {!!commands.length && (
+                  <div className="ai-cmd-list mb-3">
+                    <p className="mb-1.5 text-xs font-bold text-muted">Your commands</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {commands.map((cmd) => (
+                        <button key={cmd.id} type="button" onClick={() => void runCommand(cmd)} aria-label={cmd.name} title={cmd.description || undefined} aria-description={cmd.description || undefined}
+                          className="ai-cmd press inline-flex min-h-11 items-center gap-1.5 rounded-2xl border border-brand/30 bg-brand-soft px-3.5 py-2 text-left text-[13px] font-semibold text-brand-ink hover:-translate-y-px hover:shadow-sm">
+                          <Zap size={14} className="shrink-0" aria-hidden />{cmd.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
                 <div className="space-y-2">
                   {SUGGESTIONS.map((s) => (
                     <button key={s} onClick={() => void ask(s)} className="press flex min-h-11 w-full items-center gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-left text-[13px] text-body hover:-translate-y-px hover:border-brand/40 hover:bg-brand-soft hover:shadow-sm"><Sparkles size={14} className="shrink-0 text-brand" />{s}</button>
@@ -976,6 +1248,7 @@ export function Assistant() {
                       </p>
                     )}
                     {l.action && <ActionCard card={l.action} onDecide={tapDecide} onRefresh={refreshAction} />}
+                    {l.job && <JobBlock job={l.job} onStop={stopJob} onDecide={tapDecide} onRefresh={refreshAction} onCheck={refreshJob} />}
                     {!l.failed && !!l.text && <div className="-ml-2 mt-1"><CopyButton text={l.text} /></div>}
                   </div>
                 </div>
@@ -1036,6 +1309,16 @@ export function Assistant() {
             </div>
           ) : (
             <form onSubmit={(e: FormEvent) => { e.preventDefault(); void ask(text); }} className="px-3 pt-1 pb-3">
+              {!!commands.length && lines.length > 0 && (
+                <div className="ai-cmd-row scroll-thin -mx-1 mb-1.5 flex gap-1.5 overflow-x-auto px-1 pb-0.5" role="group" aria-label="Your commands">
+                  {commands.map((cmd) => (
+                    <button key={cmd.id} type="button" onClick={() => void runCommand(cmd)} disabled={busy} aria-label={cmd.name} title={cmd.description || undefined} aria-description={cmd.description || undefined}
+                      className="ai-cmd press inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-3 text-[12.5px] font-semibold whitespace-nowrap text-brand-ink disabled:opacity-40">
+                      <Zap size={13} aria-hidden />{cmd.name}
+                    </button>
+                  ))}
+                </div>
+              )}
               <div className="flex items-end gap-2 rounded-3xl border border-line bg-surface px-3 py-2 shadow-sm focus-within:border-brand/60">
                 <textarea ref={box} rows={1} aria-label="Ask the assistant" placeholder="Ask anything" value={text} maxLength={4000}
                   onChange={(e) => setText(e.target.value)} onKeyDown={onKey}

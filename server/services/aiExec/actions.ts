@@ -18,7 +18,7 @@ import {
 import { PROTECTED_STAGES, protectionOf } from '../protection.ts';
 import { REPORT_DEFAULTS, sendReportTo } from '../scheduler.ts';
 import { temperatureFor } from '../scoring.ts';
-import { planStaffMessage, sendStaffMessage, type StaffMessagePlan } from '../staffMessages.ts';
+import { planStaffMessage, resolveStaffRecipients, sendStaffMessage, type StaffMessagePlan } from '../staffMessages.ts';
 import type { ToolCall, ToolResult } from './providers.ts';
 import { hideDetails, toIst } from './scrub.ts';
 import { execSettings, type ExecSettings } from './settings.ts';
@@ -44,7 +44,7 @@ export type CardView = {
   outcome: string;
   /** voice_confirm is on, the change is normal risk and needs no reason. */
   voice_ok: boolean;
-  /** High risk and the person who asked is not an admin: their Yes sends it to an admin. */
+  /** High risk (or made by a command that needs an admin's approval) and the person who asked is not an admin: their Yes sends it to an admin. */
   needs_approval: boolean;
 };
 
@@ -403,6 +403,60 @@ export const WRITE_TOOLS: WriteTool[] = [
       return { ok, text, result: { runs } };
     },
   },
+  {
+    // Release D. The same people a note may go to (staffMessages.ts); each person gets the report built for what THEY
+    // can see, so sending it never shows anyone more than their own screens do.
+    name: 'send_report',
+    label: 'Send the report to your manager or team',
+    kind: 'write',
+    async: true,
+    permission: 'reports.view',
+    feature: 'reports',
+    description: 'Propose sending the daily or weekly report now to your manager (to: "manager") or to people in your team (to: "people" with user_ids, at most 10). Each person gets the report for what they can see. Nothing is sent until the employee presses Yes on the card.',
+    args: z.object({
+      to: z.enum(['manager', 'people']).default('manager'),
+      user_ids: z.array(id).min(1).max(10).optional(),
+      period: z.enum(['daily', 'weekly']).default('daily'),
+    }),
+    targets: (a) => ({ leads: [], people: a.to === 'people' ? a.user_ids ?? [] : [] }),
+    prepare(user, a) {
+      if (a.to === 'people' && !a.user_ids?.length) throw new HttpError(400, 'Choose who gets the report.');
+      const recipients = resolveStaffRecipients(aiActor(user), a.to === 'manager' ? 'manager' : sortedIds(a.user_ids));
+      const schedule = getSetting('report_schedule', REPORT_DEFAULTS);
+      const channels = ['in the app', ...(schedule.email ? ['by email'] : []), ...(schedule.whatsapp ? ['on WhatsApp'] : [])].join(', ');
+      const ids = sortedIds(recipients.map((r) => r.id));
+      return {
+        summary: `Send the ${a.period} report to ${listNames(recipients.map((r) => clean(r.name)))}`,
+        records: recipients.map((r) => ({ user_id: r.id, name: clean(r.name), note: channels })),
+        count: recipients.length,
+        needsReason: false,
+        highRisk: false,
+        fingerprint: sha({ to: ids, period: a.period }),
+        warnings: ['Each person gets the report for what they can see in the CRM.'],
+        canonicalArgs: { to: a.to, ...(a.to === 'people' ? { user_ids: ids } : {}), period: a.period },
+      };
+    },
+    async commit(actor, a, p) {
+      const label: Record<string, string> = { app: 'in the app', email: 'email', whatsapp: 'WhatsApp' };
+      const people = p.records.filter((r): r is typeof r & { user_id: number } => typeof r.user_id === 'number');
+      const lines: string[] = [];
+      const sent: number[] = [];
+      let ok = people.length > 0;
+      for (const person of people) {
+        const runs = await sendReportTo(person.user_id, a.period);
+        const appSent = runs.find((r) => r.channel === 'app')?.status === 'sent';
+        if (appSent) sent.push(person.user_id);
+        else ok = false;
+        lines.push(`${person.name}: ${runs.length ? runs.map((r) => `${label[r.channel] ?? r.channel} ${clean(r.status)}`).join(', ') : 'not sent'}`);
+      }
+      audit({ user: actor.user, ip: actor.ip }, 'report.send_to', 'user', people.map((x) => x.user_id).join(','),
+        `${a.period} report to ${people.map((x) => x.user_id).join(',') || 'nobody'}; sent in the app to ${sent.join(',') || 'nobody'}${actor.actionId ? `; AI action #${actor.actionId}` : ''}`);
+      const text = ok
+        ? `Done: the ${a.period} report was sent. ${lines.join('. ')}.`
+        : `The ${a.period} report was not sent to everyone. ${lines.join('. ')}.`;
+      return { ok, text, result: { sent, per_person: lines } };
+    },
+  },
 ];
 
 export const writeToolByName = (name: string) => WRITE_TOOLS.find((t) => t.name === name);
@@ -453,7 +507,8 @@ export function cardView(row: any, viewerId: number, s: ExecSettings = execSetti
     expires_at: row.expires_at,
     outcome: row.outcome,
     voice_ok: s.voice_confirm && risk === 'normal' && !needsReason,
-    needs_approval: risk === 'high' && owner?.role !== 'admin',
+    // A command an admin set to "admin must approve changes" (Release D) routes like a high-risk change.
+    needs_approval: (risk === 'high' || Boolean(row.force_approval)) && owner?.role !== 'admin',
   };
 }
 
@@ -530,6 +585,7 @@ export function collectSeenIds(toolName: string, data: unknown, prov: Provenance
       else if (k === 'owner_id' || k === 'user_id' || k === 'host_id') addTo(prov.seenPeople, x);
       else if (k === 'id' && (parentKey === 'leads' || parentKey === 'lead')) addTo(prov.seenLeads, x);
       else if (k === 'id' && toolName === 'get_team_performance') addTo(prov.seenPeople, x);
+      else if (k === 'id' && parentKey === 'people') addTo(prov.seenPeople, x);
       else walk(x, k, depth + 1);
     }
   };
@@ -631,7 +687,7 @@ export function proposeChange(user: SessionUser, tool: WriteTool, call: ToolCall
  * Saves the card with the answer (inside its save transaction). The same change still open is reused; a new card makes
  * the older open cards of this conversation `superseded`. Fills in the AI's tool result with the card's number.
  */
-export function saveProposal(user: SessionUser, conversationId: number, p: PendingProposal, question: string, s: ExecSettings) {
+export function saveProposal(user: SessionUser, conversationId: number, p: PendingProposal, question: string, s: ExecSettings, job?: { jobId: number; forceApproval: boolean }) {
   const canonical = JSON.stringify(p.prepared.canonicalArgs ?? {});
   const dedupe = sha(`${user.id}|${p.tool.name}|${canonical}`);
   const now = nowIso();
@@ -655,6 +711,11 @@ export function saveProposal(user: SessionUser, conversationId: number, p: Pendi
       minutesFromNow(s.action_expiry_minutes), JSON.stringify({ warnings: p.prepared.warnings }),
     );
     row = get<any>('SELECT * FROM ai_pending_actions WHERE id = ?', newId);
+  }
+  if (job) {
+    // Made by a command run (Release D): the job waits for this card. An approval rule is only ever made stricter.
+    run('UPDATE ai_pending_actions SET job_id = ?, force_approval = MAX(force_approval, ?) WHERE id = ?', job.jobId, job.forceApproval ? 1 : 0, row.id);
+    row = get<any>('SELECT * FROM ai_pending_actions WHERE id = ?', row.id);
   }
   p.result.content = JSON.stringify({ status: 'waiting_for_employee', action_id: row.id, summary: row.summary, count: row.record_count, note: WAITING_NOTE });
   return row;
@@ -691,7 +752,7 @@ export function actionStateNote(conversationId: number): string {
 
 // ---------- After the Yes ----------
 /** The CRM's own line in the conversation: what really happened. */
-function appendOutcome(conversationId: number | null, text: string) {
+export function appendOutcome(conversationId: number | null, text: string) {
   if (!conversationId || !get('SELECT 1 AS x FROM ai_conversations WHERE id = ?', conversationId)) return;
   run('INSERT INTO ai_messages(conversation_id, role, content, provider) VALUES(?, ?, ?, ?)', conversationId, 'assistant',
     JSON.stringify({ turn: { role: 'assistant', text, calls: [], provider: 'crm', raw: null }, display: text }), '');

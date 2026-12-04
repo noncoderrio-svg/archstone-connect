@@ -13,6 +13,11 @@ import { actionCounts, approveAction, cancelAction, confirmAction, getAction, li
 import { assertBudget, budgetState, conversationView, converse, providerOrder, pruneAiHistory, recordUsage, SYSTEM_PROMPT, withConversationLock } from '../services/aiExec/orchestrator.ts';
 import { execSettings, execSettingsSchema, saveExecSettings, saveVoiceSettings, voiceSettings, voiceSettingsSchema } from '../services/aiExec/settings.ts';
 import { TOOLS } from '../services/aiExec/tools.ts';
+import {
+  commandAdminView, commandRow, commandsFor, commandTools, createCommand, deleteCommand, disableCommand, enableCommand, matchCommand, publishCommand,
+  saveCommandDraft,
+} from '../services/aiExec/commands.ts';
+import { aiJobsTick, allJobs, cancelJob, getJob, kickForAction, lastTest, myJobs, startJob } from '../services/aiExec/jobs.ts';
 import { transcribeVoice, voiceClipType } from '../services/aiExec/voice.ts';
 
 export const aiExec = Router();
@@ -55,8 +60,19 @@ function assertConfirmRate(userId: number) {
   recentConfirm.set(userId, list);
 }
 
+// Starting a command run (Release D) has its own counter: one run can make several AI calls.
+const JOBS_PER_MINUTE = 6;
+const recentJobs = new Map<number, number[]>();
+function assertJobRate(userId: number) {
+  const now = Date.now();
+  const list = (recentJobs.get(userId) ?? []).filter((t) => now - t < 60_000);
+  if (list.length >= JOBS_PER_MINUTE) throw new HttpError(429, 'Too many commands in a minute. Please wait a moment.');
+  list.push(now);
+  recentJobs.set(userId, list);
+}
+
 /** For tests: forget who asked what in the last minute. */
-export const clearAiRateLimits = () => { recent.clear(); recentStt.clear(); sttBusy.clear(); recentConfirm.clear(); };
+export const clearAiRateLimits = () => { recent.clear(); recentStt.clear(); sttBusy.clear(); recentConfirm.clear(); recentJobs.clear(); };
 
 /** Aborts when the browser goes away (Stop, a closed tab) before the answer was sent. */
 function cancelOnClose(res: express.Response) {
@@ -78,6 +94,15 @@ aiExec.post('/ai/converse', async (req, res) => {
   }).parse(req.body);
   assertRate(req.user.id);
   if (Date.now() - lastPrune > 3600_000) { lastPrune = Date.now(); pruneAiHistory(); }
+  // Release D: a message that is a custom command's phrase starts that command as a job (plain matching, no AI call).
+  const match = matchCommand(req.user, body.message);
+  if (match) {
+    assertJobRate(req.user.id);
+    const job = startJob(req.user, { commandId: match.id, message: body.message, extra: match.extra, conversationId: body.conversation_id });
+    audit(req, 'ai.converse', 'ai_conversation', job.conversation_id ?? '', `command #${match.id}; job #${job.id}`);
+    res.json({ conversation_id: job.conversation_id, text: '', tools: [], provider: 'crm', model: '', cost_usd: 0, job });
+    return;
+  }
   const out = await converse(req.user, body, cancelOnClose(res));
   // The question itself is not copied into the audit log: it can hold customer details.
   audit(req, 'ai.converse', 'ai_conversation', out.conversation_id, `${out.provider} ${out.model}; tools: ${out.tools.map((t) => t.name).join(', ') || 'none'}`);
@@ -122,7 +147,9 @@ aiExec.post('/ai/actions/:id/confirm', async (req, res) => {
   const row = ownAction(req.user, id, body.key);
   assertConfirmRate(req.user.id);
   // Not cancelled when the browser goes away: once claimed, the change finishes and is recorded; the card is read back.
-  res.json(await withConversationLock(row.conversation_id, () => confirmAction(req.user, id, body, req.ip)));
+  const out = await withConversationLock(row.conversation_id, () => confirmAction(req.user, id, body, req.ip));
+  if (row.job_id) kickForAction(id);
+  res.json(out);
 });
 
 aiExec.post('/ai/actions/:id/cancel', async (req, res) => {
@@ -130,7 +157,9 @@ aiExec.post('/ai/actions/:id/cancel', async (req, res) => {
   const body = keyBody.extend({ via: z.enum(['tap', 'voice']).default('tap') }).parse(req.body);
   const id = actionId(req.params.id);
   const row = ownAction(req.user, id, body.key);
-  res.json(await withConversationLock(row.conversation_id, () => cancelAction(req.user, id, body.key, body.via)));
+  const out = await withConversationLock(row.conversation_id, () => cancelAction(req.user, id, body.key, body.via));
+  if (row.job_id) kickForAction(id);
+  res.json(out);
 });
 
 /** Approving AI changes is for admins who manage settings. */
@@ -148,14 +177,18 @@ aiExec.post('/ai/approvals/:id/approve', requireApprover, async (req, res) => {
   z.object({ note: z.string().max(300).optional() }).parse(req.body ?? {});
   const id = actionId(req.params.id);
   const conversation = get<{ conversation_id: number | null }>('SELECT conversation_id FROM ai_pending_actions WHERE id = ?', id);
-  res.json(await withConversationLock(conversation?.conversation_id, () => approveAction(req.user, id, req.ip)));
+  const out = await withConversationLock(conversation?.conversation_id, () => approveAction(req.user, id, req.ip));
+  kickForAction(id);
+  res.json(out);
 });
 
 aiExec.post('/ai/approvals/:id/reject', requireApprover, async (req, res) => {
   const body = z.object({ note: z.string().max(300).optional() }).parse(req.body ?? {});
   const id = actionId(req.params.id);
   const conversation = get<{ conversation_id: number | null }>('SELECT conversation_id FROM ai_pending_actions WHERE id = ?', id);
-  res.json(await withConversationLock(conversation?.conversation_id, () => rejectAction(req.user, id, body.note, req.ip)));
+  const out = await withConversationLock(conversation?.conversation_id, () => rejectAction(req.user, id, body.note, req.ip));
+  kickForAction(id);
+  res.json(out);
 });
 
 // ---------- Voice (Release B) ----------
@@ -263,4 +296,110 @@ aiExec.get('/ai/exec/usage', requirePermission('settings.manage'), (req, res) =>
     recent_tool_calls: all(`SELECT c.id, c.created_at, c.tool, c.args, c.status, c.error, c.duration_ms, u.name AS user_name FROM ai_tool_calls c LEFT JOIN users u ON u.id = c.user_id
       ORDER BY c.id DESC LIMIT 40`),
   });
+});
+
+// ---------- Custom commands and jobs (Release D) ----------
+const numId = (v: unknown, what: string) => {
+  const n = Number(v);
+  if (!Number.isInteger(n) || n <= 0) throw new HttpError(404, `${what} not found.`);
+  return n;
+};
+
+aiExec.get('/ai/commands/mine', (req, res) => {
+  assertCan(req.user, 'ai.use');
+  res.json({ commands: commandsFor(req.user) });
+});
+
+aiExec.post('/ai/jobs', (req, res) => {
+  assertCan(req.user, 'ai.use');
+  const body = z.object({
+    command_id: z.number().int().positive(),
+    message: z.string().trim().max(500).optional(),
+    conversation_id: z.number().int().positive().optional(),
+  }).parse(req.body);
+  assertJobRate(req.user.id);
+  const job = startJob(req.user, { commandId: body.command_id, message: body.message, conversationId: body.conversation_id });
+  res.json({ job });
+});
+
+// Before /ai/jobs/:id, so "all" is not read as an id.
+aiExec.get('/ai/jobs/all', requirePermission('settings.manage'), (req, res) => {
+  const limit = Math.min(200, Math.max(1, Number(req.query.limit) || 50));
+  res.json({ jobs: allJobs(req.user, limit) });
+});
+
+aiExec.get('/ai/jobs', (req, res) => {
+  assertCan(req.user, 'ai.use');
+  res.json({ jobs: myJobs(req.user) });
+});
+
+aiExec.get('/ai/jobs/:id', (req, res) => {
+  assertCan(req.user, 'ai.use');
+  res.json({ job: getJob(req.user, numId(req.params.id, 'Run')) });
+});
+
+aiExec.post('/ai/jobs/:id/cancel', async (req, res) => {
+  assertCan(req.user, 'ai.use');
+  res.json({ job: await cancelJob(req.user, numId(req.params.id, 'Run')) });
+});
+
+// Admins: write, test, publish and switch off commands. Every save is checked (tools exist, look-ups only read, phrases free).
+const defBody = z.object({ def: z.unknown() });
+const adminCommand = (req: express.Request, row: any) => {
+  const test = lastTest(row.id, req.user);
+  return { ...commandAdminView(row), ...(test ? { last_test: test } : {}) };
+};
+
+aiExec.get('/ai/commands', requirePermission('settings.manage'), (req, res) => {
+  const rows = all<any>('SELECT * FROM ai_commands ORDER BY name, id');
+  res.json({ commands: rows.map((r) => adminCommand(req, r)), tools: commandTools() });
+});
+
+aiExec.post('/ai/commands', requirePermission('settings.manage'), (req, res) => {
+  const row = createCommand(req.user, defBody.parse(req.body ?? {}).def);
+  audit(req, 'ai.command.create', 'ai_command', row.id, `command #${row.id}`);
+  res.json({ command: adminCommand(req, row) });
+});
+
+aiExec.put('/ai/commands/:id', requirePermission('settings.manage'), (req, res) => {
+  const id = numId(req.params.id, 'Command');
+  const row = saveCommandDraft(req.user, id, defBody.parse(req.body ?? {}).def);
+  audit(req, 'ai.command.save', 'ai_command', row.id, `command #${row.id} v${row.version}`);
+  res.json({ command: adminCommand(req, row) });
+});
+
+aiExec.post('/ai/commands/:id/test', requirePermission('settings.manage'), (req, res) => {
+  const id = numId(req.params.id, 'Command');
+  const body = z.object({ message: z.string().trim().max(500).optional() }).parse(req.body ?? {});
+  if (!commandRow(id)) throw new HttpError(404, 'Command not found.');
+  assertJobRate(req.user.id);
+  const job = startJob(req.user, { commandId: id, message: body.message, dryRun: true });
+  audit(req, 'ai.command.test', 'ai_command', id, `command #${id}; job #${job.id}`);
+  res.json({ job });
+});
+
+aiExec.post('/ai/commands/:id/publish', requirePermission('settings.manage'), (req, res) => {
+  const row = publishCommand(req.user, numId(req.params.id, 'Command'));
+  audit(req, 'ai.command.publish', 'ai_command', row.id, `command #${row.id} v${row.published_version}`);
+  res.json({ command: adminCommand(req, row) });
+});
+
+aiExec.post('/ai/commands/:id/disable', requirePermission('settings.manage'), (req, res) => {
+  const row = disableCommand(req.user, numId(req.params.id, 'Command'));
+  audit(req, 'ai.command.disable', 'ai_command', row.id, `command #${row.id}`);
+  void aiJobsTick();
+  res.json({ command: adminCommand(req, row) });
+});
+
+aiExec.post('/ai/commands/:id/enable', requirePermission('settings.manage'), (req, res) => {
+  const row = enableCommand(req.user, numId(req.params.id, 'Command'));
+  audit(req, 'ai.command.enable', 'ai_command', row.id, `command #${row.id}`);
+  res.json({ command: adminCommand(req, row) });
+});
+
+aiExec.delete('/ai/commands/:id', requirePermission('settings.manage'), (req, res) => {
+  const id = numId(req.params.id, 'Command');
+  deleteCommand(id);
+  audit(req, 'ai.command.delete', 'ai_command', id, `command #${id}`);
+  res.json({ ok: true });
 });

@@ -111,7 +111,8 @@ export const claudeProvider: Provider = {
         betas: ['server-side-fallback-2026-07-01'],
         fallbacks: 'default',
         system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
-        tools,
+        // A command step may offer no tools at all (it only writes the answer); chat always offers some.
+        ...(tools.length ? { tools } : {}),
         messages: claudeMessages(req.turns) as any,
         ...(supportsEffort(req.model) ? { output_config: { effort: req.effort } } : {}),
       } as any, req.signal ? { signal: req.signal } : undefined);

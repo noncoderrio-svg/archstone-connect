@@ -1,12 +1,14 @@
-import { BrainCircuit, CircleDollarSign, KeyRound, ListChecks, Mic, PencilLine, ScrollText, ShieldCheck, Volume2, Wrench } from 'lucide-react';
+import { ArrowDown, ArrowUp, BrainCircuit, CircleDollarSign, FlaskConical, KeyRound, ListChecks, Mic, PencilLine, Plus, Power, Rocket, ScrollText, ShieldCheck, Square, Trash2, Volume2, Wrench, Zap } from 'lucide-react';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ROLE_LABELS, type Role } from '../../../shared/domain.ts';
 import { LANG_NAMES, VOICE_LANGS, type VoiceLang } from '../../../shared/voiceText.ts';
 import { Page } from '../components/Layout.tsx';
-import { Badge, Button, Card, CardHeader, Chip, ErrorNote, Field, Input, Notice, PageHeader, Segmented, Spinner, Switch, Textarea, cx, useAction, useConfirm, usePromptText, useRowAction, useToast } from '../components/ui.tsx';
-import { api, useApi } from '../lib/api.ts';
+import { RichText } from '../components/RichText.tsx';
+import { Badge, Button, Card, CardHeader, Chip, ErrorNote, Field, IconButton, Input, Modal, Notice, PageHeader, Progress, Segmented, Select, Spinner, Switch, Textarea, cx, useAction, useConfirm, usePromptText, useRowAction, useToast } from '../components/ui.tsx';
+import { JOB_ACTIVE, api, useApi, type CommandDef, type CommandRow, type CommandStep, type JobView } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
+import { aiStep, fromEdit, lookup, type EditDef, type EditStep } from '../lib/commandEdit.ts';
 import { speak, unlockSpeech, voicesFor } from '../lib/voice.ts';
 
 type Provider = 'auto' | 'claude' | 'gemini';
@@ -25,6 +27,8 @@ interface Settings {
   // Changes by the AI (Release C). Off until an admin turns them on.
   writes_enabled: boolean; action_expiry_minutes: number; approval_expiry_hours: number; max_writes_per_user_day: number;
   high_risk_records: number; voice_confirm: boolean;
+  // Custom commands (Release D).
+  commands_enabled: boolean; jobs_per_user_day: number;
 }
 interface Tool { name: string; label: string; description: string; kind: string; permission: string | null; feature: string | null; fixed_roles: Role[] | null }
 interface State {
@@ -41,6 +45,13 @@ const dearest = (prices: Record<string, Price>): Price => {
 };
 const usd = (n: number) => `$${(n ?? 0).toFixed(n >= 1 ? 2 : 4)}`;
 const PURPOSES: Record<string, string> = { converse: 'Answers', voice_stt: 'Speech to text' };
+/** A usage purpose in plain words; custom command runs are 'cmd:<id>' and their tests 'cmd_test:<id>'. */
+const purposeLabel = (p?: string | null) => {
+  if (!p) return 'Other';
+  const m = /^(cmd|cmd_test):(\d+)$/.exec(p);
+  if (m) return m[1] === 'cmd' ? `Custom command #${m[2]}` : `Custom command #${m[2]}, tests`;
+  return PURPOSES[p] ?? p;
+};
 const ACTION_COUNTS: [string, string][] = [['proposed', 'Proposed'], ['done', 'Done'], ['failed', 'Failed'], ['cancelled', 'Cancelled']];
 const SAMPLES: Record<VoiceLang, string> = {
   en: 'Hello. This is how the assistant will sound on this device.',
@@ -223,7 +234,7 @@ function Usage() {
           <div>
             <p className="mb-1 text-[13px] font-bold text-ink">By use</p>
             <ul className="divide-y divide-line text-[13px]">
-              {data.by_purpose.map((p: any) => <li key={p.purpose ?? 'x'} className="flex justify-between py-1.5"><span>{PURPOSES[p.purpose] ?? p.purpose ?? 'Other'}</span><span className="num">{p.calls} calls · {usd(p.cost_usd)}</span></li>)}
+              {data.by_purpose.map((p: any) => <li key={p.purpose ?? 'x'} className="flex justify-between py-1.5"><span>{purposeLabel(p.purpose)}</span><span className="num">{p.calls} calls · {usd(p.cost_usd)}</span></li>)}
             </ul>
           </div>
         )}
@@ -277,7 +288,7 @@ export default function AiCenter() {
   const { busy, run } = useAction();
   const toast = useToast();
   const voice = useApi<VoiceState>('/ai/voice/settings');
-  const { user } = useAuth();
+  const { user, can } = useAuth();
   const [vs, setVs] = useState<VoiceSettings | null>(null);
   const [vsSaved, setVsSaved] = useState('');
   useEffect(() => { if (data) setS(data.settings); }, [data]);
@@ -360,6 +371,13 @@ export default function AiCenter() {
             <NumberField label="Look-ups per question" value={s.max_tool_calls} min={1} onChange={(n) => set('max_tool_calls', n)} />
             <NumberField label="Longest answer (tokens)" value={s.max_output_tokens} min={512} step={256} onChange={(n) => set('max_output_tokens', n)} />
           </div>
+          <div className="space-y-2 sm:col-span-2">
+            <div className="flex items-center gap-1">
+              <Switch label="Custom commands on" checked={s.commands_enabled ?? true} onChange={(v) => set('commands_enabled', v)} />
+              <span className="text-[13px] text-body">Custom commands are {(s.commands_enabled ?? true) ? 'on' : 'off for everyone'}</span>
+            </div>
+            <NumberField label="Command runs per person per day" hint="0 means no limit; up to 500" min={0} max={500} value={s.jobs_per_user_day ?? 30} onChange={(n) => set('jobs_per_user_day', n)} />
+          </div>
         </div>
       </Card>
 
@@ -391,6 +409,8 @@ export default function AiCenter() {
       <ToolList title="What the AI may change (each needs the employee's Yes)" icon={<PencilLine size={16} />}
         hint="Off until switched on here, and only while changes by the AI are on above. The AI only prepares a card; nothing changes until the employee presses Yes, and the CRM checks their permissions, team and lead visibility again at that moment."
         tools={data.tools.filter((t) => t.kind === 'write')} roles={data.roles} toolSwitch={toolSwitch} setTool={setTool} write />
+
+      {can('settings.manage') && <CommandsCard pageTools={data.tools} roles={data.roles} />}
 
       {isAdmin && <Approvals />}
 
@@ -612,5 +632,567 @@ function Approvals() {
         </div>
       </Card>
     </div>
+  );
+}
+
+// ---------- Custom commands (Release D) ----------
+type Output = CommandDef['output'];
+const BLANK = (): EditDef => ({
+  name: '', triggers: [], description: '', instructions: '', roles: [], steps: [aiStep('')], output: 'short', approval: 'employee', model: 'main',
+  max_tool_calls: 5, max_changes: 0, max_minutes: 5,
+});
+/** Starting points. Nothing is saved until the admin presses Save. */
+const EXAMPLES: { title: string; about: string; make: () => EditDef }[] = [
+  {
+    title: 'Morning sales summary',
+    about: "Yesterday's and today's leads, hot leads, overdue follow-ups, today's visits and recent bookings.",
+    make: () => ({
+      ...BLANK(), name: 'Morning sales summary', triggers: ['good morning crm'], model: 'fast', output: 'bullets',
+      description: "Yesterday's and today's leads, hot leads, overdue follow-ups, today's visits and recent bookings.",
+      steps: [
+        lookup('search_leads', { created_from: '{{yesterday}}', created_to: '{{yesterday}}', limit: 1 }, "Yesterday's leads"),
+        lookup('search_leads', { created_from: '{{today}}', created_to: '{{today}}', limit: 1 }, "Today's new leads"),
+        lookup('get_hot_leads', { limit: 10 }, 'Hot leads'),
+        lookup('get_followups', { view: 'overdue', limit: 10 }, 'Overdue follow-ups'),
+        lookup('get_site_visits', { from: '{{today}}', to: '{{today}}' }, "Today's site visits"),
+        lookup('get_bookings', { from: '{{yesterday}}', to: '{{today}}', limit: 10 }, 'Recent bookings'),
+        aiStep('Summarise the numbers and list the 3 most urgent actions.', [], 'Summary'),
+      ],
+    }),
+  },
+  {
+    title: 'CP recovery',
+    about: 'Picks a CP call list and shares a fair batch with the telecallers. An admin approves it.',
+    make: () => ({
+      ...BLANK(), name: 'CP recovery', triggers: ['start cp recovery'], approval: 'admin', max_changes: 1,
+      description: 'Picks a CP call list and shares a fair batch with the telecallers. An admin approves it.',
+      steps: [
+        lookup('list_call_lists', {}, 'Call lists'),
+        lookup('list_staff', { role: 'telecaller' }, 'Telecallers'),
+        aiStep('Pick the CP list with the most waiting numbers and prepare a fair batch for the available telecallers. Ask which list if it is unclear.',
+          ['list_call_lists', 'list_staff', 'distribute_call_list_batch'], 'Prepare the batch'),
+      ],
+    }),
+  },
+  {
+    title: 'Report to my manager',
+    about: "Prepares today's report for your manager. You say Yes before it is sent.",
+    make: () => ({
+      ...BLANK(), name: 'Report to my manager', triggers: ["send today's report to my manager"], max_changes: 1,
+      description: "Prepares today's report for your manager. You say Yes before it is sent.",
+      steps: [
+        lookup('report_summary', { days: 1 }, "Today's numbers"),
+        aiStep('Prepare to send the daily report to my manager.', ['send_report'], 'Send the report'),
+      ],
+    }),
+  },
+];
+const OUTPUTS: { value: Output; label: string }[] = [
+  { value: 'short', label: 'Short answer' }, { value: 'bullets', label: 'Bullet points' }, { value: 'report', label: 'Short report' }, { value: 'spoken', label: 'Read aloud' },
+];
+const DATE_WORDS = 'Write it as {"name": "value"}. Date words: {{today}}, {{yesterday}}, {{tomorrow}}, {{days_ago:7}}, {{week_start}}, {{month_start}}. {{me}} is the person running the command.';
+
+const parseDef = (d: CommandDef | string | null | undefined): CommandDef | null => {
+  if (!d) return null;
+  if (typeof d !== 'string') return d;
+  try { return JSON.parse(d) as CommandDef; } catch { return null; }
+};
+const toEdit = (d: CommandDef): EditDef => ({
+  ...BLANK(), ...d,
+  triggers: [...(d.triggers ?? [])], roles: [...(d.roles ?? [])],
+  steps: (d.steps ?? []).map((st) => (st.kind === 'lookup' ? lookup(st.tool, st.args ?? {}, st.label ?? '') : aiStep(st.instructions ?? '', st.tools ?? [], st.label ?? ''))),
+});
+type PillTone = 'neutral' | 'green' | 'amber' | 'red' | 'info';
+const JOB_TONE: Record<string, { label: string; tone: PillTone }> = {
+  queued: { label: 'Starting', tone: 'info' }, running: { label: 'Running', tone: 'info' }, awaiting_confirm: { label: 'Waiting for a Yes', tone: 'amber' },
+  done: { label: 'Done', tone: 'green' }, failed: { label: 'Failed', tone: 'red' }, cancelled: { label: 'Stopped', tone: 'neutral' },
+};
+const jobTone = (status: string) => JOB_TONE[status] ?? { label: status, tone: 'neutral' as PillTone };
+const STEP_TONE: Record<string, { label: string; tone: PillTone }> = {
+  running: { label: 'Working', tone: 'info' }, done: { label: 'Done', tone: 'green' }, failed: { label: 'Failed', tone: 'red' }, skipped: { label: 'Skipped', tone: 'amber' },
+};
+
+/** What the list says about a command: live, off, a draft, or changed since it went live. */
+function commandPill(c: CommandRow): { label: string; tone: PillTone } {
+  if (c.status === 'disabled') return { label: 'Off', tone: 'neutral' };
+  if (c.status === 'published') {
+    if (c.published_version === c.version) return { label: 'Live', tone: 'green' };
+    return c.tested_version === c.version ? { label: 'Live · new version tested', tone: 'info' } : { label: 'Changed, test again', tone: 'amber' };
+  }
+  return c.tested_version === c.version ? { label: 'Draft · tested', tone: 'info' } : { label: 'Draft', tone: 'neutral' };
+}
+const passedTest = (c: CommandRow) => c.tested_version != null && c.tested_version === c.version;
+const isLive = (c: CommandRow) => c.status === 'published' && c.published_version === c.version;
+
+/** Admin-made commands: a phrase the employee says or taps runs a fixed set of look-ups and AI steps. */
+function CommandsCard({ pageTools, roles }: { pageTools: Tool[]; roles: Role[] }) {
+  const { data, error, reload } = useApi<{ commands: CommandRow[]; tools?: Tool[] }>('/ai/commands', ['ai']);
+  const { busyId, run } = useRowAction<string>();
+  const confirm = useConfirm();
+  const location = useLocation();
+  const box = useRef<HTMLDivElement>(null);
+  const [editing, setEditing] = useState<{ id: number | null; def: EditDef } | null>(null);
+  const [testing, setTesting] = useState<CommandRow | null>(null);
+  const [picking, setPicking] = useState(false);
+  const list = data?.commands ?? [];
+  const tools = data?.tools?.length ? data.tools : pageTools;
+  // A link to /ai-center#commands (a finished run's alert) lands here once the list has loaded.
+  useEffect(() => {
+    if (location.hash === '#commands' && data) box.current?.scrollIntoView({ block: 'start' });
+  }, [location.hash, data]);
+
+  const publish = async (c: CommandRow) => {
+    const ok = await confirm({ title: `Make "${c.name}" live?`, body: 'Everyone it is meant for can use it right away, by saying its phrase or tapping it in the assistant.', confirmLabel: 'Make it live' });
+    if (!ok) return;
+    await run(`p${c.id}`, () => api.post(`/ai/commands/${c.id}/publish`, {}), 'The command is live.');
+    void reload();
+  };
+  const toggle = async (c: CommandRow) => {
+    const off = c.status !== 'disabled';
+    await run(`o${c.id}`, () => api.post(`/ai/commands/${c.id}/${off ? 'disable' : 'enable'}`, {}), off ? 'Switched off. Runs in progress stop at their next step.' : 'Switched on.');
+    void reload();
+  };
+  const remove = async (c: CommandRow) => {
+    const ok = await confirm({ title: `Delete "${c.name}"?`, body: 'It was never live, so nobody has used it. This cannot be undone.', confirmLabel: 'Delete', danger: true });
+    if (!ok) return;
+    await run(`d${c.id}`, () => api.del(`/ai/commands/${c.id}`), 'Deleted.');
+    void reload();
+  };
+  const edit = (c: CommandRow) => {
+    const d = parseDef(c.draft) ?? parseDef(c.published);
+    setEditing({ id: c.id, def: d ? toEdit(d) : { ...BLANK(), name: c.name } });
+  };
+
+  return (
+    <div id="commands" ref={box} className="scroll-mt-20">
+      <Card className="mb-4">
+        <CardHeader icon={<Zap size={16} />} title="Custom commands" count={list.length || undefined}
+          hint="A phrase like 'good morning CRM' runs a set of look-ups and AI steps for the person who says it. Each step uses only that person's own permissions, and changes still need their Yes on a card. Test a command before it goes live."
+          action={<Button size="sm" variant="primary" onClick={() => setPicking(true)}><Plus size={14} />New command</Button>} />
+        <div className="space-y-3 px-4 pb-4">
+          {error ? <ErrorNote onRetry={reload}>{error}</ErrorNote>
+            : !data ? <Spinner shape="list" />
+            : !list.length ? <p className="text-[13px] text-muted">No commands yet. Press New command to start from an example.</p>
+            : (
+              <ul className="space-y-3">
+                {list.map((c) => {
+                  const d = parseDef(c.draft);
+                  const pill = commandPill(c);
+                  const t = c.last_test;
+                  const neverLive = c.published_version == null && !c.published;
+                  return (
+                    <li key={c.id} className="ai-cmd-item rounded-2xl border border-line p-3">
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="font-bold break-words text-ink">{c.name}</p>
+                          {!!d?.triggers?.length && <p className="text-[12.5px] break-words text-muted">Phrases: {d.triggers.map((x) => `“${x}”`).join(', ')}</p>}
+                          {d?.description && <p className="text-[12.5px] break-words text-body">{d.description}</p>}
+                        </div>
+                        <Badge tone={pill.tone}>{pill.label}</Badge>
+                      </div>
+                      <p className="mt-1 text-xs break-words text-muted">
+                        {t ? <>Last test: <span className="font-medium text-ink">{jobTone(t.status).label}</span>{t.error ? ` (${t.error})` : ''} · {localTime(t.finished_at || t.created_at)}.</> : 'Not tested yet.'}
+                        {t && !passedTest(c) ? ' This version has not passed a test yet.' : ''}
+                      </p>
+                      <div className="mt-2.5 flex flex-wrap gap-2">
+                        <Button size="sm" onClick={() => edit(c)}><PencilLine size={14} />Edit</Button>
+                        <Button size="sm" onClick={() => setTesting(c)}><FlaskConical size={14} />Test</Button>
+                        <Button size="sm" variant="primary" busy={busyId === `p${c.id}`} disabled={busyId !== null || !passedTest(c) || isLive(c)}
+                          title={!passedTest(c) ? 'Test this version first.' : isLive(c) ? 'This version is already live.' : undefined} onClick={() => void publish(c)}>
+                          <Rocket size={14} />Publish
+                        </Button>
+                        <Button size="sm" busy={busyId === `o${c.id}`} disabled={busyId !== null} onClick={() => void toggle(c)}>
+                          <Power size={14} />{c.status === 'disabled' ? 'Switch on' : 'Switch off'}
+                        </Button>
+                        {neverLive && <Button size="sm" variant="danger" busy={busyId === `d${c.id}`} disabled={busyId !== null} onClick={() => void remove(c)}><Trash2 size={14} />Delete</Button>}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          <RecentRuns />
+        </div>
+      </Card>
+
+      {picking && (
+        <Modal title="New command" onClose={() => setPicking(false)}>
+          <p className="mb-3 text-[13px] text-muted">Start from an example and change it, or start empty. Nothing is saved until you press Save.</p>
+          <div className="space-y-2">
+            {EXAMPLES.map((x) => (
+              <button key={x.title} type="button" onClick={() => { setPicking(false); setEditing({ id: null, def: x.make() }); }}
+                className="press flex min-h-11 w-full flex-col items-start rounded-2xl border border-line px-3.5 py-2.5 text-left hover:border-brand/40 hover:bg-brand-soft">
+                <span className="text-[14px] font-semibold text-ink">{x.title}</span>
+                <span className="text-[12.5px] text-muted">{x.about}</span>
+              </button>
+            ))}
+            <button type="button" onClick={() => { setPicking(false); setEditing({ id: null, def: BLANK() }); }}
+              className="press flex min-h-11 w-full items-center rounded-2xl border border-dashed border-line px-3.5 py-2.5 text-left text-[14px] font-semibold text-ink hover:bg-surface-2">
+              Start empty
+            </button>
+          </div>
+        </Modal>
+      )}
+      {editing && (
+        <CommandEditor id={editing.id} initial={editing.def} tools={tools} roles={roles} onClose={() => setEditing(null)}
+          onSaved={(row, thenTest) => { setEditing(null); void reload(); if (thenTest && row) setTesting(row); }} />
+      )}
+      {testing && <TestPanel command={testing} onClose={() => setTesting(null)} onFinished={() => void reload()} />}
+    </div>
+  );
+}
+
+/** The editor for one command. The server checks everything again on Save and says what is wrong. */
+function CommandEditor({ id, initial, tools, roles, onClose, onSaved }: {
+  id: number | null; initial: EditDef; tools: Tool[]; roles: Role[]; onClose: () => void; onSaved: (row: CommandRow | null, thenTest: boolean) => void;
+}) {
+  const [d, setD] = useState<EditDef>(initial);
+  const [phrase, setPhrase] = useState('');
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState<'save' | 'test' | null>(null);
+  const put = <K extends keyof EditDef>(k: K, v: EditDef[K]) => setD((x) => ({ ...x, [k]: v }));
+  const setStep = (key: number, next: EditStep) => setD((x) => ({ ...x, steps: x.steps.map((st) => (st.key === key ? next : st)) }));
+  const move = (i: number, by: number) => setD((x) => {
+    const j = i + by;
+    if (j < 0 || j >= x.steps.length) return x;
+    const steps = [...x.steps];
+    [steps[i], steps[j]] = [steps[j], steps[i]];
+    return { ...x, steps };
+  });
+  const readTools = tools.filter((t) => t.kind !== 'write');
+  const known = (name: string) => tools.some((t) => t.name === name);
+  const addPhrase = () => {
+    const p = phrase.trim().replace(/\s+/g, ' ');
+    if (p.length < 3 || d.triggers.length >= 5) return;
+    if (!d.triggers.some((x) => x.toLowerCase() === p.toLowerCase())) put('triggers', [...d.triggers, p]);
+    setPhrase('');
+  };
+  const aiCount = d.steps.filter((st) => st.kind === 'ai').length;
+  const last = d.steps[d.steps.length - 1];
+
+  const save = async (thenTest: boolean) => {
+    const def = fromEdit(d, new Set(tools.filter((t) => t.kind === 'write').map((t) => t.name)));
+    if (typeof def === 'string') { setError(def); return; }
+    setBusy(thenTest ? 'test' : 'save');
+    setError('');
+    try {
+      const r = id ? await api.put<any>(`/ai/commands/${id}`, { def }) : await api.post<any>('/ai/commands', { def });
+      const row: CommandRow | null = r?.command ?? (r && typeof r.id === 'number' ? r : null);
+      const fallback: CommandRow | null = id ? { id, name: def.name, status: 'draft', version: 0, published_version: null, tested_version: null, draft: def, published: null, updated_at: '' } : null;
+      onSaved(row ?? fallback, thenTest);
+    } catch (e) {
+      setError((e as Error).message || 'Could not save. Please try again.');
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Modal title={id ? `Edit "${initial.name || 'command'}"` : 'New command'} onClose={onClose} wide
+      footer={<>
+        {error && <p className="mr-auto basis-full text-[13px] break-words text-danger-ink sm:basis-auto" role="alert">{error}</p>}
+        <Button onClick={onClose}>Cancel</Button>
+        <Button busy={busy === 'test'} disabled={busy !== null} onClick={() => void save(true)}>Save and test</Button>
+        <Button variant="primary" busy={busy === 'save'} disabled={busy !== null} onClick={() => void save(false)}>Save</Button>
+      </>}>
+      <div className="ai-cmd-editor space-y-5">
+        {id && <p className="rounded-xl bg-surface-2 px-3 py-2 text-xs text-muted">Saving makes a new version. If this command is live, people keep getting the live version until you test and publish the new one.</p>}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Name" hint="2 to 60 letters. Shown on the button in the assistant.">
+            {(fid) => <Input id={fid} value={d.name} maxLength={60} onChange={(e) => put('name', e.target.value)} />}
+          </Field>
+          <Field label="What it does" hint="Optional, up to 200 letters. Employees see it on the button.">
+            {(fid) => <Input id={fid} value={d.description} maxLength={200} onChange={(e) => put('description', e.target.value)} />}
+          </Field>
+        </div>
+
+        <div>
+          <p className="text-[13px] font-bold text-ink">Phrases that start it</p>
+          <p className="mb-1.5 text-xs text-muted">1 to 5 phrases. It runs when someone says or types exactly this, or this followed by more words.</p>
+          <div className="mb-2 flex flex-wrap gap-1.5">
+            {d.triggers.map((p) => <Chip key={p} onRemove={() => put('triggers', d.triggers.filter((x) => x !== p))}>{p}</Chip>)}
+            {!d.triggers.length && <span className="text-[13px] text-muted">No phrase yet.</span>}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Input aria-label="New phrase" placeholder="e.g. good morning crm" value={phrase} maxLength={80} className="w-72"
+              onChange={(e) => setPhrase(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); addPhrase(); } }} />
+            <Button disabled={phrase.trim().length < 3 || d.triggers.length >= 5} onClick={addPhrase}>Add phrase</Button>
+          </div>
+        </div>
+
+        <Field label="General instructions" hint="Optional, up to 2000 letters. Given to every AI step. They can only narrow what the AI does, never give it more.">
+          {(fid) => <Textarea id={fid} rows={3} maxLength={2000} value={d.instructions} onChange={(e) => put('instructions', e.target.value)} className="w-full" />}
+        </Field>
+
+        <fieldset>
+          <legend className="text-[13px] font-bold text-ink">Who can use it</legend>
+          <p className="mb-1.5 text-xs text-muted">Tick none for everyone who can use the assistant.</p>
+          <div className="flex flex-wrap gap-x-4 gap-y-1.5">
+            {roles.map((r) => (
+              <label key={r} className="inline-flex min-h-9 items-center gap-2 text-[13px] text-body">
+                <input type="checkbox" className="size-4 accent-[var(--brand)]" checked={d.roles.includes(r)}
+                  onChange={(e) => put('roles', e.target.checked ? [...d.roles, r] : d.roles.filter((x) => x !== r))} />
+                {ROLE_LABELS[r]}
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div className="space-y-1">
+            <p className="text-[13px] font-bold text-ink">AI model</p>
+            <Segmented<CommandDef['model']> label="AI model" value={d.model} onChange={(v) => put('model', v)} options={[{ value: 'main', label: 'Main' }, { value: 'fast', label: 'Fast and cheaper' }]} />
+            <p className="text-xs text-muted">Fast uses the fast model set in The brain. Without one, the main model is used.</p>
+          </div>
+          <div className="space-y-1">
+            <p className="text-[13px] font-bold text-ink">Changes need</p>
+            <Segmented<CommandDef['approval']> label="Changes need" value={d.approval} onChange={(v) => put('approval', v)} options={[{ value: 'employee', label: "Employee's Yes" }, { value: 'admin', label: 'Admin must approve' }]} />
+            <p className="text-xs text-muted">Admin must approve: the employee's Yes sends the change to an admin first.</p>
+          </div>
+        </div>
+        <div className="space-y-1">
+          <p className="text-[13px] font-bold text-ink">Answer format</p>
+          <Segmented<Output> label="Answer format" value={d.output} onChange={(v) => put('output', v)} options={OUTPUTS} />
+        </div>
+        <div className="flex flex-wrap gap-4">
+          <NumberField label="Look-ups per AI step" hint="1 to 20" min={1} max={20} value={d.max_tool_calls} onChange={(n) => put('max_tool_calls', n)} />
+          <NumberField label="Changes per run" hint="0 to 3. 0: it only looks things up." min={0} max={3} value={d.max_changes} onChange={(n) => put('max_changes', n)} />
+          <NumberField label="Longest run (minutes)" hint="1 to 30" min={1} max={30} value={d.max_minutes} onChange={(n) => put('max_minutes', n)} />
+        </div>
+
+        <div>
+          <p className="text-[13px] font-bold text-ink">Steps</p>
+          <p className="mb-2 text-xs text-muted">Up to 10 steps, at most 4 of them AI steps. Look-ups run without the AI. The last step must be an AI step: it writes the answer.</p>
+          <ol className="space-y-3">
+            {d.steps.map((st, i) => (
+              <li key={st.key} className="ai-cmd-step rounded-2xl border border-line p-3">
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[13px] font-bold text-ink">Step {i + 1}: {st.kind === 'lookup' ? 'Look up' : 'AI step'}</p>
+                  <div className="flex items-center gap-1">
+                    <IconButton label={`Move step ${i + 1} up`} disabled={i === 0} onClick={() => move(i, -1)}><ArrowUp size={15} /></IconButton>
+                    <IconButton label={`Move step ${i + 1} down`} disabled={i === d.steps.length - 1} onClick={() => move(i, 1)}><ArrowDown size={15} /></IconButton>
+                    <IconButton label={`Remove step ${i + 1}`} disabled={d.steps.length === 1} onClick={() => put('steps', d.steps.filter((x) => x.key !== st.key))}><Trash2 size={15} /></IconButton>
+                  </div>
+                </div>
+                <div className="space-y-3">
+                  <Field label="Label" hint="Optional. Shown while it runs, e.g. 'Hot leads'.">
+                    {(fid) => <Input id={fid} value={st.label} maxLength={60} onChange={(e) => setStep(st.key, { ...st, label: e.target.value })} />}
+                  </Field>
+                  {st.kind === 'lookup' ? (
+                    <>
+                      <Field label="What to look up">
+                        {(fid) => (
+                          <Select id={fid} value={st.tool} onChange={(e) => setStep(st.key, { ...st, tool: e.target.value })}>
+                            {!readTools.some((t) => t.name === st.tool) && <option value={st.tool}>{st.tool ? `${st.tool} (not available)` : 'Choose…'}</option>}
+                            {readTools.map((t) => <option key={t.name} value={t.name}>{t.label}</option>)}
+                          </Select>
+                        )}
+                      </Field>
+                      <Field label="Details" hint={DATE_WORDS}>
+                        {(fid) => <Textarea id={fid} rows={2} spellCheck={false} value={st.argsText} onChange={(e) => setStep(st.key, { ...st, argsText: e.target.value })} className="w-full font-mono text-[12.5px]" />}
+                      </Field>
+                    </>
+                  ) : (
+                    <>
+                      <Field label="What the AI does in this step" hint="Up to 2000 letters.">
+                        {(fid) => <Textarea id={fid} rows={3} maxLength={2000} value={st.instructions} onChange={(e) => setStep(st.key, { ...st, instructions: e.target.value })} className="w-full" />}
+                      </Field>
+                      <fieldset>
+                        <legend className="text-[13px] font-medium text-body">Tools the AI may use in this step</legend>
+                        <p className="mb-1 text-xs text-muted">Tick none to use only the results of earlier steps.{d.max_changes === 0 ? ' Tools that change data need "Changes per run" above 0.' : ''}</p>
+                        <div className="grid gap-x-4 gap-y-1 sm:grid-cols-2">
+                          {tools.map((t) => {
+                            const write = t.kind === 'write';
+                            const off = write && d.max_changes === 0;
+                            return (
+                              <label key={t.name} className={cx('inline-flex min-h-9 items-center gap-2 text-[13px]', off ? 'text-muted' : 'text-body')}>
+                                <input type="checkbox" className="size-4 shrink-0 accent-[var(--brand)]" disabled={off} checked={st.tools.includes(t.name) && !off}
+                                  onChange={(e) => setStep(st.key, { ...st, tools: e.target.checked ? [...st.tools, t.name] : st.tools.filter((x) => x !== t.name) })} />
+                                <span>{t.label}{write && <> <Badge tone="amber">needs the employee's Yes</Badge></>}</span>
+                              </label>
+                            );
+                          })}
+                        </div>
+                        {st.tools.some((n) => !known(n)) && <p className="mt-1 text-xs text-warn-ink">Not available: {st.tools.filter((n) => !known(n)).join(', ')}. Untick or remove them before saving.</p>}
+                      </fieldset>
+                    </>
+                  )}
+                </div>
+              </li>
+            ))}
+          </ol>
+          <div className="mt-2 flex flex-wrap gap-2">
+            <Button size="sm" disabled={d.steps.length >= 10} onClick={() => put('steps', [...d.steps, lookup(readTools[0]?.name ?? '', {})])}><Plus size={14} />Add a look-up step</Button>
+            <Button size="sm" disabled={d.steps.length >= 10 || aiCount >= 4} onClick={() => put('steps', [...d.steps, aiStep('')])}><Plus size={14} />Add an AI step</Button>
+          </div>
+          {last && last.kind !== 'ai' && <p className="mt-2 text-xs text-warn-ink">The last step must be an AI step.</p>}
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+/** A test run of the saved version, as the admin. Nothing is changed: a change it would make is only shown. */
+function TestPanel({ command, onClose, onFinished }: { command: CommandRow; onClose: () => void; onFinished: () => void }) {
+  const [message, setMessage] = useState('');
+  const [job, setJob] = useState<JobView | null>(null);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState<'run' | 'stop' | null>(null);
+  const finished = useRef(onFinished);
+  finished.current = onFinished;
+  const active = job ? JOB_ACTIVE.has(job.status) : false;
+  const jobId = job?.id;
+  // Checked every 1.5 s until the run ends; stops when the panel closes.
+  useEffect(() => {
+    if (!jobId || !active) return;
+    let gone = false;
+    let inFlight = false;
+    const t = setInterval(async () => {
+      if (document.hidden || inFlight) return;
+      inFlight = true;
+      try {
+        const r = await api.get<{ job: JobView }>(`/ai/jobs/${jobId}`);
+        if (gone || !r?.job) return;
+        setJob(r.job);
+        setError('');
+        if (!JOB_ACTIVE.has(r.job.status)) finished.current();
+      } catch (e) {
+        if (!gone) setError((e as Error).message);
+      } finally {
+        inFlight = false;
+      }
+    }, 1500);
+    return () => { gone = true; clearInterval(t); };
+  }, [jobId, active]);
+
+  const start = async () => {
+    setBusy('run');
+    setError('');
+    try {
+      const r = await api.post<{ job: JobView }>(`/ai/commands/${command.id}/test`, message.trim() ? { message: message.trim() } : {});
+      setJob(r.job);
+      if (r.job && !JOB_ACTIVE.has(r.job.status)) finished.current();
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const stop = async () => {
+    if (!job) return;
+    setBusy('stop');
+    try {
+      const r = await api.post<{ job: JobView }>(`/ai/jobs/${job.id}/cancel`, {});
+      if (r?.job) { setJob(r.job); if (!JOB_ACTIVE.has(r.job.status)) finished.current(); }
+    } catch (e) {
+      setError((e as Error).message);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const total = job ? Math.max(job.step_total, job.steps?.length ?? 0, 1) : 1;
+  const doneSteps = job ? (job.status === 'done' ? total : Math.min(total, Math.max(0, job.step_index))) : 0;
+  const state = job ? jobTone(job.status) : null;
+
+  return (
+    <Modal title={`Test "${command.name}"`} onClose={onClose} wide
+      footer={<>
+        <Button onClick={onClose}>Close</Button>
+        {active
+          ? <Button variant="danger" busy={busy === 'stop'} disabled={busy !== null} onClick={() => void stop()}><Square size={12} fill="currentColor" />Stop</Button>
+          : <Button variant="primary" busy={busy === 'run'} disabled={busy !== null} onClick={() => void start()}><FlaskConical size={14} />{job ? 'Run the test again' : 'Run test'}</Button>}
+      </>}>
+      <div className="ai-job space-y-4">
+        <p className="rounded-xl bg-surface-2 px-3 py-2 text-xs text-muted">The test runs the saved version, as you. It looks things up for real but changes nothing: a change it would ask for is only shown here. When the test finishes without an error, you can publish this version.</p>
+        <Field label="What the employee says (optional)" hint="Extra words after the phrase, e.g. a project or list name.">
+          {(fid) => <Textarea id={fid} rows={2} maxLength={500} value={message} disabled={active} onChange={(e) => setMessage(e.target.value)} className="w-full" />}
+        </Field>
+        {error && <ErrorNote>{error}</ErrorNote>}
+        {job && state && (
+          <div className="space-y-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <p className="text-[13px] text-body" role="status" aria-live="polite">{active ? (job.progress || 'Starting…') : state.label}</p>
+              <Badge tone={state.tone}>{state.label}</Badge>
+            </div>
+            {active && <Progress value={doneSteps} max={total} size="sm" label={`Steps done: ${doneSteps} of ${total}`} />}
+            {!!job.steps?.length && (
+              <ol className="space-y-2">
+                {job.steps.map((st) => {
+                  const tone = STEP_TONE[st.status] ?? { label: st.status, tone: 'neutral' as PillTone };
+                  return (
+                    <li key={st.idx} className="ai-job-step rounded-xl border border-line px-3 py-2 text-[13px]">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <span className="font-medium text-ink">{st.idx + 1}. {st.label || (st.kind === 'ai' ? 'AI step' : 'Look-up')}</span>
+                        <Badge tone={tone.tone}>{tone.label}</Badge>
+                      </div>
+                      {st.summary && <p className="mt-0.5 break-words text-body">{st.summary}</p>}
+                      {st.error && <p className="mt-0.5 break-words text-danger-ink">{st.error}</p>}
+                      {st.preview && (
+                        <div className="mt-1.5 rounded-lg bg-brand-soft px-2.5 py-2 text-[12.5px]">
+                          <p className="font-semibold break-words text-ink">Would ask for a Yes: {st.preview.summary}</p>
+                          <p className="text-muted">{st.preview.count} {st.preview.count === 1 ? 'record' : 'records'}{st.preview.risk === 'high' ? ' · large change' : ''}{st.preview.needs_reason ? ' · needs a reason' : ''}</p>
+                          {!!st.preview.records?.length && (
+                            <ul className="mt-1 list-disc pl-5">
+                              {st.preview.records.slice(0, 10).map((r, i) => (
+                                <li key={i} className="break-words">{r.name}{r.lead_id ? ` #${r.lead_id}` : ''}{r.from || r.to ? ` · ${r.from || '—'} → ${r.to || '—'}` : ''}{r.note ? ` · ${r.note}` : ''}</li>
+                              ))}
+                            </ul>
+                          )}
+                          {!!st.preview.warnings?.length && <ul className="mt-1 list-disc pl-5 text-warn-ink">{st.preview.warnings.map((w) => <li key={w}>{w}</li>)}</ul>}
+                        </div>
+                      )}
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+            {job.status === 'done' && job.final_text && (
+              <div className="rounded-xl border border-ok/40 px-3 py-2">
+                <p className="mb-1 text-xs font-bold text-muted">Final answer</p>
+                <RichText text={job.final_text} className="text-[14px] leading-relaxed text-ink" />
+              </div>
+            )}
+            {(job.status === 'failed' || job.status === 'cancelled') && <p className="text-[13px] break-words text-danger-ink">{job.error || state.label}</p>}
+            {job.cost_usd != null && <p className="num text-xs text-muted">Estimated cost {usd(job.cost_usd)}</p>}
+          </div>
+        )}
+      </div>
+    </Modal>
+  );
+}
+
+/** The latest command runs of everyone, newest first. */
+function RecentRuns() {
+  const { data, error, reload } = useApi<any>('/ai/jobs/all?limit=50', ['ai']);
+  const list: JobView[] = Array.isArray(data) ? data : data?.jobs ?? [];
+  return (
+    <details className="ai-cmd-runs">
+      <summary className="cursor-pointer text-[13px] font-bold text-ink">Recent runs{list.length ? ` (${list.length})` : ''}</summary>
+      <div className="mt-2">
+        {error ? <ErrorNote onRetry={reload}>{error}</ErrorNote>
+          : !data ? <Spinner shape="list" />
+          : !list.length ? <p className="text-[13px] text-muted">No runs yet.</p>
+          : (
+            <ul className="divide-y divide-line text-[13px]">
+              {list.map((j) => {
+                const st = jobTone(j.status);
+                return (
+                  <li key={j.id} className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 py-1.5">
+                    <span className="min-w-0 break-words">
+                      <span className="text-muted">{localTime(j.created_at)} · {j.user_name || 'Someone'} · </span>
+                      <span className="font-medium text-ink">{j.title || 'Command'}</span>
+                      {Boolean(j.dry_run) && <> <Badge>test</Badge></>}
+                    </span>
+                    <span className="flex items-center gap-2">
+                      <Badge tone={st.tone}>{st.label}</Badge>
+                      {j.cost_usd != null && <span className="num text-muted">{usd(j.cost_usd)}</span>}
+                    </span>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+      </div>
+    </details>
   );
 }

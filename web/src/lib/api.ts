@@ -135,3 +135,38 @@ export function useApi<T = any>(path: string | null, topics: string[] = []) {
 
   return { data, error, loading, reload: load };
 }
+
+// ---------- AI: custom commands and their runs (Release D) ----------
+/** A change the AI prepared, exactly as the server built it (Release C card). */
+export interface AiCardRecord { lead_id?: number; user_id?: number; name: string; from?: string; to?: string; note?: string }
+export interface AiCardView {
+  id: number; key: string; tool: string; label: string; summary: string; question: string; records: AiCardRecord[]; count: number;
+  risk: 'normal' | 'high'; needs_reason: boolean; warnings: string[]; status: string; expires_at: string; outcome: string;
+  voice_ok: boolean; needs_approval: boolean;
+}
+export type CommandStep =
+  | { kind: 'lookup'; tool: string; args: Record<string, unknown>; label?: string }
+  | { kind: 'ai'; instructions: string; tools: string[]; label?: string };
+export interface CommandDef {
+  name: string; triggers: string[]; description: string; instructions: string; roles: string[]; steps: CommandStep[];
+  output: 'short' | 'bullets' | 'report' | 'spoken'; approval: 'employee' | 'admin'; model: 'main' | 'fast';
+  max_tool_calls: number; max_changes: number; max_minutes: number;
+}
+/** What a test run would have asked the employee to say Yes to. Nothing was saved. */
+export interface JobPreview { tool: string; summary: string; count: number; records: AiCardRecord[]; warnings: string[]; risk: string; needs_reason: boolean }
+export interface JobStepView { idx: number; kind: 'lookup' | 'ai'; label: string; status: string; summary: string; error: string; preview?: JobPreview | null }
+export type JobStatus = 'queued' | 'running' | 'awaiting_confirm' | 'done' | 'failed' | 'cancelled';
+export interface JobView {
+  id: number; title: string; command_id: number | null; status: JobStatus | string; step_index: number; step_total: number; progress: string;
+  steps: JobStepView[]; final_text: string; error: string; cost_usd?: number; dry_run: boolean | number; conversation_id: number | null;
+  created_at: string; started_at: string | null; finished_at: string | null; action?: AiCardView | null; user_name?: string;
+}
+/** A published command this person may run (GET /ai/commands/mine). */
+export interface MyCommand { id: number; name: string; description: string; triggers: string[] }
+/** One command as admins see it (GET /ai/commands). */
+export interface CommandRow {
+  id: number; name: string; status: 'draft' | 'published' | 'disabled' | string; version: number; published_version: number | null;
+  tested_version: number | null; draft: CommandDef | string; published: CommandDef | string | null; updated_at: string; last_test?: JobView | null;
+}
+/** A run still going: keep checking it. */
+export const JOB_ACTIVE = new Set(['queued', 'running', 'awaiting_confirm']);

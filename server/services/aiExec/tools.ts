@@ -2,11 +2,12 @@
 // make a card that the employee must confirm. Every tool runs as the person asking, inside the same visibility rules the
 // screens use (leadScope and friends). The AI cannot add tools: an admin can only switch these off or limit them to some roles.
 import { z } from 'zod';
-import { BOOKING_ROLES, isManager } from '../../../shared/domain.ts';
+import { BOOKING_ROLES, ROLES, isManager } from '../../../shared/domain.ts';
 import { HttpError, type SessionUser } from '../../auth.ts';
 import { all, get, nowIso } from '../../db.ts';
 import { leadScope, visibleLead } from '../core.ts';
 import { clauseSql, leadFilters } from '../filters.ts';
+import { managerChain, teamOf } from '../hierarchy.ts';
 import { agentPerformance } from '../performance.ts';
 import { protectionOf } from '../protection.ts';
 import { buildReport, summaryLine, targetProgress } from '../reports.ts';
@@ -23,9 +24,10 @@ const day = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'use YYYY-MM-DD')
   .refine((d) => !Number.isNaN(Date.parse(`${d}T00:00:00Z`)) && new Date(`${d}T00:00:00Z`).toISOString().startsWith(d), 'is not a real date');
 
 /** India date (YYYY-MM-DD) to the stored UTC timestamp of its midnight. */
-const istMidnightUtc = (d: string) => new Date(Date.parse(`${d}T00:00:00+05:30`)).toISOString().slice(0, 19).replace('T', ' ');
-const istToday = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
-const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
+export const istMidnightUtc = (d: string) => new Date(Date.parse(`${d}T00:00:00+05:30`)).toISOString().slice(0, 19).replace('T', ' ');
+/** Today's India date, YYYY-MM-DD. Also used for the date words in custom commands (commands.ts). */
+export const istToday = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
+export const addDays = (d: string, n: number) => new Date(Date.parse(`${d}T00:00:00Z`) + n * 86400000).toISOString().slice(0, 10);
 
 // Columns safe to hand to the AI. Phone numbers, emails and KYC never go to the AI: it works with names and lead ids.
 const LEAD_COLUMNS = `l.id, l.name, l.stage, l.temperature, l.score, l.source, l.configuration, l.budget_lakhs, l.created_at, l.last_activity_at,
@@ -173,16 +175,16 @@ const READ_TOOLS: ReadTool[] = [
   {
     name: 'get_bookings',
     label: 'Bookings',
-    description: 'Recent bookings on leads the user may see: buyer, flat, project, amount in lakhs, status, money collected.',
+    description: 'Recent bookings on leads the user may see: buyer, flat, project, amount in lakhs, status, money collected. Optional from/to: India dates the booking was made (inclusive).',
     kind: 'read',
     feature: 'bookings',
     roles: BOOKING_ROLES,
     viewOnlyOk: true,
-    args: z.object({ project_id: id.optional(), limit: limit(25, 10) }),
+    args: z.object({ project_id: id.optional(), from: day.optional().describe('Booked on or after this India date'), to: day.optional().describe('Booked on or before this India date (inclusive)'), limit: limit(25, 10) }),
     run: (user, a) => {
       const scope = leadScope(user);
-      const where = `${scope.sql}${a.project_id ? ' AND u.project_id = ?' : ''}`;
-      const params = [...scope.params, ...(a.project_id ? [a.project_id] : [])];
+      const where = `${scope.sql}${a.project_id ? ' AND u.project_id = ?' : ''}${a.from ? ' AND datetime(b.created_at) >= datetime(?)' : ''}${a.to ? ' AND datetime(b.created_at) < datetime(?)' : ''}`;
+      const params = [...scope.params, ...(a.project_id ? [a.project_id] : []), ...(a.from ? [istMidnightUtc(a.from)] : []), ...(a.to ? [istMidnightUtc(addDays(a.to, 1))] : [])];
       return {
         total: get<{ n: number }>(`SELECT COUNT(*) n FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id WHERE ${where}`, ...params)!.n,
         bookings: all(`SELECT b.id, b.lead_id, l.name AS buyer, u.tower, u.number AS flat, p.name AS project, b.amount_lakhs, b.status, b.handover_status, b.created_at,
@@ -260,6 +262,29 @@ const READ_TOOLS: ReadTool[] = [
     kind: 'read',
     args: z.object({}),
     run: (user) => targetProgress(user.id),
+  },
+  {
+    name: 'list_staff',
+    label: 'Staff list',
+    description: 'Active staff the user works with: themselves, their managers and their team (an admin sees everyone). Optional role and part of a name. Returns id, name, role and how they relate to the user. No phone numbers or emails.',
+    kind: 'read',
+    args: z.object({ role: z.enum(ROLES).optional(), text: z.string().max(60).optional().describe('Part of a name') }),
+    run: (user, a) => {
+      const chain = managerChain(user.id);
+      const team = teamOf(user.id);
+      const everyone = user.role === 'admin';
+      const ids = everyone ? null : [...new Set([user.id, ...chain, ...team])];
+      const text = String(a.text ?? '').trim().toLowerCase();
+      const rows = all<{ id: number; name: string; role: string }>(
+        `SELECT id, name, role FROM users WHERE status = 'active'${ids ? ` AND id IN (${ids.map(() => '?').join(',')})` : ''}${a.role ? ' AND role = ?' : ''}${text ? ' AND instr(lower(name), ?) > 0' : ''} ORDER BY name`,
+        ...(ids ?? []), ...(a.role ? [a.role] : []), ...(text ? [text] : []),
+      );
+      const relation = (id: number): 'self' | 'manager' | 'team' | 'other' => (id === user.id ? 'self' : chain.includes(id) ? 'manager' : team.includes(id) ? 'team' : 'other');
+      const rank = { self: 0, manager: 1, team: 2, other: 3 } as const;
+      const people = rows.map((r) => ({ id: r.id, name: r.name, role: r.role, relation: relation(r.id), active: true }))
+        .sort((x, y) => rank[x.relation] - rank[y.relation]);
+      return { people: people.slice(0, 50) };
+    },
   },
 ];
 

@@ -25,16 +25,19 @@ export interface StaffMessagePlan {
 
 const aiNote = (actor: Actor) => (actor.via === 'ai' && actor.actionId ? `; AI action #${actor.actionId}` : '');
 
-/** Checks who the note goes to and what it says. Every check, no writes. */
-export function planStaffMessage(actor: Actor, input: { to: 'manager' | number[]; text: string; leadId?: number | null }): StaffMessagePlan {
+/**
+ * Who something from this person may go to (a note, or a report since Release D): their nearest manager, or chosen
+ * people who are their managers or their team (an admin: anyone active). Never themselves. Every check, no writes.
+ */
+export function resolveStaffRecipients(actor: Actor, to: 'manager' | number[]): StaffMessagePlan['recipients'] {
   const { user } = actor;
   const chain = managerChain(user.id);
   let ids: number[];
-  if (input.to === 'manager') {
+  if (to === 'manager') {
     if (!chain.length) throw new HttpError(400, 'You have no manager set. Ask an admin to set one.');
     ids = [chain[0]];
   } else {
-    ids = [...new Set(input.to.map(Number))];
+    ids = [...new Set(to.map(Number))];
     if (!ids.length) throw new HttpError(400, 'Choose who gets the message.');
     if (ids.length > MAX_RECIPIENTS) throw new HttpError(400, `Send to at most ${MAX_RECIPIENTS} people at a time.`);
   }
@@ -47,7 +50,13 @@ export function planStaffMessage(actor: Actor, input: { to: 'manager' | number[]
   );
   if (people.length !== ids.length) throw new HttpError(400, 'Choose people whose accounts are active.');
   const names = new Map(people.map((p) => [p.id, p.name]));
-  const recipients = ids.map((id) => ({ id, name: names.get(id)!, relation: relationOf(id) }));
+  return ids.map((id) => ({ id, name: names.get(id)!, relation: relationOf(id) }));
+}
+
+/** Checks who the note goes to and what it says. Every check, no writes. */
+export function planStaffMessage(actor: Actor, input: { to: 'manager' | number[]; text: string; leadId?: number | null }): StaffMessagePlan {
+  const { user } = actor;
+  const recipients = resolveStaffRecipients(actor, input.to);
 
   const trimmed = String(input.text ?? '').trim();
   if (trimmed.length < 2 || trimmed.length > 300) throw new HttpError(400, 'Write a message of 2 to 300 characters.');

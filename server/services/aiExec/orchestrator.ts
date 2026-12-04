@@ -8,13 +8,14 @@ import { all, get, run, tx } from '../../db.ts';
 import { aiChoice } from '../aiChoice.ts';
 import { visibleLead } from '../core.ts';
 import type { VoiceLang } from '../../../shared/voiceText.ts';
+import type { JobView } from './jobs.ts';
 import { ProviderError, providerFor, withSignal, type ModelReply, type ProviderName, type ToolCall, type ToolResult, type Turn } from './providers.ts';
 import { costOf, execSettings, voiceSettings, type ExecSettings } from './settings.ts';
 import { forAi, hideDetails } from './scrub.ts';
 import { TOOLS, toolAllowed, toolByName, toolSpec } from './tools.ts';
 import {
-  actionStateNote, cardView, collectSeenIds, conversationActions, newProvenance, proposeChange, PROPOSED_TEXT, saveProposal, scrubOrphanCards,
-  type CardView, type PendingProposal, type Provenance,
+  actionStateNote, cardView, collectSeenIds, conversationActions, newProvenance, proposeChange, PROPOSED_TEXT, saveProposal, scrubOrphanCards, storedArgs,
+  type CardView, type PendingProposal, type Provenance, type WriteTool,
 } from './actions.ts';
 
 const MAX_RESULT_CHARS = 14000;
@@ -56,6 +57,8 @@ export interface ConverseResult {
   cost_usd: number;
   /** A change prepared in this answer, waiting for the employee's Yes. */
   action?: CardView;
+  /** Release D: the message matched a custom command, which now runs as a job (see jobs.ts). */
+  job?: JobView;
 }
 
 // ---------- Budgets ----------
@@ -98,9 +101,11 @@ export function providerOrder(s: ExecSettings): ProviderName[] {
 }
 
 const DEEP = /\b(why|plan|compare|analy[sz]e|strategy|suggest|recommend|explain)\b/i;
+/** The main Claude model: the Command Center's choice, else the server's. */
+export const mainClaudeModel = (s: ExecSettings) => s.claude_model || config.anthropic.model || 'claude-opus-5-5';
 /** The fast model, when set, answers short look-ups; longer or "why / plan / compare" questions get the main model. */
 export function claudeModelFor(s: ExecSettings, message: string) {
-  const main = s.claude_model || config.anthropic.model || 'claude-opus-5-5';
+  const main = mainClaudeModel(s);
   return s.fast_model && message.length <= 200 && !DEEP.test(message) ? s.fast_model : main;
 }
 
@@ -222,7 +227,124 @@ export function voiceNote(lang?: VoiceLang): string {
 
 const cancelled = () => new HttpError(499, 'Cancelled.');
 
-const istNow = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 16).replace('T', ' ');
+/** India time now, `YYYY-MM-DD HH:MM`. */
+export const istNow = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 16).replace('T', ' ');
+
+/** The fixed rules, then the admin's company instructions under their own header. */
+export const baseSystem = (s: ExecSettings) => (s.instructions.trim() ? `${SYSTEM_PROMPT}\n\nCompany instructions from the admin:\n${s.instructions.trim()}` : SYSTEM_PROMPT);
+
+// ---------- The model loop (shared by chat and command jobs) ----------
+export interface LoopInput {
+  user: SessionUser;
+  s: ExecSettings;
+  order: ProviderName[];
+  conversationId: number | null;
+  system: string;
+  tools: ReturnType<typeof toolSpec>[];
+  /** The turns sent to the AI. `add` records a new turn (and pushes it onto `turns`). */
+  turns: Turn[];
+  add: (turn: Turn) => void;
+  /** Tool calls allowed in this loop. */
+  maxCalls: number;
+  model: (provider: ProviderName) => string;
+  prov: Provenance;
+  /** ai_usage purpose; chat is 'converse'. */
+  purpose?: string;
+  signal?: AbortSignal;
+  /** Runs before every AI call after the first, after the budget check. Throws to stop. */
+  beforeCall?: () => void;
+  /** A refusal for a call outside an allowed set of tools, checked before anything else (the call is still counted). */
+  refuse?: (call: ToolCall) => string | null;
+  /** A change call: prepared, never run. `used` false leaves it out of the tools list shown to the person. */
+  write: (tool: WriteTool, call: ToolCall) => { result: ToolResult; used: boolean; ok: boolean };
+  /** Checked after each round of tool results: true ends the loop (a card was prepared). */
+  stopAfter?: () => boolean;
+  /** Told the cost of every AI call as it is made, so a loop that stops part-way still counts what it spent. */
+  onCost?: (cost: number) => void;
+}
+
+/**
+ * One bounded run of the AI with tools: calls the AI, runs its look-ups as this person, hands change calls to `write`,
+ * and repeats until it answers, the tool limit is used up, or `stopAfter` says stop. Costs every AI call.
+ */
+export async function modelLoop(o: LoopInput) {
+  const { user, s, signal } = o;
+  const used: ConverseResult['tools'] = [];
+  let providerIndex = 0;
+  let callsMade = 0;
+  let cost = 0;
+  let reply: ModelReply | null = null;
+
+  for (let step = 0; step < o.maxCalls + 2; step++) {
+    // A cancelled question stops before the next AI call, and never moves on to the other AI.
+    if (signal?.aborted) throw cancelled();
+    if (step > 0) { assertBudget(s, user.id); o.beforeCall?.(); }
+    const name = o.order[providerIndex];
+    const model = o.model(name);
+    try {
+      reply = await providerFor(name).call(withSignal({ system: o.system, tools: o.tools, turns: o.turns, model, effort: s.effort, maxTokens: s.max_output_tokens }, signal));
+    } catch (e) {
+      if (signal?.aborted || (e instanceof ProviderError && e.status === 499)) throw cancelled();
+      const err = e instanceof ProviderError ? e : new ProviderError('The AI had a problem answering.', true);
+      if (err.fallback && providerIndex + 1 < o.order.length) { providerIndex++; step--; continue; }
+      throw new HttpError(err.status, err.message);
+    }
+    const callCost = o.purpose ? recordUsage(user.id, o.conversationId, reply, true, o.purpose) : recordUsage(user.id, o.conversationId, reply);
+    cost += callCost;
+    o.onCost?.(callCost);
+    o.add({ role: 'assistant', text: reply.text, calls: reply.calls, provider: reply.provider, raw: reply.raw });
+    if (reply.stop !== 'tool' || !reply.calls.length) break;
+
+    const results: ToolResult[] = [];
+    for (const call of reply.calls) {
+      if (callsMade >= o.maxCalls) {
+        results.push({ id: call.id, name: call.name, content: 'Tool limit reached for this question. Answer with what you already have, and say what is missing.', isError: true });
+        continue;
+      }
+      callsMade++;
+      const tool = toolByName(call.name);
+      const refused = o.refuse?.(call);
+      if (refused) {
+        run('INSERT INTO ai_tool_calls(conversation_id, user_id, tool, args, status, error, result_rows, duration_ms) VALUES(?,?,?,?,?,?,?,?)',
+          o.conversationId, user.id, call.name.slice(0, 60), storedArgs(call.args), 'denied', refused.slice(0, 500), null, 0);
+        used.push({ name: call.name, label: tool?.label ?? call.name, ok: false });
+        results.push({ id: call.id, name: call.name, content: refused, isError: true });
+        continue;
+      }
+      if (tool?.kind === 'write') {
+        const w = o.write(tool, call);
+        if (w.used) used.push({ name: call.name, label: tool.label, ok: w.ok });
+        results.push(w.result);
+        continue;
+      }
+      const r = runTool(user, call, s, o.conversationId, o.prov);
+      used.push({ name: call.name, label: tool?.label ?? call.name, ok: r.ok });
+      results.push({ id: r.id, name: r.name, content: r.content, isError: r.isError });
+    }
+    o.add({ role: 'tool', results });
+    if (o.stopAfter?.()) break;
+  }
+  return { reply, cost, used, callsMade };
+}
+
+/**
+ * After the loop: closes any call left without a result (every call in a stored history needs exactly one, or the next
+ * question is rejected by the AI) and picks the words to show.
+ */
+export function closeLoop(turns: Turn[], add: (turn: Turn) => void, reply: ModelReply | null, proposed: boolean): string {
+  let text = reply?.text ?? '';
+  // The last reply's calls have none when the loop ran out, or when the reply was cut short or refused mid-call.
+  const last = turns[turns.length - 1];
+  const unanswered = last?.role === 'assistant' && last.calls.length > 0;
+  if (unanswered) add({ role: 'tool', results: last.calls.map((c) => ({ id: c.id, name: c.name, content: 'Not run: the answer stopped here.', isError: true })) });
+  // The answer to a proposal is the server's own words, whatever the AI wrote.
+  if (proposed) text = PROPOSED_TEXT;
+  else if (reply?.stop === 'refusal') text = 'The AI declined to answer this request.';
+  else if (reply?.stop === 'max_tokens') text = `${text}\n\n(The answer was cut short.)`;
+  else if (unanswered || reply?.stop === 'tool') text = `${text.trim() ? `${text.trim()}\n\n` : ''}(I needed more look-ups than allowed for one question, so this is not a full answer. Try asking something narrower.)`;
+  if (!text.trim()) text = 'I could not produce an answer. Please try again.';
+  return text;
+}
 
 // ---------- The loop ----------
 /** One question at a time per conversation, so two answers never interleave in its history. */
@@ -232,6 +354,9 @@ const busy = new Set<number>();
  * Runs fn while holding a conversation's lock (confirming a change card writes into the conversation too).
  * In memory, for this one server process. No conversation (it was deleted): runs without a lock.
  */
+/** A question is being answered in this conversation right now (this server process). */
+export const conversationBusy = (conversationId: number) => busy.has(conversationId);
+
 export async function withConversationLock<T>(conversationId: number | null | undefined, fn: () => T | Promise<T>): Promise<T> {
   if (!conversationId) return await fn();
   if (busy.has(conversationId)) throw new HttpError(409, 'Wait for the answer to finish.');
@@ -255,6 +380,10 @@ export async function converse(user: SessionUser, input: ConverseInput, signal?:
     const c = get<{ user_id: number }>('SELECT user_id FROM ai_conversations WHERE id = ?', conversationId);
     // Someone else's conversation looks the same as a missing one.
     if (!c || c.user_id !== user.id) throw new HttpError(404, 'Conversation not found.');
+    // Release D: a command run writes into its chat; a question meanwhile would interleave with it.
+    if (get(`SELECT 1 AS x FROM ai_jobs WHERE conversation_id = ? AND status IN ('queued','running','awaiting_confirm')`, conversationId)) {
+      throw new HttpError(409, 'A command is still running in this chat. Wait for it or stop it.');
+    }
   }
   let leadNote = '';
   if (input.lead_id) {
@@ -297,75 +426,28 @@ async function answer(user: SessionUser, input: ConverseInput, s: ExecSettings, 
   // holds earlier tool calls cannot be sent with no tools at all.
   const allowed = TOOLS.filter((t) => !toolAllowed(user, t, s));
   const tools = (allowed.length ? allowed : TOOLS.filter((t) => t.kind === 'read')).map(toolSpec);
-  const system = s.instructions.trim() ? `${SYSTEM_PROMPT}\n\nCompany instructions from the admin:\n${s.instructions.trim()}` : SYSTEM_PROMPT;
-  const used: ConverseResult['tools'] = [];
-  let providerIndex = 0;
-  let callsMade = 0;
-  let cost = 0;
-  let reply: ModelReply | null = null;
+  const system = baseSystem(s);
   // Lead and person ids the employee named or a look-up returned in this answer: a change may touch only these.
   const prov = newProvenance(input.message, input.lead_id);
-  let proposal: PendingProposal | null = null;
+  // Set inside the loop's callback (the cast stops TypeScript from narrowing it to null).
+  let proposal = null as PendingProposal | null;
 
-  for (let step = 0; step < s.max_tool_calls + 2; step++) {
-    // A cancelled question stops before the next AI call, and never moves on to the other AI.
-    if (signal?.aborted) throw cancelled();
-    if (step > 0) assertBudget(s, user.id);
-    const name = order[providerIndex];
-    const model = name === 'claude' ? claudeModelFor(s, input.message) : config.gemini.model;
-    try {
-      reply = await providerFor(name).call(withSignal({ system, tools, turns, model, effort: s.effort, maxTokens: s.max_output_tokens }, signal));
-    } catch (e) {
-      if (signal?.aborted || (e instanceof ProviderError && e.status === 499)) throw cancelled();
-      const err = e instanceof ProviderError ? e : new ProviderError('The AI had a problem answering.', true);
-      if (err.fallback && providerIndex + 1 < order.length) { providerIndex++; step--; continue; }
-      throw new HttpError(err.status, err.message);
-    }
-    cost += recordUsage(user.id, conversationId, reply);
-    add({ role: 'assistant', text: reply.text, calls: reply.calls, provider: reply.provider, raw: reply.raw });
-    if (reply.stop !== 'tool' || !reply.calls.length) break;
-
-    const results: ToolResult[] = [];
-    for (const call of reply.calls) {
-      if (callsMade >= s.max_tool_calls) {
-        results.push({ id: call.id, name: call.name, content: 'Tool limit reached for this question. Answer with what you already have, and say what is missing.', isError: true });
-        continue;
-      }
-      callsMade++;
-      const tool = toolByName(call.name);
-      if (tool?.kind === 'write') {
-        // One change card per answer, so the employee's Yes is never ambiguous.
-        if (proposal) {
-          results.push({ id: call.id, name: call.name, content: 'Only one change can be proposed at a time.', isError: true });
-          continue;
-        }
-        const w = proposeChange(user, tool, call, s, conversationId, prov);
-        if (w.proposal) proposal = w.proposal;
-        used.push({ name: call.name, label: tool.label, ok: w.ok });
-        results.push(w.result);
-        continue;
-      }
-      const r = runTool(user, call, s, conversationId, prov);
-      used.push({ name: call.name, label: tool?.label ?? call.name, ok: r.ok });
-      results.push({ id: r.id, name: r.name, content: r.content, isError: r.isError });
-    }
-    add({ role: 'tool', results });
+  const { reply, cost, used } = await modelLoop({
+    user, s, order, conversationId, system, tools, turns, add, signal, prov,
+    maxCalls: s.max_tool_calls,
+    model: (name) => (name === 'claude' ? claudeModelFor(s, input.message) : config.gemini.model),
+    write: (tool, call) => {
+      // One change card per answer, so the employee's Yes is never ambiguous.
+      if (proposal) return { result: { id: call.id, name: call.name, content: 'Only one change can be proposed at a time.', isError: true }, used: false, ok: false };
+      const w = proposeChange(user, tool, call, s, conversationId, prov);
+      if (w.proposal) proposal = w.proposal;
+      return { result: w.result, used: true, ok: w.ok };
+    },
     // A card was prepared: stop here. Another AI call could only claim the change was done.
-    if (proposal) break;
-  }
+    stopAfter: () => proposal !== null,
+  });
 
-  let text = reply?.text ?? '';
-  // Every tool call in the stored history must have exactly one result, or the next question is rejected by the AI.
-  // The last reply's calls have none when the loop ran out, or when the reply was cut short or refused mid-call.
-  const last = turns[turns.length - 1];
-  const unanswered = last?.role === 'assistant' && last.calls.length > 0;
-  if (unanswered) add({ role: 'tool', results: last.calls.map((c) => ({ id: c.id, name: c.name, content: 'Not run: the answer stopped here.', isError: true })) });
-  // The answer to a proposal is the server's own words, whatever the AI wrote.
-  if (proposal) text = PROPOSED_TEXT;
-  else if (reply?.stop === 'refusal') text = 'The AI declined to answer this request.';
-  else if (reply?.stop === 'max_tokens') text = `${text}\n\n(The answer was cut short.)`;
-  else if (unanswered || reply?.stop === 'tool') text = `${text.trim() ? `${text.trim()}\n\n` : ''}(I needed more look-ups than allowed for one question, so this is not a full answer. Try asking something narrower.)`;
-  if (!text.trim()) text = 'I could not produce an answer. Please try again.';
+  const text = closeLoop(turns, add, reply, proposal !== null);
 
   // Cancelled while the last answer was on its way: nothing is saved (its cost stays recorded).
   if (signal?.aborted) throw cancelled();

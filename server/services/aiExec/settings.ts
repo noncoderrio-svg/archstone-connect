@@ -51,6 +51,11 @@ export const execSettingsSchema = z.object({
   high_risk_records: z.number().int().min(1).max(500),
   /** A spoken yes may confirm a normal change (never a high-risk one or one that needs a reason). */
   voice_confirm: z.boolean(),
+  // ---------- Custom commands and jobs (Release D) ----------
+  /** Off: no custom command runs or matches; chat works as before. Optional on save, so an older screen can still save. */
+  commands_enabled: z.boolean().default(true),
+  /** Command runs one person may start in an India day. 0 means no limit. */
+  jobs_per_user_day: z.number().int().min(0).max(500).default(30),
 });
 export type ExecSettings = z.infer<typeof execSettingsSchema>;
 
@@ -83,6 +88,8 @@ export const DEFAULT_EXEC: ExecSettings = {
   max_writes_per_user_day: 40,
   high_risk_records: 25,
   voice_confirm: true,
+  commands_enabled: true,
+  jobs_per_user_day: 30,
 };
 
 const toolSwitch = z.object({ enabled: z.boolean(), roles: z.array(z.string()) });
