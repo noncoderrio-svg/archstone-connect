@@ -45,10 +45,10 @@ test('call sync (built in and the separate app) never asks for the microphone', 
   }
 });
 
-test('version 1.4 (code 5), same debug signing as before', () => {
+test('version 1.5 (code 6), same debug signing as before', () => {
   const gradle = read('mobile/android/app/build.gradle');
-  assert.match(gradle, /versionCode 5\b/);
-  assert.match(gradle, /versionName "1\.4"/);
+  assert.match(gradle, /versionCode 6\b/);
+  assert.match(gradle, /versionName "1\.5"/);
   assert.doesNotMatch(gradle, /signingConfig/);
 });
 
@@ -65,7 +65,11 @@ test('MainActivity: mic for the CRM only, sound only, and tells the web it can d
   assert.match(java, /static boolean isCrmOrigin\(String origin\)/);
   assert.match(java, /@JavascriptInterface\s+public boolean micVoice\(\) \{\s+return onCrmPage\(\);/);
   assert.match(java, /setWebChromeClient\(new VoiceChromeClient\(getBridge\(\)\)\)/);
-  assert.doesNotMatch(java, /RECORD_AUDIO/, 'the mic is never asked for at app start');
+  // App 1.5: RECORD_AUDIO is asked for only when the person switches "Hey CRM" on, never at app start.
+  const create = java.slice(java.indexOf('public void onCreate(Bundle'), java.indexOf('\n    }\n', java.indexOf('public void onCreate(Bundle')));
+  assert.ok(create.length > 50, 'onCreate was found');
+  assert.doesNotMatch(create, /RECORD_AUDIO|requestPermissions|startWake|listenForWake/, 'the mic is never asked for at app start');
+  assert.equal([...java.matchAll(/requestPermissions\([^;]*RECORD_AUDIO/g)].length, 1, 'asked for in the wake start path only');
 });
 
 // ---------- The web side, with a fake window ----------

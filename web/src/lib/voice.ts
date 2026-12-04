@@ -8,7 +8,7 @@ import { createSpeechGate } from '../../../shared/voiceCapture.ts';
 export interface VoiceSupport { mic: boolean; recorder: boolean; browserStt: boolean; tts: boolean; reason: string | null }
 
 export class VoiceError extends Error {
-  constructor(public code: 'denied' | 'no-mic' | 'no-voice' | 'unsupported' | 'network' | 'no-speech' | 'aborted', message: string) {
+  constructor(public code: 'denied' | 'no-mic' | 'no-voice' | 'no-start' | 'unsupported' | 'network' | 'no-speech' | 'aborted', message: string) {
     super(message);
     this.name = 'VoiceError';
   }
@@ -35,6 +35,11 @@ const recognitionCtor = (): RecognitionCtor | null => {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 };
 const synth = (): SpeechSynthesis | null => (hasWindow() && 'speechSynthesis' in window ? window.speechSynthesis : null);
+/** The Android app 1.5+ reads answers with the phone's own text-to-speech. */
+export const appTts = () => {
+  const app = hasWindow() ? window.ArchstoneApp : undefined;
+  return app && typeof app.ttsSpeak === 'function' && typeof app.ttsStop === 'function' ? app : null;
+};
 
 const RECORDER_TYPES = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4', 'audio/ogg;codecs=opus'];
 function recorderType(): string | null {
@@ -55,7 +60,7 @@ export function voiceSupport(): VoiceSupport {
   // Browsers refuse speech recognition on plain http, so it only counts on a secure page.
   // The app's WebView has no browser speech recognition, so in the app the server always turns speech into text.
   const browserStt = Boolean(recognitionCtor()) && !app && secure;
-  const tts = Boolean(synth()) && typeof SpeechSynthesisUtterance !== 'undefined';
+  const tts = Boolean(appTts()) || (Boolean(synth()) && typeof SpeechSynthesisUtterance !== 'undefined');
   let reason: string | null = null;
   if (!mic) {
     if (!appOk) reason = 'Update the Archstone Connect app to use voice.';
@@ -96,17 +101,24 @@ function voiceGroups(all: SpeechSynthesisVoice[], lang: VoiceLang): SpeechSynthe
   return groups;
 }
 
+/** Set after the first wait: a device that listed no voices then will not list them a moment later either. */
+let waitedForVoices = false;
+/** A device that lists no voices and did not start reading once: later answers are not held up waiting for it again. */
+let silentDevice = false;
+
 function deviceVoices(): Promise<SpeechSynthesisVoice[]> {
   const s = synth();
   if (!s) return Promise.resolve([]);
   const now = s.getVoices();
-  if (now.length) return Promise.resolve(now);
-  // Chrome loads voices a moment after the page; wait for them, but not for long.
+  if (now.length || waitedForVoices) return Promise.resolve(now);
+  // Chrome loads voices a moment after the page; wait for them once, but not for long.
   return new Promise((resolve) => {
     let settled = false;
     const finish = () => {
       if (settled) return;
       settled = true;
+      waitedForVoices = true;
+      if (s.getVoices().length) silentDevice = false;
       clearTimeout(timer);
       s.removeEventListener('voiceschanged', finish);
       resolve(s.getVoices());
@@ -133,6 +145,21 @@ function pickVoice(groups: SpeechSynthesisVoice[][], hint?: string): SpeechSynth
 }
 
 let currentStop: (() => void) | null = null;
+// Told when reading aloud starts or ends (spoken alerts too), so the "Hey CRM" listener can pause meanwhile.
+const speakingListeners = new Set<(on: boolean) => void>();
+let wasSpeaking = false;
+const setCurrentStop = (stop: (() => void) | null) => {
+  currentStop = stop;
+  const on = stop !== null;
+  if (on === wasSpeaking) return;
+  wasSpeaking = on;
+  for (const f of speakingListeners) { try { f(on); } catch { /* One listener failing changes nothing. */ } }
+};
+/** Calls f(true) when speech starts and f(false) when it ends. Returns the unsubscribe. */
+export function onSpeakingChange(f: (on: boolean) => void): () => void {
+  speakingListeners.add(f);
+  return () => { speakingListeners.delete(f); };
+}
 
 export function speak(
   text: string,
@@ -145,7 +172,7 @@ export function speak(
   const end = () => {
     if (finished) return;
     finished = true;
-    if (currentStop === stop) currentStop = null;
+    if (currentStop === stop) setCurrentStop(null);
     o.onEnd?.();
   };
   const fail = (e: VoiceError | Error) => {
@@ -158,9 +185,17 @@ export function speak(
     // Cancel before onEnd runs, so speech that onEnd starts is not cancelled too.
     // The error events cancel() causes arrive later and are ignored, because end() marks this speech finished.
     try { s?.cancel(); } catch { /* Already quiet. */ }
+    haltApp?.();
     end();
   };
-  currentStop = stop;
+  let haltApp: (() => void) | null = null;
+  setCurrentStop(stop);
+
+  const app = appTts();
+  if (app) {
+    haltApp = speakInApp(app, text, o, { end, fail, started: () => { if (!started && !finished) { started = true; o.onStart?.(); } } });
+    return stop;
+  }
 
   if (!s || typeof SpeechSynthesisUtterance === 'undefined') {
     queueMicrotask(() => fail(new VoiceError('no-voice', 'This device cannot read answers aloud.')));
@@ -176,24 +211,41 @@ export function speak(
   void deviceVoices().then((all) => {
     if (finished) return;
     const voice = pickVoice(voiceGroups(all, o.lang), o.voiceHint);
-    if (!voice) {
+    // Many phones (and Chrome before its voices load) list no voices at all, yet speak fine with their default voice
+    // when the language is set. English is tried that way too on a device that lists voices but none marked English.
+    // Hindi or Marathi on a device that lists voices without them is refused, so English voices never mumble Devanagari.
+    if (!voice && all.length && o.lang !== 'en') {
       fail(new VoiceError('no-voice', `This device has no ${LANG_NAMES[o.lang]} voice.`));
       return;
     }
+    if (!all.length && silentDevice) {
+      fail(new VoiceError('no-start', 'This device did not read the last answer aloud.'));
+      return;
+    }
+    // Some devices accept speech and then never play it: no start within a few seconds means it is not coming.
+    const watchdog = setTimeout(() => {
+      if (started || finished) return;
+      try { s.cancel(); } catch { /* Already quiet. */ }
+      if (!all.length) silentDevice = true;
+      fail(new VoiceError('no-start', 'This device did not start reading the answer aloud.'));
+    }, SPEECH_START_MS);
+    const clearWatchdog = () => clearTimeout(watchdog);
     let index = 0;
     const next = () => {
-      if (finished) return;
-      if (index >= chunks.length) { end(); return; }
+      if (finished) { clearWatchdog(); return; }
+      if (index >= chunks.length) { clearWatchdog(); end(); return; }
       const u = new SpeechSynthesisUtterance(chunks[index++]);
-      u.voice = voice;
-      u.lang = voice.lang || LANG_TAGS[o.lang];
+      if (voice) u.voice = voice;
+      u.lang = voice?.lang || LANG_TAGS[o.lang];
       u.rate = rate;
-      u.onstart = () => { if (!started && !finished) { started = true; o.onStart?.(); } };
-      u.onend = () => next();
+      u.onstart = () => { clearWatchdog(); silentDevice = false; if (!started && !finished) { started = true; o.onStart?.(); } };
+      u.onend = () => { started = true; next(); };
       u.onerror = (e) => {
+        clearWatchdog();
         const err = (e as SpeechSynthesisErrorEvent).error;
         if (finished) return;
         if (err === 'interrupted' || err === 'canceled') { end(); return; }
+        if (err === 'language-unavailable' || err === 'voice-unavailable') { fail(new VoiceError('no-voice', `This device has no ${LANG_NAMES[o.lang]} voice.`)); return; }
         fail(new VoiceError(err === 'not-allowed' ? 'denied' : 'unsupported', 'The answer could not be read aloud.'));
       };
       s.speak(u);
@@ -202,10 +254,57 @@ export function speak(
       s.cancel();
       next(); // Short chunks keep each utterance under the length at which Chrome cuts speech off.
     } catch (e) {
+      clearWatchdog();
       fail(e instanceof Error ? e : new Error('The answer could not be read aloud.'));
     }
   });
   return stop;
+}
+
+/** How long a device may take to start reading before it is treated as not reading at all. */
+const SPEECH_START_MS = 8000;
+let appTtsSeq = 0;
+
+/**
+ * The Android app 1.5+: the phone's own text-to-speech reads the answer (the app's WebView has no working voice).
+ * The app reports back through window.archstoneTts with the id of this answer; an older id is ignored.
+ */
+function speakInApp(
+  app: NonNullable<ReturnType<typeof appTts>>,
+  text: string,
+  o: { lang: VoiceLang; rate: number },
+  h: { end: () => void; fail: (e: VoiceError | Error) => void; started: () => void },
+): () => void {
+  const said = sentenceChunks(text).join(' ').trim();
+  if (!said) { queueMicrotask(h.end); return () => undefined; }
+  const id = `a${++appTtsSeq}`;
+  let done = false;
+  const finish = (fn: () => void) => { if (done) return; done = true; clearTimeout(watchdog); fn(); };
+  window.archstoneTts = (gotId: string, event: string) => {
+    if (gotId !== id || done) return;
+    if (event === 'start') { clearTimeout(watchdog); h.started(); return; }
+    if (event === 'end') { finish(h.end); return; }
+    if (event === 'no-voice') { finish(() => h.fail(new VoiceError('no-voice', `This phone has no ${LANG_NAMES[o.lang]} voice. Add one in the phone's Settings → Text-to-speech.`))); return; }
+    finish(() => h.fail(new VoiceError('unsupported', 'The answer could not be read aloud.')));
+  };
+  // The phone's speech engine may take a while to wake up the first time; allow a little longer than the browser.
+  const watchdog = setTimeout(() => {
+    try { app.ttsStop?.(); } catch { /* Already quiet. */ }
+    finish(() => h.fail(new VoiceError('no-start', "This phone did not read the answer aloud. Check the phone's Settings → Text-to-speech.")));
+  }, SPEECH_START_MS + 4000);
+  const rate = Number.isFinite(o.rate) ? Math.min(2, Math.max(0.5, o.rate)) : 1;
+  try {
+    app.ttsSpeak?.(id, said, LANG_TAGS[o.lang], rate);
+  } catch {
+    finish(() => h.fail(new VoiceError('unsupported', 'The answer could not be read aloud.')));
+  }
+  // Stop (from speak's stopper): silence the phone; the answer then ends through speak's own end().
+  return () => {
+    if (done) return;
+    done = true;
+    clearTimeout(watchdog);
+    try { app.ttsStop?.(); } catch { /* Already quiet. */ }
+  };
 }
 
 /** True while something started by speak() is still being read aloud. */
@@ -220,9 +319,12 @@ export function assistantBusy(): boolean { return assistantIsBusy; }
 
 export function stopSpeaking(): void {
   const stop = currentStop;
-  currentStop = null;
+  setCurrentStop(null);
   if (stop) stop();
-  else try { synth()?.cancel(); } catch { /* Already quiet. */ }
+  else {
+    try { synth()?.cancel(); } catch { /* Already quiet. */ }
+    try { appTts()?.ttsStop?.(); } catch { /* Already quiet. */ }
+  }
 }
 
 // ---------- Listening ----------

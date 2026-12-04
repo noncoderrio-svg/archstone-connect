@@ -9,7 +9,15 @@ declare global {
       callSyncStatus?: () => string; openCallSync?: (code: string, server: string) => void;
       // App 1.4 and later: the AI assistant may use the phone's microphone, only while the mic button is used.
       micVoice?: () => boolean;
+      // App 1.5 and later: answers are read aloud by the phone's own text-to-speech (the app's WebView has none that works).
+      ttsSpeak?: (id: string, text: string, lang: string, rate: number) => void; ttsStop?: () => void;
+      // App 1.5 and later: the opt-in "Hey CRM" wake word, heard by the phone's speech recogniser while the CRM is on screen.
+      wakeAvailable?: () => boolean; wakeStart?: (lang: string, ask: boolean) => void; wakeStop?: () => void;
     };
+    /** Called by the Android app 1.5+ as its text-to-speech starts, ends or fails ('start' | 'end' | 'error' | 'no-voice'). */
+    archstoneTts?: (id: string, event: string) => void;
+    /** Called by the Android app 1.5+ while it listens for "Hey CRM" ('listening' | 'partial' | 'final' | 'error' | 'denied' | 'unsupported' | 'stopped'). */
+    archstoneWake?: (event: string, text: string) => void;
     archstoneOpen?: (link: string) => void;
     /** Called by the Android app when Android reports a screenshot or a screen recording of it. */
     archstoneCapture?: (kind: string) => void;

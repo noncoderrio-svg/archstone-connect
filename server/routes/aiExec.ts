@@ -8,7 +8,7 @@ import { HttpError, assertCan, requirePermission } from '../auth.ts';
 import { config } from '../config.ts';
 import { all, get } from '../db.ts';
 import { aiChoice } from '../services/aiChoice.ts';
-import { audit } from '../services/core.ts';
+import { audit, broadcast } from '../services/core.ts';
 import { actionCounts, approveAction, cancelAction, confirmAction, getAction, listApprovals, ownAction, rejectAction } from '../services/aiExec/actions.ts';
 import {
   assertBudget, budgetState, conversationView, converse, providerOrder, pruneAiHistory, recordUsage, SYSTEM_PROMPT, withConversationLock, type ConverseHooks,
@@ -250,7 +250,9 @@ const geminiReady = () => Boolean(config.gemini.key);
 aiExec.get('/ai/voice/config', (req, res) => {
   assertCan(req.user, 'ai.use');
   // Nothing secret is kept in the voice settings. Release G: whether the AI may prepare changes (for the panel's header).
-  res.json({ ...voiceSettings(), gemini_ready: geminiReady(), writes_enabled: execSettings().writes_enabled });
+  // App 1.5: wake_word says whether people may switch on "Hey CRM" on their own device.
+  const v = voiceSettings();
+  res.json({ ...v, wake_word: v.wake_word, gemini_ready: geminiReady(), writes_enabled: execSettings().writes_enabled });
 });
 
 aiExec.get('/ai/voice/settings', requirePermission('settings.manage'), (_req, res) => {
@@ -259,7 +261,9 @@ aiExec.get('/ai/voice/settings', requirePermission('settings.manage'), (_req, re
 
 aiExec.put('/ai/voice/settings', requirePermission('settings.manage'), (req, res) => {
   const saved = saveVoiceSettings(voiceSettingsSchema.parse(req.body));
-  audit(req, 'ai.voice_settings', 'settings', 'ai_voice', `voice ${saved.enabled ? 'on' : 'off'}, engine ${saved.stt_engine}, languages ${saved.languages.join('/')}, default ${saved.default_language}, mode ${saved.mode}, speak ${saved.speak_replies}`);
+  audit(req, 'ai.voice_settings', 'settings', 'ai_voice', `voice ${saved.enabled ? 'on' : 'off'}, engine ${saved.stt_engine}, languages ${saved.languages.join('/')}, default ${saved.default_language}, mode ${saved.mode}, speak ${saved.speak_replies}, wake word ${saved.wake_word ? 'allowed' : 'off'}`);
+  // Open screens fetch the voice settings again, so a "Hey CRM" listener stops at once when it is switched off.
+  broadcast('ai_voice');
   res.json({ settings: saved, gemini_ready: geminiReady() });
 });
 

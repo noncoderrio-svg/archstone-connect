@@ -8,6 +8,14 @@
     <!-- To tell staff to uninstall the separate CRM Call Sync app once call sync here is on. -->
     <queries>
         <package android:name="com.archstone.callsync" />
+        <!-- To find the phone's text-to-speech engine, which reads the AI assistant's answers aloud (app 1.5). -->
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <!-- To find the phone's speech service, which listens for the opt-in "Hey CRM" wake word (app 1.5). -->
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
     </queries>
 
     <application
@@ -65,7 +73,7 @@
     <!-- Android tells the app when someone screenshots it (Android 14+) or records it (Android 15+), so admins can be alerted. Granted at install, no prompt. -->
     <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
     <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
-    <!-- Microphone: only for the AI assistant's voice questions, only while the mic button is used. Call sync never uses it. -->
+    <!-- Microphone: only for the AI assistant: voice questions while the mic button is used, and the opt-in “Hey CRM” wake word while the CRM is open on screen. Call sync never uses it. -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />

@@ -9,7 +9,8 @@ import { Badge, Button, Card, CardHeader, Chip, ErrorNote, Field, IconButton, In
 import { JOB_ACTIVE, api, useApi, type CommandDef, type CommandRow, type CommandStep, type JobView } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { aiStep, fromEdit, lookup, type EditDef, type EditStep } from '../lib/commandEdit.ts';
-import { speak, unlockSpeech, voicesFor } from '../lib/voice.ts';
+import { appTts, speak, unlockSpeech, voicesFor } from '../lib/voice.ts';
+import { inAndroidApp } from '../lib/device.ts';
 
 type Provider = 'auto' | 'claude' | 'gemini';
 type Effort = 'low' | 'medium' | 'high';
@@ -18,6 +19,8 @@ interface VoiceSettings {
   enabled: boolean; assistant_name: string; welcome_message: string; personality: string; stt_engine: 'auto' | 'gemini' | 'browser';
   languages: VoiceLang[]; default_language: VoiceLang; mode: 'push' | 'continuous'; speak_replies: boolean; rate: number; voice_hint: string;
   speak_names: boolean; silence_seconds: number; max_clip_seconds: number; continuous_idle_seconds: number;
+  /** App 1.5: may people switch on "Hey CRM" on their own device. Missing on an older server (then allowed). */
+  wake_word?: boolean;
 }
 interface VoiceState { settings: VoiceSettings; gemini_ready: boolean }
 interface Settings {
@@ -81,13 +84,20 @@ function TestVoice({ lang, rate, hint }: { lang: VoiceLang; rate: number; hint: 
   const [result, setResult] = useState('');
   const test = async () => {
     unlockSpeech(); // Inside the tap, so phones allow the speech.
+    const onError = (e: Error) => setResult(e.message);
+    if (inAndroidApp()) {
+      if (!appTts()) { setResult('Update the Archstone Connect app to 1.5 or later to hear answers read aloud.'); return; }
+      setResult("Read by the phone's own voice (Settings → Text-to-speech).");
+      speak(SAMPLES[lang], { lang, rate, onError });
+      return;
+    }
     const voices = await voicesFor(lang);
     const h = hint.trim().toLowerCase();
     const hinted = h ? voices.find((x) => x.name.toLowerCase().includes(h)) : undefined;
     const used = hinted ?? voices[0];
-    if (!used) { setResult(`No ${LANG_NAMES[lang]} voice on this device`); return; }
-    setResult(`Voice used: ${used.name} (${used.lang})${h && !hinted ? `. No voice on this device matches “${hint.trim()}”.` : ''}`);
-    speak(SAMPLES[lang], { lang, rate, voiceHint: hint.trim() || undefined, onError: (e) => setResult(e.message) });
+    // A device that lists no voices still speaks with its default voice; speak() says so if it cannot.
+    setResult(used ? `Voice used: ${used.name} (${used.lang})${h && !hinted ? `. No voice on this device matches “${hint.trim()}”.` : ''}` : 'This device does not list its voices; its default voice is used.');
+    speak(SAMPLES[lang], { lang, rate, voiceHint: hint.trim() || undefined, onError });
   };
   return (
     <div className="flex flex-wrap items-center gap-2">
@@ -176,6 +186,10 @@ function VoiceCard({ v, set, geminiReady }: { v: VoiceSettings; set: (next: Voic
           <div className="flex items-center gap-1">
             <Switch label="Say customer names aloud" checked={v.speak_names} onChange={(x) => put('speak_names', x)} />
             <span className="text-[13px] text-body">Say customer names aloud (off: "lead 123" is said instead)</span>
+          </div>
+          <div className="flex items-center gap-1">
+            <Switch label="Allow “Hey CRM” wake word" checked={v.wake_word !== false} onChange={(x) => put('wake_word', x)} />
+            <span className="text-[13px] text-body">Allow “Hey CRM” wake word (each person still switches it on for their own device)</span>
           </div>
         </div>
 

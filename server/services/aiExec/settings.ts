@@ -192,6 +192,8 @@ export const voiceSettingsSchema = z.object({
   silence_seconds: z.number().min(0.8).max(5),
   max_clip_seconds: z.number().int().min(5).max(60),
   continuous_idle_seconds: z.number().int().min(10).max(300),
+  /** App 1.5: may people switch on the "Hey CRM" wake word on their own device (foreground only, off by default per device). */
+  wake_word: z.boolean().default(true),
 });
 export type VoiceSettings = z.infer<typeof voiceSettingsSchema>;
 
@@ -212,6 +214,7 @@ export const DEFAULT_VOICE: VoiceSettings = {
   silence_seconds: 2.5,
   max_clip_seconds: 30,
   continuous_idle_seconds: 60,
+  wake_word: true,
 };
 
 /** The default language must be one of the allowed ones; otherwise the first allowed language is used. */

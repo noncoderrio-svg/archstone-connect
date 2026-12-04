@@ -443,3 +443,32 @@ The saved production values (main model opus, fast model off, effort medium, Gem
 **Tests:** `tests/ai-release-g.test.ts`, `tests/ai-speed-g.test.ts`, `tests/ai-stream-g.test.ts`, `tests/voice-capture.test.ts`, `tests/voice-capture-g.test.ts`, plus changes in `tests/voice-text.test.ts`, `tests/ai-voice.test.ts` and `tests/ai-matrix.test.ts`.
 
 **Not checked on a real phone:** voice capture and the beep, browser recognition on Android Chrome and iOS Safari, the mic closing between questions on phones, how loud answers are while the mic is open on a desktop, Bluetooth headsets, the full-height sheet in the Android app, and a real AI model answering the owner's 20 usual questions.
+
+### Hey CRM wake word (app 1.5)
+
+**Owner's decision (2026-12-04):** "set wake-up command if I say hey crm". This replaces the Release F rule "no wake word in the app".
+
+**How it works**
+- Say "Hey CRM" and the assistant opens. If you say a question in the same breath ("Hey CRM, how many leads today"), it is asked at once. If not, the assistant listens once, like a mic tap.
+- Each person switches "Hey CRM" on for their own device, next to "Read answers aloud" in the assistant panel. It is off by default and remembered per device. The first time, a short line says what listens: the browser's speech service on the web, or the phone's speech service in the app.
+- Admins can turn it off for everyone: "Allow “Hey CRM” wake word" in the AI Command Center voice settings (setting `wake_word`, on by default). When it is off, the switch is hidden and any listener stops.
+- Only for people with `ai.use`, with the AI feature and voice turned on, on a device that can do it (a browser with speech recognition on https, or app 1.5).
+
+**Limits we keep**
+- Only while the CRM is open on screen. It stops when the tab is hidden or the app leaves the screen. Never in the background, never with the screen off, no background service.
+- While it listens, a small "Listening for “Hey CRM”" pill shows on screen, with an X to turn it off.
+- Free: the browser's or the phone's own speech recogniser listens. No sound is sent to our server or to the AI until the phrase is heard.
+- It pauses while the assistant listens, thinks, speaks or reads aloud, and while a change card waits for a spoken Yes. "Hey CRM" never counts as Yes.
+- "crm" on its own never wakes it; a greeting ("hey", "hi", "ok", "हे", "हाय") must come right before it.
+- In the app, the microphone permission is asked only when the person switches "Hey CRM" on, never at app start. Call sync still never uses the microphone, and the app still records nothing itself.
+- The assistant's own question mic still never reopens by itself after an answer in the app; only the wake listener comes back.
+
+**Not tested on a real phone:** some phones beep each time Android starts listening again; battery use while it is on; on-device recognition for Hindi and Marathi; whether the mic is always free a moment after the app stops listening; iPhone/Safari (a wake-started answer may not be read aloud there without a tap; the text still shows).
+
+### Read aloud in the app (1.5)
+
+- App 1.5 reads answers aloud with the phone's own text-to-speech, for the CRM page only.
+- Nothing is read aloud while the app is not on screen: leaving the app stops the answer.
+- If the speech engine fails, it is tried again on the next answer.
+
+**Tests:** `tests/wake-word.test.ts` (new) and `tests/voice-speak-g.test.ts`. `tests/android-mic.test.ts` and `tests/voice-speak-g.test.ts` now check the narrower rule: the mic is never asked for in onCreate (at app start), and only one place asks for it, the "Hey CRM" start.

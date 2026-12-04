@@ -5,11 +5,12 @@ import { useLocation, useNavigate } from 'react-router-dom';
 import { DIDNT_CATCH, chooseSttEngine, effectiveSilenceSeconds, isFragment, type SttEngine, type SttSetting } from '../../../shared/voiceCapture.ts';
 import { LANG_NAMES, cardSpoken, confirmPrompt, confirmWord, speakable, type VoiceLang } from '../../../shared/voiceText.ts';
 import { converseStream } from '../lib/aiStream.ts';
-import { ApiError, JOB_ACTIVE, api, type AiCardView, type JobView, type MyCommand } from '../lib/api.ts';
+import { ApiError, JOB_ACTIVE, api, liveUpdates, type AiCardView, type JobView, type MyCommand } from '../lib/api.ts';
 import { SUGGEST, answerLang, modelLabel, roleGroup } from '../lib/assistantLogic.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { appVoiceOk, inAndroidApp } from '../lib/device.ts';
-import { VoiceError, beep, listenBrowser, phoneBrowser, recordClip, releaseMic, setAssistantBusy, speak, stopSpeaking, unlockSpeech, voiceSupport, type Listening } from '../lib/voice.ts';
+import { VoiceError, beep, isSpeaking, listenBrowser, onSpeakingChange, phoneBrowser, recordClip, releaseMic, setAssistantBusy, speak, stopSpeaking, unlockSpeech, voiceSupport, type Listening } from '../lib/voice.ts';
+import { startWake, wakeAllowedByConfig, wakeSupported, type WakeHandle, type WakeState } from '../lib/wake.ts';
 import { RichText, plainText } from './RichText.tsx';
 import { Badge, IconButton, Progress, Skyline, Switch, cx } from './ui.tsx';
 
@@ -39,6 +40,8 @@ interface VoiceConfig {
   speak_names: boolean; silence_seconds: number; max_clip_seconds: number; continuous_idle_seconds: number; gemini_ready: boolean;
   /** The Command Center's master switch for changes (Release G); missing on an older server. */
   writes_enabled?: boolean;
+  /** App 1.5: may people switch on "Hey CRM" on their own device; missing on an older server (then it is allowed). */
+  wake_word?: boolean;
 }
 /** Choices kept on this device only. `null` means "use the admin's default" (for the language: Auto). */
 interface Prefs { mode: Mode | null; muted: boolean | null; lang: VoiceLang | null; engine: Engine | null }
@@ -47,6 +50,9 @@ interface Prefs { mode: Mode | null; muted: boolean | null; lang: VoiceLang | nu
 const SPEAK_MAX = 700;
 
 const stored = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
+/** "Hey CRM" on this device: '1' on, '0' off, nothing yet = never switched on (off). */
+const WAKE_KEY = 'archstone.wake';
+const WAKE_INTRO = 'While this is on and the CRM is open on screen, the microphone listens for “Hey CRM”. Nothing is sent to the AI until you say it.';
 const keep = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* Private mode: the choice lasts this visit. */ } };
 const readPrefs = (): Prefs => {
   const mode = stored('ai-voice-mode');
@@ -740,6 +746,89 @@ export function Assistant() {
     return () => clearInterval(t);
   }, [shown]);
 
+  // ---------- "Hey CRM" (app 1.5) ----------
+  // Opt-in per device, foreground only. The listener runs only while nothing else uses the mic or speaks, and stops
+  // (and waits for the mic to be free) before the assistant opens the mic itself.
+  const [wakeOn, setWakeOn] = useState(() => stored(WAKE_KEY) === '1');
+  const [wakeState, setWakeState] = useState<WakeState>('off');
+  const [wakeRun, bumpWake] = useReducer((n: number) => n + 1, 0);
+  const canWake = useMemo(() => wakeSupported(), []);
+  const wakeHandle = useRef<WakeHandle | null>(null);
+  const wakeEnded = useRef<Promise<void>>(Promise.resolve());
+  const wakeHeard = useRef<(rest: string) => void>(() => undefined);
+  /** The next start may show the app's mic prompt: set only by the person's tap on the switch. */
+  const wakeAsk = useRef(false);
+  /** The mic is blocked, or the phone cannot listen in this language: no new tries (and no repeated notice) until the switch is tapped again. */
+  const [wakeStuck, setWakeStuck] = useState<'blocked' | 'unsupported' | null>(null);
+  /** Something is being read aloud (spoken alerts too): the wake listener pauses meanwhile. */
+  const [speakingNow, setSpeakingNow] = useState(() => isSpeaking());
+  useEffect(() => onSpeakingChange(setSpeakingNow), []);
+  /** Stops the wake listener; the promise settles once it has let go of the mic. */
+  const stopWake = () => {
+    const h = wakeHandle.current;
+    wakeHandle.current = null;
+    if (h) wakeEnded.current = h.stop();
+    return wakeEnded.current;
+  };
+  const vWake = voiceNow();
+  const wakeAllowed = Boolean(can('ai.use') && aiEnabled && wakeAllowedByConfig(vWake.c) && vWake.on && canWake);
+  // The mic is free: no voice turn, no answer being worked on or read, and no card waiting for a spoken yes or no.
+  // A push-to-talk session that has finished its turn counts as free.
+  const micFree = !busy && reading === null && !speakingNow && !awaiting.current
+    && (!session || ((phase === 'idle' || phase === 'failed') && vWake.mode === 'push'));
+  const wakeWanted = wakeOn && wakeAllowed && micFree && !wakeStuck;
+  const wakeLang = vWake.lang;
+  useEffect(() => {
+    if (!wakeWanted) { setWakeState(wakeStuck ?? 'off'); return; }
+    // Reports from a listener that was already replaced are ignored, so a late "off" never hides the pill of a live one.
+    let live = true;
+    const ask = wakeAsk.current;
+    wakeAsk.current = false;
+    const h = startWake({
+      lang: wakeLang,
+      ask,
+      onWake: (rest) => wakeHeard.current(rest),
+      onState: (st) => {
+        if (!live) return;
+        if (st === 'blocked' || st === 'unsupported') setWakeStuck(st);
+        setWakeState(st);
+      },
+    });
+    wakeHandle.current = h;
+    return () => { live = false; if (wakeHandle.current === h) void stopWake(); else void h.stop(); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wakeWanted, wakeLang, wakeRun]);
+  useEffect(() => () => { void stopWake(); }, []);
+  // A new language may work where the old one did not.
+  useEffect(() => { setWakeStuck((x) => (x === 'unsupported' ? null : x)); }, [wakeLang]);
+  // The admin may switch the wake word (or voice) off at any time: while it is on here, the settings are checked again
+  // when they change, when the page comes back on screen, and every minute, so a running listener stops.
+  const wakeChecking = wakeOn && wakeAllowed;
+  useEffect(() => {
+    if (!wakeChecking) return;
+    const onChange = (e: Event) => { if ((e as CustomEvent).detail === 'ai_voice') void loadVoice(); };
+    const onShow = () => { if (!document.hidden) void loadVoice(); };
+    const t = setInterval(onShow, 60000);
+    liveUpdates.addEventListener('change', onChange);
+    document.addEventListener('visibilitychange', onShow);
+    return () => {
+      clearInterval(t);
+      liveUpdates.removeEventListener('change', onChange);
+      document.removeEventListener('visibilitychange', onShow);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [wakeChecking]);
+  // Said once when it happens, not again on every retry.
+  useEffect(() => {
+    if (wakeStuck === 'blocked') {
+      setNotice(inAndroidApp()
+        ? "The microphone is not allowed, so “Hey CRM” cannot listen. Switch “Hey CRM” off and on to be asked again, or allow it in your phone's Settings → Apps → Archstone Connect → Permissions."
+        : "The microphone is blocked, so “Hey CRM” cannot listen. Allow it in the browser's site settings, then switch “Hey CRM” off and on.");
+    } else if (wakeStuck === 'unsupported') {
+      setNotice('“Hey CRM” cannot listen in this language on this device. Pick another voice language, or switch “Hey CRM” off.');
+    }
+  }, [wakeStuck]);
+
   if (!can('ai.use')) return null;
 
   /** Reads one answer aloud outside a voice session (typed question or replay). Stop, Esc or the orb interrupt it. */
@@ -755,8 +844,9 @@ export function Assistant() {
     stop = speak(said, {
       lang, rate: v.c?.rate ?? 1, voiceHint: v.c?.voice_hint || undefined,
       onError: (e) => {
-        const noVoice = e instanceof VoiceError && e.code === 'no-voice';
-        setNotice(noVoice ? `No ${LANG_NAMES[lang]} voice on this device; answers are shown as text.` : 'The answer could not be read aloud; it is shown as text.');
+        // Missing voice or speech that never started: the device's own reason, which says what to do.
+        const known = e instanceof VoiceError && (e.code === 'no-voice' || e.code === 'no-start');
+        setNotice(known ? `${e.message} The answer is shown as text.` : 'The answer could not be read aloud; it is shown as text.');
       },
       onEnd: () => {
         if (readStop.current === stop || readStop.current === null) { readStop.current = null; setReading((r) => (r === index ? null : r)); }
@@ -1046,11 +1136,11 @@ export function Assistant() {
       lang: speakLang, rate: v.c?.rate ?? 1, voiceHint: v.c?.voice_hint || undefined,
       onError: (e) => {
         // Only a missing voice (or no speech on this device at all) gets the "no voice" notice, once a session; any other failure is said as it is.
-        const noVoice = e instanceof VoiceError && e.code === 'no-voice';
+        const noVoice = e instanceof VoiceError && (e.code === 'no-voice' || e.code === 'no-start');
         if (!noVoice) setNotice('The answer could not be read aloud; it is shown as text.');
         else if (!noVoiceShown.current) {
           noVoiceShown.current = true;
-          setNotice(`No ${LANG_NAMES[speakLang]} voice on this device; answers are shown as text.`);
+          setNotice(`${e.message} Answers are shown as text.`);
         }
       },
       onEnd: () => {
@@ -1220,6 +1310,9 @@ export function Assistant() {
     setStatus('Getting the mic ready…');
     setHeard('');
     setLevel(0);
+    // "Hey CRM" lets go of the mic first, so the two never hold it together.
+    await stopWake();
+    if (!alive(s) || tapped()) return;
     let words: string | null = null;
     try {
       if (v.engine === 'gemini') {
@@ -1287,6 +1380,15 @@ export function Assistant() {
     if (forCard) { idleSince.current = Date.now(); void answerCard(s, question); return; }
     // An unclear, empty or one-short-word transcript ("A") is never sent as a question.
     if (!heardWords(question) || isFragment(question)) { notCaught(s); return; }
+    await spokenQuestion(s, question);
+  };
+
+  /** A spoken question (from the mic, or said right after "Hey CRM"): asked, shown, and its answer read aloud. */
+  const spokenQuestion = async (s: number, question: string): Promise<void> => {
+    if (!alive(s)) return;
+    const v = voiceNow();
+    const c = v.c;
+    if (!c) return;
     misses.current = 0;
     idleSince.current = Date.now();
     setPhase('processing');
@@ -1312,8 +1414,11 @@ export function Assistant() {
     sayThen(s, spoken, () => afterReply(s), lang);
   };
 
-  /** Starts a voice session. Called from a tap: speech is unlocked before anything is awaited. */
-  const startVoice = async () => {
+  /**
+   * Starts a voice session. Called from a tap: speech is unlocked before anything is awaited.
+   * `question`: words said right after "Hey CRM"; they are asked at once instead of listening.
+   */
+  const startVoice = async (opts: { question?: string } = {}) => {
     unlockSpeech();
     stopReading();
     if (inSession.current) return;
@@ -1341,6 +1446,11 @@ export function Assistant() {
     inSession.current = true;
     setSession(true);
     idleSince.current = Date.now();
+    if (opts.question) {
+      setHeard(opts.question);
+      void spokenQuestion(s, opts.question);
+      return;
+    }
     if (c.welcome_message && !linesNow.current.length) {
       setLines([{ role: 'assistant', text: c.welcome_message }]);
       setPhase('speaking');
@@ -1351,6 +1461,45 @@ export function Assistant() {
     void listenTurn(s);
   };
   startRef.current = () => void startVoice();
+
+  /**
+   * "Hey CRM" was heard. The wake listener lets go of the mic first; then the assistant opens and either asks what was
+   * said after the phrase (2 words or more) or listens once for the question, like a tap on the mic.
+   */
+  const onWake = async (rest: string) => {
+    await stopWake();
+    const words = rest.trim();
+    const ready = words.split(/\s+/).filter(Boolean).length >= 2 && heardWords(words) && !isFragment(words);
+    try {
+      if (inSession.current) {
+        // A finished push-to-talk turn: the same session carries on.
+        if (!shownNow.current && !pageMode) setOpen(true);
+        const s = sid.current;
+        setNotice('');
+        idleSince.current = Date.now();
+        if (ready) { beep(); setHeard(words); setPhase('processing'); await spokenQuestion(s, words); }
+        else void listenTurn(s);
+        return;
+      }
+      // The soft "speak now" tone plays when the mic opens; with a question already said, it plays now instead.
+      if (ready) beep();
+      await startVoice(ready ? { question: words } : {});
+    } finally {
+      bumpWake(); // Listens again if nothing took the mic (for example, voice could not start).
+    }
+  };
+  wakeHeard.current = (rest) => void onWake(rest);
+  /** The "Hey CRM" switch. The first time it is switched on, one line says what it does. */
+  const toggleWake = (on: boolean) => {
+    const first = on && stored(WAKE_KEY) === null;
+    keep(WAKE_KEY, on ? '1' : '0');
+    // A tap is the only time the app may show the mic prompt, and it clears an earlier "blocked".
+    wakeAsk.current = on;
+    setWakeStuck(null);
+    setWakeOn(on);
+    if (first) setNotice(`${WAKE_INTRO} ${inAndroidApp() ? "The phone's speech service hears it." : "Your browser's speech service hears it."}`);
+    if (!on) void stopWake();
+  };
 
   const orbTap = () => {
     const s = sid.current;
@@ -1489,6 +1638,13 @@ export function Assistant() {
             </button>
           )}
           <div className="flex-1" />
+          {wakeAllowed && (
+            <label className="flex items-center text-[12.5px] text-body" title="Say “Hey CRM” to ask, while the CRM is open on screen. Only on this device.">
+              {wakeOn && wakeState === 'listening' && <span className="mr-1 size-2 rounded-full bg-ok animate-pulse motion-reduce:animate-none" aria-hidden />}
+              <span className="pr-0.5">Hey CRM</span>
+              <Switch label="Hey CRM wake word" checked={wakeOn} onChange={toggleWake} />
+            </label>
+          )}
           {support.tts && (
             <label className="flex items-center text-[12.5px] text-body">
               <span className="pr-0.5">Read answers aloud</span>
@@ -1713,6 +1869,20 @@ export function Assistant() {
               className="assistant-mic press fixed right-[4.75rem] bottom-5 z-30 hidden size-12 items-center justify-center rounded-full border border-line bg-surface text-brand-ink shadow-lg hover:-translate-y-0.5 lg:flex">
               <Mic size={20} />
             </button>
+          )}
+          {wakeOn && wakeAllowed && (wakeState === 'listening' || wakeState === 'blocked') && (
+            <div role="status" aria-live="polite"
+              className="fixed bottom-[calc(var(--tabbar-h)+0.9rem)] left-4 z-30 flex max-w-[calc(100vw-6.5rem)] items-center gap-2 rounded-full border border-line bg-surface/95 py-1 pr-1 pl-3 text-[12.5px] font-semibold text-ink shadow-lg backdrop-blur lg:right-[8.5rem] lg:bottom-6 lg:left-auto">
+              <span className="relative flex size-2.5 shrink-0" aria-hidden>
+                {wakeState === 'listening' && <span className="absolute inline-flex size-full rounded-full bg-ok opacity-60 animate-ping motion-reduce:animate-none" />}
+                <span className={cx('relative inline-flex size-2.5 rounded-full', wakeState === 'listening' ? 'bg-ok' : 'bg-warn')} />
+              </span>
+              <span className="truncate">{wakeState === 'listening' ? 'Listening for “Hey CRM”' : 'Microphone blocked: “Hey CRM” cannot listen'}</span>
+              <button type="button" aria-label="Turn off “Hey CRM”" title="Turn off “Hey CRM”" onClick={() => toggleWake(false)}
+                className="flex size-8 shrink-0 items-center justify-center rounded-full text-muted hover:bg-surface-2 hover:text-ink">
+                <X size={14} />
+              </button>
+            </div>
           )}
           {phoneMic && (
             <button aria-label="Ask the assistant by voice" onClick={() => void startVoice()}
