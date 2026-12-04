@@ -136,6 +136,7 @@ describe('speakable: lead ids', () => {
   });
   test('a bare #id is read as "lead id", never "hash"', () => {
     assert.equal(speakable('Open #88 next.', en), 'Open lead 88 next.');
+    assert.equal(speakable('Flat #304 is free.', en), 'Flat 304 is free.', 'not a lead');
     assert.doesNotMatch(speakable('Open #88 next.', en), /#/);
   });
   test('several ids in one bracket are removed', () => {
@@ -212,11 +213,13 @@ describe('speakable: length and the details line', () => {
     + 'Two of them need a cab booked before noon. '
     + 'Priya should confirm the last visit by evening.';
 
-  test('default limit is 400 characters', () => {
-    const para = Array.from({ length: 20 }, (_, i) => `This is sentence ${i + 1}.`).join(' ');
+  // Release G: the default limit went from 400 to 700 characters, so a whole short answer is read.
+  test('default limit is 700 characters', () => {
+    const para = Array.from({ length: 40 }, (_, i) => `This is sentence ${i + 1}.`).join(' ');
     const out = speakable(para, en);
     const body = out.replace(` ${DETAILS_ON_SCREEN.en}`, '');
-    assert.ok(body.length <= 400);
+    assert.ok(body.length <= 700);
+    assert.ok(body.length > 400, 'more than the old 400');
     assert.ok(out.endsWith(DETAILS_ON_SCREEN.en));
   });
   test('cuts at a sentence end within maxChars', () => {

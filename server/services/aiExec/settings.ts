@@ -23,7 +23,7 @@ export const execSettingsSchema = z.object({
   /** Try the other AI when the main one is down or refuses the key. */
   fallback: z.boolean(),
   claude_model: z.string().regex(/^[\w.-]*$/).max(60),
-  /** A cheaper Claude model for short look-ups. Empty: always the main model. */
+  /** Release G: a faster Claude model that answers every question except "why / plan / compare" ones. Empty: always the main model. */
   fast_model: z.string().regex(/^[\w.-]*$/).max(60),
   effort: z.enum(EFFORTS),
   instructions: z.string().max(4000),
@@ -84,10 +84,11 @@ export const DEFAULT_EXEC: ExecSettings = {
   provider: 'auto',
   fallback: true,
   claude_model: '',
-  fast_model: '',
-  effort: 'medium',
+  // Release G: fast by default. Saved Command Center values still win (execSettings), so a live system changes only there.
+  fast_model: 'claude-sonnet-5-5',
+  effort: 'low',
   instructions: '',
-  max_tool_calls: 8,
+  max_tool_calls: 5,
   max_output_tokens: 4096,
   daily_budget_usd: 0,
   monthly_budget_usd: 0,
@@ -179,7 +180,8 @@ export const voiceSettingsSchema = z.object({
   welcome_message: z.string().trim().max(200),
   /** Speaking style added to spoken questions. */
   personality: z.string().trim().max(500),
-  stt_engine: z.enum(['gemini', 'browser']),
+  /** Release G: 'auto' = browser speech for English and Hindi where the browser has it, Gemini otherwise (shared/voiceCapture.ts). */
+  stt_engine: z.enum(['auto', 'gemini', 'browser']),
   languages: voiceLangs,
   default_language: z.enum(VOICE_LANGS),
   mode: z.enum(['push', 'continuous']),
@@ -198,7 +200,7 @@ export const DEFAULT_VOICE: VoiceSettings = {
   assistant_name: 'Archstone Assistant',
   welcome_message: '',
   personality: '',
-  stt_engine: 'gemini',
+  stt_engine: 'auto',
   languages: ['en', 'hi', 'mr'],
   default_language: 'en',
   mode: 'push',
@@ -206,7 +208,8 @@ export const DEFAULT_VOICE: VoiceSettings = {
   rate: 1,
   voice_hint: '',
   speak_names: true,
-  silence_seconds: 1.5,
+  // Release G: the device never uses less than 2.0 s (shared/voiceCapture.ts effectiveSilenceSeconds).
+  silence_seconds: 2.5,
   max_clip_seconds: 30,
   continuous_idle_seconds: 60,
 };

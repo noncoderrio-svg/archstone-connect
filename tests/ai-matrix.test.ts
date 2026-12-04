@@ -547,8 +547,9 @@ describe('16. Ambiguous instructions', () => {
     assert.ok(r2.data.action, JSON.stringify(r2.data));
     assert.match(r2.data.action.summary, new RegExp(`Rahul Sharma \\(#${first}\\)`), 'the card names the exact lead and id');
     const sys = orchestrator.SYSTEM_PROMPT;
-    assert.match(sys, /Ask which lead or person is meant when unsure/);
-    assert.match(sys, /If a question is unclear, ask one short question back instead of guessing\./);
+    // Release G: questions use the closest name match instead of asking back; a change still asks when the lead is unclear.
+    assert.match(sys, /if it is not clear which lead or person a change is for, ask/);
+    assert.match(sys, /use the closest match the look-up returned and say which one you used/);
   });
 });
 

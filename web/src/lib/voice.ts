@@ -3,6 +3,7 @@
 // microphone, timers and audio context when it ends.
 import { LANG_NAMES, LANG_TAGS, sentenceChunks, type VoiceLang } from '../../../shared/voiceText.ts';
 import { appVoiceOk, inAndroidApp } from './device.ts';
+import { createSpeechGate } from '../../../shared/voiceCapture.ts';
 
 export interface VoiceSupport { mic: boolean; recorder: boolean; browserStt: boolean; tts: boolean; reason: string | null }
 
@@ -22,6 +23,7 @@ interface Recognition {
   onresult: ((e: { resultIndex: number; results: RecognitionResultList }) => void) | null;
   onerror: ((e: { error: string }) => void) | null;
   onend: (() => void) | null;
+  onaudiostart?: (() => void) | null;
   start(): void; stop(): void; abort(): void;
 }
 type RecognitionCtor = new () => Recognition;
@@ -241,9 +243,75 @@ function micError(e: unknown): VoiceError {
   return new VoiceError('unsupported', 'The microphone could not be started.');
 }
 
+// ---------- One microphone stream for a voice session ----------
+// Release G: opening the mic takes from a few hundred ms to over a second. Inside one voice session the stream stays
+// open between questions, so the 2nd question starts at once. It is closed when the session ends (releaseMic), and in
+// any case after a minute unused, so the browser's mic indicator never stays on for long.
+let warm: MediaStream | null = null;
+let micGen = 0; // Bumped by releaseMic: a mic that finishes opening after a release is never kept.
+let warmTimer: ReturnType<typeof setTimeout> | null = null;
+const WARM_IDLE_MS = 60_000;
+const live = (s: MediaStream | null) => Boolean(s && s.getAudioTracks().some((t) => t.readyState === 'live'));
+const stopTracks = (s: MediaStream | null) => { try { s?.getTracks().forEach((t) => t.stop()); } catch { /* Already stopped. */ } };
+const MIC_OPTIONS: MediaStreamConstraints = { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } };
+
+async function openMic(keep: boolean): Promise<MediaStream> {
+  if (warmTimer) { clearTimeout(warmTimer); warmTimer = null; }
+  if (keep && live(warm)) return warm!;
+  if (warm && !live(warm)) { stopTracks(warm); warm = null; }
+  const gen = micGen;
+  const stream = await navigator.mediaDevices.getUserMedia(MIC_OPTIONS);
+  // Stop, a closed panel or a hidden tab while the mic was opening: the caller gets a stream it alone must stop.
+  if (keep && gen === micGen) { if (warm && warm !== stream) stopTracks(warm); warm = stream; }
+  return stream;
+}
+/** Gives the microphone back (the browser's mic indicator goes off). Safe to call at any time. */
+export function releaseMic(): void {
+  micGen++;
+  if (warmTimer) { clearTimeout(warmTimer); warmTimer = null; }
+  stopTracks(warm);
+  warm = null;
+}
+/** Phone and tablet browsers: a live mic puts the device in call mode (quiet or earpiece speech), so it is not kept. */
+export function phoneBrowser(): boolean {
+  if (typeof navigator === 'undefined') return false;
+  const ua = navigator.userAgent ?? '';
+  return /Android|iPhone|iPad|iPod|Mobile/i.test(ua) || (/Macintosh/.test(ua) && (navigator.maxTouchPoints ?? 0) > 1);
+}
+const releaseMicLater = () => {
+  if (warmTimer) clearTimeout(warmTimer);
+  warmTimer = setTimeout(releaseMic, WARM_IDLE_MS);
+};
+
+/** A short soft tone: "speak now". Played only after the mic is really recording. */
+export function beep(): void {
+  if (!hasWindow()) return;
+  const Ctx = (window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext);
+  if (!Ctx) return;
+  try {
+    const ctx = new Ctx();
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = 880;
+    const t = ctx.currentTime;
+    gain.gain.setValueAtTime(0.0001, t);
+    gain.gain.exponentialRampToValueAtTime(0.06, t + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.14);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.16);
+    osc.onended = () => { void ctx.close().catch(() => undefined); };
+  } catch { /* No sound is fine. */ }
+}
+
+/**
+ * Records one spoken question. `onReady` runs once the recorder has really started: only then may the screen say
+ * "speak now" (Release G: words said before that were lost). `keepStream` keeps the mic open for the next question.
+ */
 export function recordClip(o: {
   maxSeconds: number; silenceSeconds: number; noSpeechSeconds?: number;
-  onLevel?: (level: number) => void; onSpeech?: () => void;
+  onLevel?: (level: number) => void; onSpeech?: () => void; onReady?: () => void; keepStream?: boolean;
 }): Listening<Blob | null> {
   let resolveDone!: (v: Blob | null) => void;
   let rejectDone!: (e: unknown) => void;
@@ -259,20 +327,23 @@ export function recordClip(o: {
   const parts: Blob[] = [];
   let finishAs: 'blob' | 'null' = 'blob';
   let stopRequested = false; // recorder.stop() was called; onstop will bring the last part.
+  let cancelled = false;
 
-  const cleanup = () => {
+  /** `keep`: the clip ended normally, so a session's mic may stay warm. A cancel or an error always gives it back. */
+  const cleanup = (keep: boolean) => {
     if (frame) cancelAnimationFrame(frame);
     frame = 0;
     if (maxTimer) clearTimeout(maxTimer);
     maxTimer = null;
-    stream?.getTracks().forEach((t) => t.stop());
+    if (stream && stream === warm) { if (keep && o.keepStream) releaseMicLater(); else releaseMic(); }
+    else stopTracks(stream);
     if (audio && audio.state !== 'closed') void audio.close().catch(() => undefined);
     audio = null;
   };
   const settle = (value: Blob | null, error?: unknown) => {
     if (settled) return;
     settled = true;
-    cleanup();
+    cleanup(!error && !cancelled);
     if (error) rejectDone(error);
     else resolveDone(value);
   };
@@ -298,12 +369,13 @@ export function recordClip(o: {
     const type = recorderType();
     if (type === null) throw new VoiceError('unsupported', 'This browser cannot record audio.');
     try {
-      stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      stream = await openMic(Boolean(o.keepStream));
     } catch (e) {
       throw micError(e);
     }
-    if (settled) { stream.getTracks().forEach((t) => t.stop()); return; }
-    if (wanted === 'null') { settle(null); return; }
+    // Ended (Stop, close, hidden tab) while the mic was opening: the mic goes off now, never kept warm.
+    if (settled) { if (stream === warm) releaseMic(); else stopTracks(stream); return; }
+    if (wanted === 'null') { cancelled = true; settle(null); return; }
 
     recorder = type ? new MediaRecorder(stream, { mimeType: type }) : new MediaRecorder(stream);
     recorder.ondataavailable = (e) => { if (e.data && e.data.size > 0) parts.push(e.data); };
@@ -312,8 +384,13 @@ export function recordClip(o: {
       settle(finishAs === 'blob' ? blob : null);
     };
     recorder.onerror = () => settle(null, new VoiceError('no-mic', 'The recording stopped unexpectedly. Please try again.'));
+    let ready = false;
+    const markReady = () => { if (!ready && !settled) { ready = true; o.onReady?.(); } };
+    recorder.onstart = markReady;
     recorder.start(250);
     if (wanted) { finish(wanted); return; }
+    // A browser that fires no start event: the mic is already live (getUserMedia resolved), so a short wait is enough.
+    setTimeout(markReady, 600);
 
     maxTimer = setTimeout(() => finish('blob'), Math.max(1, o.maxSeconds) * 1000);
 
@@ -328,19 +405,10 @@ export function recordClip(o: {
       analyser.fftSize = 1024;
       source.connect(analyser);
       const data = new Float32Array(analyser.fftSize);
-      const startedAt = performance.now();
-      const noSpeechMs = Math.max(1, o.noSpeechSeconds ?? 8) * 1000;
-      const silenceMs = Math.max(0.3, o.silenceSeconds) * 1000;
-      let heard = false;
-      let loudFrames = 0;
-      let quietSince = 0;
+      // Release G: the room level is measured once at the start and can no longer creep up into speech; speech must
+      // last about 250 ms to count; the clip ends only after the full silence (at least 2 s) that follows speech.
+      const gate = createSpeechGate({ silenceSeconds: o.silenceSeconds, noSpeechSeconds: o.noSpeechSeconds ?? 8 });
       let lastLevelAt = 0;
-      // Background level of the room. The first moments are used to measure it (quietest frame, in
-      // case the person starts at once); after that it falls quickly and rises slowly, so a noisy room
-      // is not taken for speech and a pause still counts as quiet.
-      const calibrateMs = 400;
-      let noise = 0;
-      let measured = false;
       const tick = (now: number) => {
         frame = 0;
         if (settled || !audio || stopRequested) return; // Stopping: onstop ends the clip.
@@ -350,24 +418,10 @@ export function recordClip(o: {
         const rms = Math.sqrt(sum / data.length);
         const level = Math.min(1, rms * 6);
         if (now - lastLevelAt >= 50) { lastLevelAt = now; o.onLevel?.(level); }
-        if (now - startedAt < calibrateMs) {
-          noise = measured ? Math.min(noise, rms) : rms;
-          measured = true;
-        } else {
-          const threshold = Math.max(0.02, noise * 2.5);
-          if (rms > threshold) {
-            loudFrames++;
-            quietSince = 0;
-            noise += (rms - noise) * 0.0005; // Very slow, so a room that gets louder is learnt but speech is not.
-            if (!heard && loudFrames >= 4) { heard = true; o.onSpeech?.(); }
-          } else {
-            loudFrames = 0;
-            noise += (rms - noise) * (rms < noise ? 0.3 : 0.05);
-            if (heard && !quietSince) quietSince = now;
-          }
-        }
-        if (heard && quietSince && now - quietSince >= silenceMs) { finish('blob'); return; }
-        if (!heard && now - startedAt >= noSpeechMs) { finish('null'); return; }
+        const ev = gate.push(rms, now);
+        if (ev === 'speech_start') o.onSpeech?.();
+        if (ev === 'end') { finish('blob'); return; }
+        if (ev === 'no_speech') { finish('null'); return; }
         frame = requestAnimationFrame(tick);
       };
       frame = requestAnimationFrame(tick);
@@ -383,7 +437,7 @@ export function recordClip(o: {
 
   return {
     stop: () => finish('blob'),
-    cancel: () => { if (!recorder) { wanted = 'null'; settle(null); } else finish('null'); },
+    cancel: () => { cancelled = true; if (!recorder) { wanted = 'null'; settle(null); } else finish('null'); },
     done,
   };
 }
@@ -392,7 +446,13 @@ export function recordClip(o: {
  * `finalOnly` (answering a change card): only words the browser marked final, from a clean end, count. Half-heard
  * interim words, or anything left when recognition ends with an error, give null, so they can never be a Yes.
  */
-export function listenBrowser(o: { lang: VoiceLang; onInterim?: (text: string) => void; finalOnly?: boolean }): Listening<string | null> {
+export function listenBrowser(o: {
+  lang: VoiceLang; onInterim?: (text: string) => void; finalOnly?: boolean;
+  /** Runs when the browser really starts hearing; only then may the screen say "speak now". */
+  onStart?: () => void;
+  /** Questions only (not a card's yes or no): keep listening through short pauses and end after this much quiet. */
+  silenceSeconds?: number; noSpeechSeconds?: number;
+}): Listening<string | null> {
   let resolveDone!: (v: string | null) => void;
   let rejectDone!: (e: unknown) => void;
   const done = new Promise<string | null>((res, rej) => { resolveDone = res; rejectDone = rej; });
@@ -401,16 +461,20 @@ export function listenBrowser(o: { lang: VoiceLang; onInterim?: (text: string) =
   let finalText = '';
   let interimText = '';
   let recognition: Recognition | null = null;
+  let quietTimer: ReturnType<typeof setTimeout> | null = null;
+  const clearQuiet = () => { if (quietTimer) clearTimeout(quietTimer); quietTimer = null; };
 
   const settle = (value: string | null, error?: unknown) => {
     if (settled) return;
     settled = true;
-    if (recognition) { recognition.onresult = null; recognition.onerror = null; recognition.onend = null; }
+    clearQuiet();
+    if (recognition) { recognition.onresult = null; recognition.onerror = null; recognition.onend = null; recognition.onaudiostart = null; }
     if (error) rejectDone(error);
     else resolveDone(value);
   };
   const result = () => {
-    const text = (o.finalOnly ? finalText : finalText || interimText).replace(/\s+/g, ' ').trim();
+    // A question keeps the unfinished tail too ("show my" + "follow-ups today"); a card's yes or no never does.
+    const text = (o.finalOnly ? finalText : `${finalText} ${interimText}`).replace(/\s+/g, ' ').trim();
     return text ? text : null;
   };
 
@@ -423,8 +487,26 @@ export function listenBrowser(o: { lang: VoiceLang; onInterim?: (text: string) =
     recognition = new Ctor();
     recognition.lang = LANG_TAGS[o.lang];
     recognition.interimResults = true;
-    recognition.continuous = false;
+    // Release G: a question may have pauses. Desktop browsers keep listening (continuous) and we end after the saved
+    // silence; Android Chrome repeats words in continuous mode, so there the browser ends the utterance itself.
+    const android = /Android/i.test(typeof navigator !== 'undefined' ? navigator.userAgent ?? '' : '');
+    const ownEnd = !o.finalOnly && !android && o.silenceSeconds !== undefined;
+    recognition.continuous = ownEnd;
     recognition.maxAlternatives = 1;
+    const quietMs = Math.max(2, o.silenceSeconds ?? 2) * 1000;
+    const waitQuiet = (ms: number) => {
+      if (!ownEnd) return;
+      clearQuiet();
+      quietTimer = setTimeout(() => { try { recognition?.stop(); } catch { settle(result()); } }, ms);
+    };
+    let started = false;
+    const begin = () => {
+      if (started || settled) return;
+      started = true;
+      o.onStart?.();
+      waitQuiet(Math.max(3, o.noSpeechSeconds ?? 8) * 1000);
+    };
+    recognition.onaudiostart = begin;
     recognition.onresult = (e) => {
       let interim = '';
       let final = '';
@@ -435,8 +517,8 @@ export function listenBrowser(o: { lang: VoiceLang; onInterim?: (text: string) =
       }
       finalText = final.trim();
       interimText = interim.trim();
-      const live = `${finalText} ${interimText}`.trim();
-      if (live) o.onInterim?.(live);
+      const heardNow = `${finalText} ${interimText}`.trim();
+      if (heardNow) { begin(); o.onInterim?.(heardNow); waitQuiet(quietMs); }
     };
     recognition.onerror = (e) => {
       switch (e.error) {
@@ -464,6 +546,8 @@ export function listenBrowser(o: { lang: VoiceLang; onInterim?: (text: string) =
     };
     recognition.onend = () => settle(cancelled ? null : result());
     recognition.start();
+    // A browser without the audiostart event: say "speak now" a moment after the start instead.
+    setTimeout(begin, 1200);
   } catch {
     queueMicrotask(() => settle(null, new VoiceError('unsupported', 'Speech recognition could not be started.')));
   }

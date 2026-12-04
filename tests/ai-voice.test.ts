@@ -324,7 +324,9 @@ test('anyone with the assistant reads the voice config; only an admin changes th
   assert.equal(cfg.status, 200);
   assert.equal(cfg.data.assistant_name, 'Archstone Assistant');
   assert.deepEqual(cfg.data.languages, ['en', 'hi', 'mr']);
-  assert.equal(cfg.data.stt_engine, 'gemini');
+  // Release G: 'auto' is the new default engine, and the panel learns whether changes are switched on.
+  assert.equal(cfg.data.stt_engine, 'auto');
+  assert.equal(cfg.data.writes_enabled, false);
   assert.equal(cfg.data.gemini_ready, true);
   assert.equal(JSON.stringify(cfg.data).includes('test-gemini-key'), false);
   assert.equal((await h.call('GET', '/api/ai/voice/config', 'muted')).status, 403);
@@ -375,7 +377,8 @@ test('a spoken question asks for a short spoken answer in the chosen language; t
   assert.equal(seen[0].system, orchestrator.SYSTEM_PROMPT);
   const turn = seen[0].turns[0];
   assert.ok(turn.role === 'user');
-  assert.match(turn.text, /Spoken question\. Reply in Hindi\. Begin with one or two short sentences/);
+  // Release G: the spoken answer is 1 to 4 sentences with names (was: one or two opening sentences without ids or names).
+  assert.match(turn.text, /Spoken question\. Reply in Hindi\. Answer in 1 to 4 short sentences that read well aloud: say the names/);
   assert.match(turn.text, /Speaking style: Warm and brief call me on \(number hidden\) now\]/);
   assert.ok(!turn.text.includes('9876543210'));
   // What the person sees is their own words only.

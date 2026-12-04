@@ -1,7 +1,7 @@
 // The AI executive's API: ask a question, read past conversations, confirm or cancel change cards, and the admin's
 // AI Command Center (with approvals of high-risk changes).
 import express, { Router } from 'express';
-import { z } from 'zod';
+import { z, ZodError } from 'zod';
 import { ROLES } from '../../shared/domain.ts';
 import { VOICE_LANGS, type VoiceLang } from '../../shared/voiceText.ts';
 import { HttpError, assertCan, requirePermission } from '../auth.ts';
@@ -10,7 +10,9 @@ import { all, get } from '../db.ts';
 import { aiChoice } from '../services/aiChoice.ts';
 import { audit } from '../services/core.ts';
 import { actionCounts, approveAction, cancelAction, confirmAction, getAction, listApprovals, ownAction, rejectAction } from '../services/aiExec/actions.ts';
-import { assertBudget, budgetState, conversationView, converse, providerOrder, pruneAiHistory, recordUsage, SYSTEM_PROMPT, withConversationLock } from '../services/aiExec/orchestrator.ts';
+import {
+  assertBudget, budgetState, conversationView, converse, providerOrder, pruneAiHistory, recordUsage, SYSTEM_PROMPT, withConversationLock, type ConverseHooks,
+} from '../services/aiExec/orchestrator.ts';
 import { execSettings, execSettingsSchema, saveExecSettings, saveVoiceSettings, voiceSettings, voiceSettingsSchema } from '../services/aiExec/settings.ts';
 import { TOOLS } from '../services/aiExec/tools.ts';
 import {
@@ -88,30 +90,76 @@ let lastPrune = 0;
 /** Release E: the audit line of a spoken question ends with "; voice <lang>" (never the words). */
 const voiceTag = (b: { voice?: boolean; lang?: VoiceLang }) => (b.voice ? `; voice ${b.lang ?? voiceSettings().default_language}` : '');
 
-aiExec.post('/ai/converse', async (req, res) => {
+const converseBody = z.object({
+  conversation_id: z.number().int().positive().optional(),
+  message: z.string().trim().min(1).max(4000),
+  lead_id: z.number().int().positive().optional(),
+  voice: z.boolean().optional(),
+  lang: z.enum(VOICE_LANGS).optional(),
+});
+type ConverseBody = z.infer<typeof converseBody>;
+
+/** The checks both question routes make before anything else (permission, body, rate). Errors here are plain JSON. */
+function startQuestion(req: express.Request): ConverseBody {
   assertCan(req.user, 'ai.use');
-  const body = z.object({
-    conversation_id: z.number().int().positive().optional(),
-    message: z.string().trim().min(1).max(4000),
-    lead_id: z.number().int().positive().optional(),
-    voice: z.boolean().optional(),
-    lang: z.enum(VOICE_LANGS).optional(),
-  }).parse(req.body);
+  const body = converseBody.parse(req.body);
   assertRate(req.user.id);
   if (Date.now() - lastPrune > 3600_000) { lastPrune = Date.now(); pruneAiHistory(); }
+  return body;
+}
+
+/** Answers one question (or starts a custom command), audits it, and returns the JSON the person gets. */
+async function answerQuestion(req: express.Request, body: ConverseBody, signal: AbortSignal, hooks: ConverseHooks = {}) {
   // Release D: a message that is a custom command's phrase starts that command as a job (plain matching, no AI call).
   const match = matchCommand(req.user, body.message);
   if (match) {
     assertJobRate(req.user.id);
     const job = startJob(req.user, { commandId: match.id, message: body.message, extra: match.extra, conversationId: body.conversation_id, via: body.voice ? 'voice' : 'text' });
     audit(req, 'ai.converse', 'ai_conversation', job.conversation_id ?? '', `command #${match.id}; job #${job.id}${voiceTag(body)}`);
-    res.json({ conversation_id: job.conversation_id, text: '', tools: [], provider: 'crm', model: '', cost_usd: 0, job });
-    return;
+    return { conversation_id: job.conversation_id, text: '', tools: [], provider: 'crm', model: '', cost_usd: 0, job };
   }
-  const out = await converse(req.user, body, cancelOnClose(res));
+  const out = await converse(req.user, body, signal, hooks);
   // The question itself is not copied into the audit log: it can hold customer details.
   audit(req, 'ai.converse', 'ai_conversation', out.conversation_id, `${out.provider} ${out.model}; tools: ${out.tools.map((t) => t.name).join(', ') || 'none'}${voiceTag(body)}`);
-  res.json(out);
+  return out;
+}
+
+aiExec.post('/ai/converse', async (req, res) => {
+  const body = startQuestion(req);
+  res.json(await answerQuestion(req, body, cancelOnClose(res)));
+});
+
+/**
+ * Release G: the same question, answered as server-sent events: `step` ({label}) as each look-up starts, then exactly one
+ * `done` (the same JSON as /ai/converse) or `error` ({status, error}). Same checks, locks, limits, audit and Stop.
+ * Only the asker's own answer goes out here (no alerts).
+ */
+aiExec.post('/ai/converse/stream', async (req, res) => {
+  const body = startQuestion(req);
+  const signal = cancelOnClose(res);
+  res.status(200);
+  res.setHeader('Content-Type', 'text/event-stream; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-cache, no-transform');
+  res.setHeader('X-Accel-Buffering', 'no');
+  res.flushHeaders();
+  const send = (event: string, data: unknown) => {
+    if (res.writableEnded || res.destroyed) return;
+    res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
+  };
+  // A comment line now and then keeps proxies from closing a quiet connection.
+  const ping = setInterval(() => { if (!res.writableEnded && !res.destroyed) res.write(': ping\n\n'); }, 15_000);
+  try {
+    const out = await answerQuestion(req, body, signal, { onStep: (label) => send('step', { label }) });
+    send('done', out);
+  } catch (e) {
+    const status = e instanceof HttpError ? e.status : e instanceof ZodError ? 400 : 500;
+    const error = e instanceof HttpError ? e.message : e instanceof ZodError ? (e.issues[0]?.message ?? 'Invalid input.') : 'Something went wrong. Please try again.';
+    if (!(e instanceof HttpError) && !(e instanceof ZodError)) console.error('[ai-exec] stream failed', e);
+    send('error', { status, error });
+  } finally {
+    clearInterval(ping);
+    if (!res.writableEnded) res.end();
+  }
 });
 
 aiExec.get('/ai/conversations', (req, res) => {
@@ -201,8 +249,8 @@ const geminiReady = () => Boolean(config.gemini.key);
 
 aiExec.get('/ai/voice/config', (req, res) => {
   assertCan(req.user, 'ai.use');
-  // Nothing secret is kept in the voice settings.
-  res.json({ ...voiceSettings(), gemini_ready: geminiReady() });
+  // Nothing secret is kept in the voice settings. Release G: whether the AI may prepare changes (for the panel's header).
+  res.json({ ...voiceSettings(), gemini_ready: geminiReady(), writes_enabled: execSettings().writes_enabled });
 });
 
 aiExec.get('/ai/voice/settings', requirePermission('settings.manage'), (_req, res) => {

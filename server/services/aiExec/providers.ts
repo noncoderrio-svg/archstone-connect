@@ -35,6 +35,10 @@ export interface ModelRequest {
   model: string;
   effort: 'low' | 'medium' | 'high';
   maxTokens: number;
+  /** Release G: 'none' turns the tools off for this call, so the AI must answer in words (the forced final answer). */
+  toolChoice?: 'auto' | 'none';
+  /** Release G: this call's own time limit in ms (a question's calls get at most 30 s; command steps keep the default). */
+  timeoutMs?: number;
   /** Cancels the call (the person pressed Stop or left). See withSignal: kept out of copies of the request. */
   signal?: AbortSignal;
 }
@@ -57,7 +61,11 @@ export class ProviderError extends Error {
   constructor(message: string, public fallback: boolean, public status = 502) { super(message); }
 }
 
+/** Default time limit for one AI call (command steps). Questions pass their own, shorter one (CALL_TIMEOUT_MS). */
 const TIMEOUT_MS = 90_000;
+/** Release G: one AI call inside a question gets at most this long. */
+export const CALL_TIMEOUT_MS = 30_000;
+const timeoutOf = (req: ModelRequest) => (req.timeoutMs && req.timeoutMs > 0 ? Math.min(req.timeoutMs, TIMEOUT_MS) : TIMEOUT_MS);
 
 // ---------- Claude ----------
 type Block = Record<string, any>;
@@ -96,7 +104,7 @@ export const claudeProvider: Provider = {
   name: 'claude',
   ready: () => Boolean(config.anthropic.key),
   async call(req) {
-    const client = new Anthropic({ apiKey: config.anthropic.key, timeout: TIMEOUT_MS, maxRetries: 1 });
+    const client = new Anthropic({ apiKey: config.anthropic.key, timeout: timeoutOf(req), maxRetries: 1 });
     const tools = req.tools.map((t, i) => ({
       name: t.name, description: t.description, input_schema: t.schema as any,
       ...(i === req.tools.length - 1 ? { cache_control: { type: 'ephemeral' as const } } : {}),
@@ -113,6 +121,8 @@ export const claudeProvider: Provider = {
         system: [{ type: 'text', text: req.system, cache_control: { type: 'ephemeral' } }],
         // A command step may offer no tools at all (it only writes the answer); chat always offers some.
         ...(tools.length ? { tools } : {}),
+        // The forced final answer: tools stay described (the history holds tool calls) but may not be used.
+        ...(tools.length && req.toolChoice === 'none' ? { tool_choice: { type: 'none' } } : {}),
         messages: claudeMessages(req.turns) as any,
         ...(supportsEffort(req.model) ? { output_config: { effort: req.effort } } : {}),
       } as any, req.signal ? { signal: req.signal } : undefined);
@@ -215,9 +225,10 @@ export const geminiProvider: Provider = {
             const params = geminiSchema(t.schema);
             return { name: t.name, description: t.description, ...(params.properties && Object.keys(params.properties).length ? { parameters: params } : {}) };
           }) }] : undefined,
+          ...(req.tools.length && req.toolChoice === 'none' ? { toolConfig: { functionCallingConfig: { mode: 'NONE' } } } : {}),
           generationConfig: { temperature: 0.3, maxOutputTokens: req.maxTokens },
         }),
-        signal: req.signal ? AbortSignal.any([AbortSignal.timeout(TIMEOUT_MS), req.signal]) : AbortSignal.timeout(TIMEOUT_MS),
+        signal: req.signal ? AbortSignal.any([AbortSignal.timeout(timeoutOf(req)), req.signal]) : AbortSignal.timeout(timeoutOf(req)),
       });
     } catch (e) {
       if (req.signal?.aborted) throw CANCELLED();

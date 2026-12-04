@@ -2,6 +2,7 @@
 // speakable() turns an AI answer (markdown, lead ids, hidden-detail markers, ₹ L) into plain words a device
 // voice can read; sentenceChunks() splits it into pieces short enough for browser voices.
 // Pure functions: no DOM, no network.
+import { NOT_LEAD_WORDS, lastWord } from './leadRefs.ts';
 
 export const VOICE_LANGS = ['en', 'hi', 'mr'] as const;
 export type VoiceLang = (typeof VOICE_LANGS)[number];
@@ -30,7 +31,8 @@ const WORDS: Record<VoiceLang, { lead: string; lakh: string; crore: string; rupe
   },
 };
 
-const DEFAULT_MAX_CHARS = 400;
+// Release G: the whole short answer is read (it is 1 to 4 sentences), up to the first list.
+const DEFAULT_MAX_CHARS = 700;
 const DEFAULT_CHUNK = 180;
 
 // Line kinds.
@@ -111,7 +113,8 @@ function cleanInline(line: string, lang: VoiceLang, names: boolean): string {
       return `${keep.length ? `${keep.join(' ')} ` : ''}${saidLead ? '' : `${w.lead} `}${ids}`;
     }).replace(ID_IN_BRACKETS, '');
   }
-  s = s.replace(BARE_ID, (_m, id: string) => `${w.lead} ${id}`);
+  // "Flat #304" or "Booking #45" is not a lead: only the number is said.
+  s = s.replace(BARE_ID, (_m, id: string, at: number, all: string) => (NOT_LEAD_WORDS.has(lastWord(all.slice(0, at))) ? id : `${w.lead} ${id}`));
   // Long numbers (phone, Aadhaar, account numbers) are never spoken; dates are kept.
   const kept: string[] = [];
   s = s.replace(DATE_TOKEN, (d) => `\u0000${kept.push(d) - 1}\u0000`);

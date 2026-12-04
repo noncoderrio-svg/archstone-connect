@@ -1100,6 +1100,41 @@ body:has(.action-bar) .assistant-mic { display: none; }
   .voice-orb[data-state='speaking'] .voice-orb-ring { opacity: 0.45; }
 }
 
+/* Release G: the orb in two sizes (big while the chat is empty, small in the bar above a chat) and one colour per state:
+   idle brand, preparing quiet, listening red (scales with the mic level), thinking blue (a spinning arc), speaking green (waves). */
+.voice-orb-lg { width: 7.5rem; height: 7.5rem; }
+.voice-orb-lg .voice-orb-core { width: 6rem; height: 6rem; }
+.voice-orb-sm { width: 2.75rem; height: 2.75rem; flex-shrink: 0; }
+.voice-orb-sm .voice-orb-core { width: 2.5rem; height: 2.5rem; box-shadow: none; }
+@media (max-width: 380px) { .voice-orb-lg { width: 6.25rem; height: 6.25rem; } .voice-orb-lg .voice-orb-core { width: 5rem; height: 5rem; } }
+.voice-orb-ring2 { background: none; border: 3px solid transparent; }
+.voice-orb[data-state='preparing'] .voice-orb-core { background: var(--surface-2); color: var(--brand-ink); box-shadow: none; animation: orb-think 0.9s ease-in-out infinite alternate; }
+.voice-orb[data-state='listening'] .voice-orb-core { background: var(--danger); color: #fff; }
+.voice-orb[data-state='listening'] .voice-orb-ring { background: color-mix(in srgb, var(--danger) 24%, transparent); }
+.voice-orb[data-state='listening'] .voice-orb-ring2 { opacity: 0.6; border-color: color-mix(in srgb, var(--danger) 45%, transparent); animation: orb-wave 1.6s var(--motion-out) infinite; }
+.voice-orb[data-state='processing'] .voice-orb-core { background: var(--info); color: #fff; animation: none; opacity: 1; }
+.voice-orb[data-state='processing'] .voice-orb-ring2 { opacity: 1; inset: -4px; border-top-color: var(--info); border-right-color: color-mix(in srgb, var(--info) 35%, transparent); animation: orb-spin 0.9s linear infinite; }
+.voice-orb[data-state='speaking'] .voice-orb-core { background: var(--ok); color: #fff; }
+.voice-orb[data-state='speaking'] .voice-orb-ring { background: color-mix(in srgb, var(--ok) 26%, transparent); }
+.voice-orb[data-state='speaking'] .voice-orb-ring2 { opacity: 0.5; border-color: color-mix(in srgb, var(--ok) 40%, transparent); animation: orb-wave 1.4s var(--motion-out) 0.7s infinite; }
+.dark .voice-orb[data-state='listening'] .voice-orb-core, .dark .voice-orb[data-state='processing'] .voice-orb-core, .dark .voice-orb[data-state='speaking'] .voice-orb-core { color: #0f172a; }
+@keyframes orb-spin { to { transform: rotate(360deg); } }
+.voice-orb .voice-orb-ring.voice-orb-ring2 { background: none; }
+html.page-hidden .voice-orb-ring2 { animation-play-state: paused; }
+/* New chat bubbles slide in. */
+.ai-msg { animation: rise 0.22s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }
+/* Suggested questions: one swipeable line on narrow phones. */
+@media (max-width: 420px) {
+  .ai-chips { flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; overscroll-behavior-x: contain; padding-bottom: 2px; }
+  .ai-chips::-webkit-scrollbar { display: none; }
+  .ai-chips > button { flex-shrink: 0; white-space: nowrap; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .voice-orb .voice-orb-ring2 { animation: none !important; }
+  .voice-orb[data-state='processing'] .voice-orb-ring2 { border-color: var(--info); }
+  .ai-msg { animation: none; }
+}
+
 /* ---------- Assistant cards: a change waiting for the employee's Yes. ---------- */
 /* Long names and ids wrap inside the card on a phone instead of widening the chat. */
 .ai-card { overflow-wrap: anywhere; animation: rise 0.24s cubic-bezier(0.2, 0.8, 0.2, 1) backwards; }

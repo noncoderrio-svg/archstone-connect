@@ -28,6 +28,7 @@ interface NavItem { to: string; label: string; icon: ReactNode; group: NavGroup;
 
 const NAV: NavItem[] = [
   { to: '/', label: 'Dashboard', icon: <LayoutDashboard size={19} />, group: 'Daily work', mobile: true },
+  { to: '/assistant', label: 'Ask AI', icon: <Sparkles size={19} />, group: 'Daily work', need: 'ai.use', feature: 'ai' },
   { to: '/queue', label: 'My work queue', icon: <ListChecks size={19} />, group: 'Daily work', mobile: true, roles: ['admin', ...LEAD_ROLES] },
   { to: '/hot', label: 'Hot leads', icon: <Flame size={19} />, group: 'Daily work', mobile: true, roles: ['admin', 'site_head', ...LEAD_ROLES] },
   { to: '/dial', label: 'Calling', icon: <Phone size={19} />, group: 'Daily work', mobile: true, roles: ['admin', ...LEAD_ROLES], feature: 'dialer' },

@@ -1,25 +1,35 @@
 // Shows AI text the way chat apps do: **bold**, *italic*, `code`, bullet and numbered lists, short headings.
 // It builds React elements, never HTML, so nothing in the text can run as code.
+// Release G: with `leadLinks`, "Rahul Sharma (#123)" and "#123" become links to the normal lead page.
 import type { ReactNode } from 'react';
+import { Link } from 'react-router-dom';
+import { leadHref, splitLeadRefs } from '../../../shared/leadRefs.ts';
 import { cx } from './ui.tsx';
 
+type Linker = ((text: string, key: string) => ReactNode[]) | null;
+
+/** Plain text with lead references turned into links (when links are on). */
+function linked(text: string, key: string, link: Linker): ReactNode[] {
+  return link ? link(text, key) : [text];
+}
+
 /** Bold, italic and code inside one line. */
-function inline(text: string, key: string): ReactNode[] {
+function inline(text: string, key: string, link: Linker = null): ReactNode[] {
   const out: ReactNode[] = [];
   const re = /(\*\*[^*]+\*\*|__[^_]+__|`[^`]+`|\*[^*\s][^*]*\*|_[^_\s][^_]*_)/g;
   let last = 0;
   let m: RegExpExecArray | null;
   let i = 0;
   while ((m = re.exec(text))) {
-    if (m.index > last) out.push(text.slice(last, m.index));
-    const t = m[0];
     const k = `${key}-${i++}`;
-    if (t.startsWith('**') || t.startsWith('__')) out.push(<strong key={k} className="font-semibold text-ink">{t.slice(2, -2)}</strong>);
+    if (m.index > last) out.push(...linked(text.slice(last, m.index), `${k}t`, link));
+    const t = m[0];
+    if (t.startsWith('**') || t.startsWith('__')) out.push(<strong key={k} className="font-semibold text-ink">{linked(t.slice(2, -2), `${k}s`, link)}</strong>);
     else if (t.startsWith('`')) out.push(<code key={k} className="rounded-md bg-brand-soft/70 px-1 py-0.5 text-[0.92em] text-brand-ink">{t.slice(1, -1)}</code>);
-    else out.push(<em key={k}>{t.slice(1, -1)}</em>);
+    else out.push(<em key={k}>{linked(t.slice(1, -1), `${k}e`, link)}</em>);
     last = m.index + t.length;
   }
-  if (last < text.length) out.push(text.slice(last));
+  if (last < text.length) out.push(...linked(text.slice(last), `${key}-end`, link));
   return out;
 }
 
@@ -52,18 +62,31 @@ function blocks(text: string): Block[] {
   return out;
 }
 
-export function RichText({ text, className }: { text: string; className?: string }) {
+export function RichText({ text, className, leadLinks, onLeadOpen }: {
+  text: string; className?: string;
+  /** Turn "Name (#123)" into a link to the lead page. */
+  leadLinks?: boolean;
+  /** Runs when a lead link is opened (the assistant closes its phone sheet so the lead page shows). */
+  onLeadOpen?: (id: number) => void;
+}) {
+  const link: Linker = leadLinks ? (part, key) => splitLeadRefs(part).map((p, n) => (p.kind !== 'lead' ? p.text : (
+    <Link key={`${key}-${n}`} to={leadHref(p.id)} onClick={() => onLeadOpen?.(p.id)}
+      className="rounded-sm font-semibold text-brand-ink underline decoration-brand/40 underline-offset-2 hover:decoration-brand focus-visible:outline-2 focus-visible:outline-brand">
+      {p.text}
+    </Link>
+  ))) : null;
+  const run = (t: string, key: string) => inline(t, key, link);
   return (
     <div className={cx('space-y-2 break-words', className)}>
       {blocks(text).map((b, i) => {
         const key = `b${i}`;
-        if (b.kind === 'h') return <p key={key} className="flex items-center gap-2 pt-0.5 font-semibold text-ink"><span className="brand-grad h-3.5 w-1 shrink-0 rounded-full" aria-hidden="true" />{inline(b.text, key)}</p>;
-        if (b.kind === 'p') return <p key={key} className="whitespace-pre-line">{inline(b.text, key)}</p>;
+        if (b.kind === 'h') return <p key={key} className="flex items-center gap-2 pt-0.5 font-semibold text-ink"><span className="brand-grad h-3.5 w-1 shrink-0 rounded-full" aria-hidden="true" />{run(b.text, key)}</p>;
+        if (b.kind === 'p') return <p key={key} className="whitespace-pre-line">{run(b.text, key)}</p>;
         if (b.kind !== 'ul' && b.kind !== 'ol') return null;
         const List = b.kind === 'ul' ? 'ul' : 'ol';
         return (
           <List key={key} className={cx('space-y-1 pl-5 marker:text-brand', b.kind === 'ul' ? 'list-disc' : 'list-decimal marker:font-semibold')}>
-            {b.items.map((item, j) => <li key={j} className="pl-0.5">{inline(item, `${key}-${j}`)}</li>)}
+            {b.items.map((item, j) => <li key={j} className="pl-0.5">{run(item, `${key}-${j}`)}</li>)}
           </List>
         );
       })}

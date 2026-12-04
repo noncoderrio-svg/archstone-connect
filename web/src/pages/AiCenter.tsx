@@ -15,7 +15,7 @@ type Provider = 'auto' | 'claude' | 'gemini';
 type Effort = 'low' | 'medium' | 'high';
 interface Price { input: number; output: number; cache_read: number; cache_write: number; audio_input?: number }
 interface VoiceSettings {
-  enabled: boolean; assistant_name: string; welcome_message: string; personality: string; stt_engine: 'gemini' | 'browser';
+  enabled: boolean; assistant_name: string; welcome_message: string; personality: string; stt_engine: 'auto' | 'gemini' | 'browser';
   languages: VoiceLang[]; default_language: VoiceLang; mode: 'push' | 'continuous'; speak_replies: boolean; rate: number; voice_hint: string;
   speak_names: boolean; silence_seconds: number; max_clip_seconds: number; continuous_idle_seconds: number;
 }
@@ -131,15 +131,17 @@ function VoiceCard({ v, set, geminiReady }: { v: VoiceSettings; set: (next: Voic
           </Field>
           <div className="space-y-1">
             <p className="text-[13px] font-bold text-ink">Speech to text</p>
-            <Segmented<'gemini' | 'browser'> label="Speech to text" value={v.stt_engine} onChange={(x) => put('stt_engine', x)} options={[
-              { value: 'gemini', label: 'Gemini on the server' }, { value: 'browser', label: 'Browser speech' },
+            <Segmented<'auto' | 'gemini' | 'browser'> label="Speech to text" value={v.stt_engine} onChange={(x) => put('stt_engine', x)} options={[
+              { value: 'auto', label: 'Auto (recommended)' }, { value: 'gemini', label: 'Gemini on the server' }, { value: 'browser', label: 'Browser speech' },
             ]} />
             <p className="text-xs text-muted">
-              {v.stt_engine === 'gemini'
-                ? 'Needs a Gemini key. Works on every phone and browser; each clip costs a little (see Usage).'
-                : 'Free, but only in Chrome and Edge, and the audio is handled by Google through the browser.'}
+              {v.stt_engine === 'auto'
+                ? 'Browser speech for English and Hindi where the browser has it (fast, words show live); Gemini for Marathi, the Android app and other browsers.'
+                : v.stt_engine === 'gemini'
+                  ? 'Needs a Gemini key. Works on every phone and browser; each clip costs a little (see Usage).'
+                  : 'Free, but only in Chrome and Edge, and the audio is handled by Google through the browser.'}
             </p>
-            {v.stt_engine === 'gemini' && !geminiReady && <Notice>No Gemini key yet. Until one is added, devices that have browser speech use it instead; others get no voice.</Notice>}
+            {v.stt_engine !== 'browser' && !geminiReady && <Notice>No Gemini key yet. Until one is added, devices that have browser speech use it instead; others get no voice.</Notice>}
           </div>
         </div>
 
@@ -191,7 +193,7 @@ function VoiceCard({ v, set, geminiReady }: { v: VoiceSettings; set: (next: Voic
         </div>
 
         <div className="flex flex-wrap gap-4">
-          <NumberField label="End-of-speech silence (seconds)" hint="0.8 to 5" step={0.1} min={0.8} max={5} value={v.silence_seconds} onChange={(n) => put('silence_seconds', n)} />
+          <NumberField label="End-of-speech silence (seconds)" hint="Recommended 2.5. Devices never use less than 2.0." step={0.1} min={0.8} max={5} value={v.silence_seconds} onChange={(n) => put('silence_seconds', n)} />
           <NumberField label="Longest clip (seconds)" hint="5 to 60" min={5} max={60} value={v.max_clip_seconds} onChange={(n) => put('max_clip_seconds', n)} />
           <NumberField label="Continuous mode ends after (seconds of quiet)" hint="10 to 300" min={10} max={300} value={v.continuous_idle_seconds} onChange={(n) => put('continuous_idle_seconds', n)} />
         </div>
@@ -363,7 +365,7 @@ export default function AiCenter() {
           <Field label="Claude model" hint={`Empty: ${data.models.claude}`}>
             {(id) => <Input id={id} value={s.claude_model} placeholder={data.models.claude} onChange={(e) => set('claude_model', e.target.value.trim())} />}
           </Field>
-          <Field label="Fast model for short look-ups" hint="Optional, e.g. claude-haiku-5-5. Longer or 'why / plan / compare' questions still use the main model.">
+          <Field label="Fast model" hint="Recommended: claude-sonnet-5-5 for speed. It answers every question except 'why / plan / compare' ones, which use the main model. Empty: always the main model.">
             {(id) => <Input id={id} value={s.fast_model} placeholder="off" onChange={(e) => set('fast_model', e.target.value.trim())} />}
           </Field>
           <div className="space-y-1">
@@ -371,7 +373,7 @@ export default function AiCenter() {
             <Segmented<Effort> label="Thinking effort" value={s.effort} onChange={(v) => set('effort', v)} options={[
               { value: 'low', label: 'Low' }, { value: 'medium', label: 'Medium' }, { value: 'high', label: 'High' },
             ]} />
-            <p className="text-xs text-muted">Higher is slower and costs more.</p>
+            <p className="text-xs text-muted">Higher is slower and costs more. Recommended: Low.</p>
           </div>
           <div className="flex flex-wrap gap-4">
             <NumberField label="Look-ups per question" value={s.max_tool_calls} min={1} onChange={(n) => set('max_tool_calls', n)} />

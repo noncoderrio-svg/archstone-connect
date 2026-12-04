@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { lazyPage, pageLoadSettled } from './lib/lazy.ts';
 import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
 import { FeatureGuard, Layout } from './components/Layout.tsx';
+import { AssistantPage } from './components/Assistant.tsx';
 import { Button, Logo, Spinner, ToastProvider } from './components/ui.tsx';
 import { AuthProvider, useAuth } from './lib/auth.tsx';
 import './lib/install.ts';
@@ -134,6 +135,7 @@ function Screens() {
           <Route path="security" element={<Lazy><SecurityAlerts /></Lazy>} />
           <Route path="ai-center" element={<FeatureGuard feature="ai"><Lazy><AiCenter /></Lazy></FeatureGuard>} />
           <Route path="ai-audit" element={<FeatureGuard feature="ai"><Lazy><AiAudit /></Lazy></FeatureGuard>} />
+          <Route path="assistant" element={<FeatureGuard feature="ai"><AssistantPage /></FeatureGuard>} />
           <Route path="queue" element={<Lazy><WorkQueue /></Lazy>} />
           <Route path="hot" element={<Lazy><HotLeads /></Lazy>} />
           <Route path="workplace" element={<Lazy><Workplace /></Lazy>} />

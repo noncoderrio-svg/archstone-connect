@@ -36,7 +36,7 @@ export function hideDetails(text: string): string {
     .replace(/\u0000(\d+)\u0000/g, (_m, i) => kept[Number(i)] ?? '');
 }
 
-/** A copy of a tool result that is safe to hand to the AI. */
+/** A copy of a tool result that is safe to hand to the AI. Empty fields of objects are dropped. */
 export function forAi(value: unknown, depth = 0): unknown {
   if (depth > 12) return null;
   if (typeof value === 'string') {
@@ -47,7 +47,8 @@ export function forAi(value: unknown, depth = 0): unknown {
   if (Array.isArray(value)) return value.map((v) => forAi(v, depth + 1));
   if (value && typeof value === 'object') {
     const out: Record<string, unknown> = {};
-    for (const [k, v] of Object.entries(value)) if (!DROP_KEY.test(k)) out[k] = forAi(v, depth + 1);
+    // Release G: empty fields (null, missing, blank text) are left out, so the AI reads less.
+    for (const [k, v] of Object.entries(value)) if (!DROP_KEY.test(k) && v !== null && v !== undefined && v !== '') out[k] = forAi(v, depth + 1);
     return out;
   }
   return value;

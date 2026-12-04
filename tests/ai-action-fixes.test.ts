@@ -266,7 +266,7 @@ test('screens: simulated WhatsApp is not a failure; reject reloads; expiry is lo
   assert.match(assistant, /<span aria-hidden>\{timedOut \? 'Expires now' : timeLeft\(left\)\}<\/span>/);
   assert.match(assistant, /finalOnly: forCard/);
   const voice = readFileSync('web/src/lib/voice.ts', 'utf8');
-  assert.match(voice, /o\.finalOnly \? finalText : finalText \|\| interimText/);
+  assert.match(voice, /o\.finalOnly \? finalText : `\$\{finalText\} \$\{interimText\}`/);
   assert.match(voice, /settle\(cancelled \|\| o\.finalOnly \? null : result\(\)\)/);
 });
 

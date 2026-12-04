@@ -397,3 +397,49 @@ Every release adds automated tests (the CRM has 541 today) covering: permissions
 **Tests:** `tests/android-mic.test.ts` (manifests, no recording code in call sync, version, MainActivity checks, `appVoiceOk` and `voiceSupport` in a fake app), `tests/ai-erase.test.ts` (lead erase and AI records). `tests/ai-matrix.test.ts` scenario 20 now expects the new "update the app" text for old apps.
 
 **Not checked:** a real phone. The Android permission prompt, recording in the WebView (webm/opus), speech to text from the app, answers read aloud by the phone, and installing 1.4 over 1.3 must be tried on a real phone. The app was not built here.
+
+## 16. Release G: a faster assistant that talks, hears the whole question and looks better (2026-12-04)
+
+**Built, not yet live.** No new tables or columns. Web and server only; the Android app 1.4 needs no update.
+
+**Why:** the owner said the assistant was too slow, did not talk, cut off his voice and looked bad. Voice questions reached the AI as "A" or "is pending". A simple "what first today" took 6 look-ups over 3 Opus calls, and the answers were long lists.
+
+**Speed (server)**
+- New defaults: effort low, fast model `claude-sonnet-5-5`, at most 5 look-ups. The fast model answers everything except "why / plan / compare / strategy" questions, which use the main model. **Saved settings are not changed by code.**
+- There is one deadline of 45 s for the whole question and 30 s for each AI call. When the look-up limit or the deadline is reached, a last call with tools switched off writes a real answer from what was found. "I needed more look-ups" is shown only if that last call fails.
+- Smaller look-up results. The report summary has totals plus the top 10 by stage, source and owner. Results are cut at about 6000 characters and empty fields are dropped.
+- The look-up tools accept project and owner names. The server matches a name only among the projects and staff this person may see, and says which match it used. When nothing matches, it returns the names that are allowed.
+- Before the first AI call, the question carries a "today at a glance" line of counts for this person: overdue follow-ups, follow-ups due today, site visits today (not counting cancelled or no-show visits), open hot leads and new leads today.
+- New `POST /api/ai/converse/stream`. It has the same checks, locks, slots, budget, audit and cancel-on-close as `/api/ai/converse`. It sends each look-up as a step ("Checking follow-ups"), then the same JSON as the normal route. The browser falls back to the normal route only when the stream route is missing. A stream that drops after it started is an error, so a question is never asked twice.
+
+**Answers**
+- New prompt in Elite's style. The answer comes first, in 1 to 4 short sentences, with counts and "and N more". Leads are named as Name (#id). The AI is told never to put # before any other number. If a name is unclear, the closest match is used and named. Amounts are in ₹ lakh/crore. The reply is in the language of the question; the `lang` hint does not force Marathi. Every safety line is kept word for word.
+- "Name (#123)" and "lead #123" open the normal lead page. Ids after words such as booking, action, flat, tower or payment never become lead links. When read aloud, "Flat #304" is said as "Flat 304", not as a lead.
+- Answers read aloud are about 700 characters long and include names.
+
+**Voice capture (web)**
+- "Speak now" (the orb colour and a soft beep) shows only after the mic is really recording.
+- The room level is measured at the start. Zero frames from a meter that has not started yet are skipped. After that, the level falls quickly and rises only very slowly, never above twice the start level. About 250 ms of speech is needed before it counts. The question ends only after the silence setting, which is at least 2.0 s.
+- One-word transcripts shorter than 4 letters are not sent; the assistant says "Sorry, I didn't catch that". Hindi vowel signs count as letters, so "लीड्स" goes through.
+- The voice engine "auto" is the new default. It uses browser recognition, with live words, for English and Hindi on the web. Marathi, the Android app and browsers without recognition use Gemini.
+- In a desktop browser in continuous mode the mic stays open between questions. On phones, in push mode and in the app, it closes after each question; on phones an open mic makes spoken answers quiet. Stop, closing the panel, a hidden tab, a cancel or an error always turn the mic off at once, even when they happen while the mic is still opening.
+- Replaying an answer while the mic is open stops the listening first.
+- The panel has a language chip (Auto / English / हिंदी / मराठी) and a "Read answers aloud" switch. Both are saved per device. When reading aloud is on, every answer is read, typed or spoken. A typed question that brings a change card reads the card. A command is read when it ends.
+
+**Look and feel**
+- On phones and in the app the panel is a full-height sheet. On desktop it is about 520 px wide, with "Open full page", which goes to `/assistant`.
+- `/assistant` is in the sidebar for people with `ai.use`. People without it see a short "no access" note.
+- The panel has a voice orb (idle, listening, thinking, speaking) and a status line that shows the look-up steps. Suggestions depend on the role. Each answer has a "Looked at: … · model · time" line and a replay button. Errors appear as friendly bubbles.
+- The header says "Can prepare changes for your Yes" only when changes are on.
+
+**Recommended AI Command Center settings (the owner sets these; code does not change saved values)**
+- Fast model: `claude-sonnet-5-5`
+- Effort: Low
+- Voice engine: Auto
+- End-of-speech silence: 2.5 s
+
+The saved production values (main model opus, fast model off, effort medium, Gemini voice engine, silence 1.5 s) stay until someone changes them. A saved 1.5 s works as 2.0 s.
+
+**Tests:** `tests/ai-release-g.test.ts`, `tests/ai-speed-g.test.ts`, `tests/ai-stream-g.test.ts`, `tests/voice-capture.test.ts`, `tests/voice-capture-g.test.ts`, plus changes in `tests/voice-text.test.ts`, `tests/ai-voice.test.ts` and `tests/ai-matrix.test.ts`.
+
+**Not checked on a real phone:** voice capture and the beep, browser recognition on Android Chrome and iOS Safari, the mic closing between questions on phones, how loud answers are while the mic is open on a desktop, Bluetooth headsets, the full-height sheet in the Android app, and a real AI model answering the owner's 20 usual questions.

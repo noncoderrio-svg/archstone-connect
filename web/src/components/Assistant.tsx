@@ -1,37 +1,50 @@
-import { ArrowUp, AudioLines, Check, Copy, History, Languages, LoaderCircle, Mic, MicOff, RotateCcw, Search, ShieldCheck, Sparkles, Square, TriangleAlert, Volume2, VolumeX, X, Zap } from 'lucide-react';
-import { useEffect, useId, useMemo, useReducer, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { useLocation } from 'react-router-dom';
+import { ArrowUp, AudioLines, Check, Copy, History, Languages, LoaderCircle, Maximize2, Mic, MicOff, RotateCcw, Search, ShieldCheck, Sparkles, Square, TriangleAlert, Volume2, VolumeX, X, Zap } from 'lucide-react';
+import { useEffect, useId, useMemo, useReducer, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+import { useLocation, useNavigate } from 'react-router-dom';
+import { DIDNT_CATCH, chooseSttEngine, effectiveSilenceSeconds, isFragment, type SttEngine, type SttSetting } from '../../../shared/voiceCapture.ts';
 import { LANG_NAMES, cardSpoken, confirmPrompt, confirmWord, speakable, type VoiceLang } from '../../../shared/voiceText.ts';
+import { converseStream } from '../lib/aiStream.ts';
 import { ApiError, JOB_ACTIVE, api, type AiCardView, type JobView, type MyCommand } from '../lib/api.ts';
+import { SUGGEST, answerLang, modelLabel, roleGroup } from '../lib/assistantLogic.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { appVoiceOk, inAndroidApp } from '../lib/device.ts';
-import { VoiceError, listenBrowser, recordClip, setAssistantBusy, speak, stopSpeaking, unlockSpeech, voiceSupport, type Listening } from '../lib/voice.ts';
+import { VoiceError, beep, listenBrowser, phoneBrowser, recordClip, releaseMic, setAssistantBusy, speak, stopSpeaking, unlockSpeech, voiceSupport, type Listening } from '../lib/voice.ts';
 import { RichText, plainText } from './RichText.tsx';
-import { Badge, IconButton, Progress, Skyline, cx } from './ui.tsx';
+import { Badge, IconButton, Progress, Skyline, Switch, cx } from './ui.tsx';
 
 interface Used { name: string; label: string; ok: boolean }
 /** A change the AI prepared, exactly as the server built it. Nothing on it comes from the browser or the model's own words. */
 type CardView = AiCardView;
-/** `job`: a custom command running on the server; the chat checks it until it ends. */
-interface Line { role: 'user' | 'assistant'; text: string; failed?: boolean; note?: boolean; tools?: Used[]; action?: CardView; action_id?: number; job?: JobView }
+/**
+ * `job`: a custom command running on the server; the chat checks it until it ends. `model` and `ms` feed the
+ * "Looked at: … · Claude Sonnet · 3.2 s" line; `hint` is what to do about a failure, in plain words.
+ */
+interface Line {
+  role: 'user' | 'assistant'; text: string; failed?: boolean; note?: boolean; tools?: Used[]; action?: CardView; action_id?: number; job?: JobView;
+  model?: string; ms?: number; hint?: string; key?: number;
+}
 type Decision = 'confirm' | 'cancel';
 interface DecideExtra { via?: 'tap' | 'voice'; reason?: string; typed_count?: number }
 interface Decided { action: CardView | null; error: string }
 interface Past { id: number; title: string; updated_at: string }
 
-type Engine = 'gemini' | 'browser';
+type Engine = SttEngine;
 type Mode = 'push' | 'continuous';
-type Phase = 'idle' | 'listening' | 'processing' | 'speaking' | 'failed';
+/** `preparing`: the mic is being opened; "speak now" shows only once it really records. */
+type Phase = 'idle' | 'preparing' | 'listening' | 'processing' | 'speaking' | 'failed';
 interface VoiceConfig {
-  enabled: boolean; assistant_name: string; welcome_message: string; personality: string; stt_engine: Engine;
+  enabled: boolean; assistant_name: string; welcome_message: string; personality: string; stt_engine: SttSetting;
   languages: VoiceLang[]; default_language: VoiceLang; mode: Mode; speak_replies: boolean; rate: number; voice_hint: string;
   speak_names: boolean; silence_seconds: number; max_clip_seconds: number; continuous_idle_seconds: number; gemini_ready: boolean;
+  /** The Command Center's master switch for changes (Release G); missing on an older server. */
+  writes_enabled?: boolean;
 }
-/** Choices kept on this device only. `null` means "use the admin's default". */
+/** Choices kept on this device only. `null` means "use the admin's default" (for the language: Auto). */
 interface Prefs { mode: Mode | null; muted: boolean | null; lang: VoiceLang | null; engine: Engine | null }
 
-const SUGGESTIONS = ['What should I do first today?', 'Show my hot leads with overdue follow-ups', 'How many site visits are booked this week?', 'How do I answer "the price is too high"?'];
-const NOT_CAUGHT: Record<VoiceLang, string> = { en: "I didn't catch that.", hi: 'मैं ठीक से सुन नहीं पाया।', mr: 'मला नीट ऐकू आलं नाही.' };
+/** Longest part of an answer read aloud (Release G: the whole short answer, with names). */
+const SPEAK_MAX = 700;
 
 const stored = (key: string) => { try { return localStorage.getItem(key); } catch { return null; } };
 const keep = (key: string, value: string) => { try { localStorage.setItem(key, value); } catch { /* Private mode: the choice lasts this visit. */ } };
@@ -42,6 +55,7 @@ const readPrefs = (): Prefs => {
   return {
     mode: mode === 'push' || mode === 'continuous' ? mode : null,
     muted: muted === '1' ? true : muted === '0' ? false : null,
+    // 'auto' (or nothing saved) means the admin's default language for listening, and answers in the question's language.
     lang: lang === 'en' || lang === 'hi' || lang === 'mr' ? lang : null,
     engine: null,
   };
@@ -54,6 +68,26 @@ const heardWords = (t: string) => /[\p{L}\p{N}]/u.test(t.replace(/\[[^\]]*\]|\([
 const CHAT_TIME_LIMIT = 'This chat has reached its time limit. Start a new chat.';
 const timedOut = (e: unknown) => e instanceof ApiError && e.status === 409 && e.message === CHAT_TIME_LIMIT;
 const plainError = (e: unknown) => (e instanceof TypeError ? 'Could not reach the server. Check your connection and try again.' : (e as Error)?.message || 'Something went wrong. Please try again.');
+/** What to do about a failure, in plain words, shown under the error bubble. */
+function errorHint(e: unknown): string {
+  if (e instanceof VoiceError) {
+    if (e.code === 'denied') return inAndroidApp() ? 'After allowing it, tap the mic again.' : 'Tap the lock icon next to the web address, set Microphone to Allow, then tap the mic again.';
+    if (e.code === 'no-mic') return 'Check that a microphone is connected and not used by a call, then try again.';
+    if (e.code === 'network') return 'Check the internet connection, or type your question.';
+    return 'You can type your question instead.';
+  }
+  if (e instanceof TypeError) return 'Check the internet connection, then ask again.';
+  if (!(e instanceof ApiError)) return '';
+  const m = e.message.toLowerCase();
+  if (timedOut(e)) return 'Tap New chat at the top to start a fresh chat.';
+  if (m.includes('budget') || m.includes('limit for')) return 'The AI spending limit is reached. An admin can change it in the AI Command Center.';
+  if (e.status === 429) return 'Wait a moment, then ask again.';
+  if (e.status === 401) return 'Sign in again, then ask.';
+  if (e.status === 403) return 'Ask your admin if you need this.';
+  if (e.status >= 500 || e.status === 0) return 'The AI is slow or down just now. Please try again in a minute.';
+  return '';
+}
+const fmtSeconds = (ms: number) => `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)} s`;
 
 // ---------- Cards: changes the AI prepared, waiting for the employee's Yes ----------
 /** The server's fixed answer for a turn that made a card; a past chat puts each card back under it. */
@@ -429,13 +463,34 @@ function CopyButton({ text }: { text: string }) {
   );
 }
 
+// ---------- The full page (/assistant) ----------
+// One assistant lives in the layout. The /assistant page only gives it a place to draw itself (a portal), so the
+// chat, a running voice session and the cards carry on when the person moves between the panel and the page.
+let pageSlot: HTMLElement | null = null;
+let onPageSlot: ((el: HTMLElement | null) => void) | null = null;
+export function AssistantPage() {
+  const { can } = useAuth();
+  if (!can('ai.use')) {
+    return <div className="p-6 text-center text-[15px] text-muted" role="status">You do not have access to the AI assistant. Ask an admin if you need it.</div>;
+  }
+  return <div ref={(el) => { pageSlot = el; onPageSlot?.(el); }} className="h-full min-h-0" />;
+}
+
+/** Device-only switches, shown under the header. */
+function SettingsRow({ children }: { children: ReactNode }) {
+  return <div className="flex flex-wrap items-center gap-x-1.5 gap-y-1 border-b border-line/60 bg-surface px-3 py-1.5">{children}</div>;
+}
+
 export function Assistant() {
   const { can, aiEnabled, user } = useAuth();
   const location = useLocation();
+  const navigate = useNavigate();
   const [open, setOpen] = useState(false);
   const [lines, setLines] = useState<Line[]>([]);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  // The look-up the server is doing right now, from the stream ("Checking follow-ups").
+  const [step, setStep] = useState('');
   // The conversation lives on the server; the browser only keeps its number.
   const [conversationId, setConversationId] = useState<number | null>(null);
   const [past, setPast] = useState<Past[] | null>(null);
@@ -446,6 +501,20 @@ export function Assistant() {
   const end = useRef<HTMLDivElement>(null);
   const box = useRef<HTMLTextAreaElement>(null);
   const leadId = Number(location.pathname.match(/^\/(?:leads|inbox)\/(\d+)/)?.[1]) || null;
+
+  // The full page: the same assistant, drawn into the page's slot.
+  const [slot, setSlot] = useState<HTMLElement | null>(pageSlot);
+  useEffect(() => {
+    onPageSlot = setSlot;
+    setSlot(pageSlot);
+    return () => { onPageSlot = null; };
+  }, []);
+  const pageMode = Boolean(slot) && location.pathname === '/assistant';
+  const shown = open || pageMode;
+  const shownNow = useRef(shown);
+  shownNow.current = shown;
+  // Moving to the full page takes the chat along; leaving it later does not pop the panel open.
+  useEffect(() => { if (pageMode) setOpen(false); }, [pageMode]);
 
   // Voice turns run across several awaits, so they read the latest values from refs, not from a stale render.
   const conv = useRef<number | null>(null);
@@ -467,17 +536,25 @@ export function Assistant() {
   phaseNow.current = phase;
   // While the microphone is open (or the spoken question is being worked on), spoken alerts stay quiet.
   useEffect(() => {
-    setAssistantBusy(phase === 'listening' || phase === 'processing');
+    setAssistantBusy(phase === 'preparing' || phase === 'listening' || phase === 'processing');
     return () => setAssistantBusy(false);
   }, [phase]);
   const [status, setStatus] = useState('');
+  // The words heard: live while the browser listens, or the transcript once the server wrote it down.
+  const [heard, setHeard] = useState('');
   const [notice, setNotice] = useState('');
+  // An answer being read aloud outside a voice session (typed question or the replay button): its line number.
+  const [reading, setReading] = useState<number | null>(null);
+  const readStop = useRef<(() => void) | null>(null);
+  const lineSeq = useRef(0); // Numbers answers, so the one being read aloud is known even as the chat grows.
   const inSession = useRef(false);
   const sid = useRef(0); // Bumped when a voice session starts or ends; work from an older session stops quietly.
   const listening = useRef<Listening<unknown> | null>(null);
   const speechGen = useRef(0);
   const stopSpeech = useRef<(() => void) | null>(null);
   const idleSince = useRef(0);
+  const misses = useRef(0); // Questions in a row that were not caught; the second one pauses listening.
+  const browserFailed = useRef(false); // Browser speech failed this session: the next turns use Gemini.
   const noVoiceShown = useRef(false);
   const forVoice = useRef(false);
   const orb = useRef<HTMLButtonElement>(null);
@@ -491,7 +568,7 @@ export function Assistant() {
 
   const setConv = (id: number | null) => { conv.current = id; setConversationId(id); };
 
-  const usable = (c: VoiceConfig, e: Engine) => (e === 'gemini' ? c.gemini_ready && support.recorder : support.browserStt);
+  const usable = (c: VoiceConfig, e: Engine) => (e === 'gemini' ? c.gemini_ready && support.recorder : support.browserStt && !inAndroidApp());
   /** The voice choices in force now: this device's choices over the admin's defaults. */
   const voiceNow = () => {
     const c = cfg.current;
@@ -500,22 +577,21 @@ export function Assistant() {
     const inApp = inAndroidApp();
     const mode: Mode = inApp ? 'push' : p.mode ?? c?.mode ?? 'push';
     const muted = p.muted ?? (c ? !c.speak_replies : false);
-    const lang: VoiceLang = c ? (p.lang && c.languages.includes(p.lang) ? p.lang : c.default_language) : 'en';
-    let engine: Engine | null = null;
-    if (c) {
-      const first = p.engine ?? c.stt_engine;
-      const other: Engine = first === 'gemini' ? 'browser' : 'gemini';
-      engine = usable(c, first) ? first : usable(c, other) ? other : null;
-      // The app's WebView has no browser speech recognition: the server always turns speech into text there.
-      if (inApp) engine = usable(c, 'gemini') ? 'gemini' : null;
-    }
-    return { c, mode, muted, lang, engine, inApp, on: Boolean(c?.enabled && engine && appVoiceOk() && aiEnabled) };
+    /** The language picked on this device (null: Auto). */
+    const chosen: VoiceLang | null = c && p.lang && c.languages.includes(p.lang) ? p.lang : null;
+    /** The language the browser or server listens in: the pick, else the admin's default. */
+    const lang: VoiceLang = chosen ?? c?.default_language ?? 'en';
+    const engine: Engine | null = c ? chooseSttEngine({
+      setting: p.engine ?? c.stt_engine ?? 'auto', lang, inApp, browserStt: support.browserStt, recorder: support.recorder,
+      geminiReady: c.gemini_ready, browserFailed: browserFailed.current,
+    }) : null;
+    return { c, mode, muted, chosen, lang, engine, inApp, on: Boolean(c?.enabled && engine && appVoiceOk() && aiEnabled) };
   };
   const setPref = (patch: Partial<Prefs>) => {
     Object.assign(prefs.current!, patch);
     if (patch.mode) keep('ai-voice-mode', patch.mode);
     if (patch.muted !== undefined && patch.muted !== null) keep('ai-voice-muted', patch.muted ? '1' : '0');
-    if (patch.lang) keep('ai-voice-lang', patch.lang);
+    if ('lang' in patch) keep('ai-voice-lang', patch.lang ?? 'auto');
     rerender();
   };
   const loadVoice = async () => {
@@ -525,6 +601,12 @@ export function Assistant() {
   };
   const setLevel = (level: number) => orb.current?.style.setProperty('--lvl', level.toFixed(3));
 
+  const stopReading = () => {
+    const stop = readStop.current;
+    readStop.current = null;
+    stop?.();
+    setReading(null);
+  };
   const endVoice = () => {
     sid.current++;
     speechGen.current++;
@@ -536,14 +618,16 @@ export function Assistant() {
     stopSpeech.current?.();
     stopSpeech.current = null;
     stopSpeaking();
+    releaseMic(); // The mic indicator goes off.
     request.current?.abort();
     setSession(false);
     setPhase('idle');
     setStatus('');
+    setHeard('');
   };
   const endRef = useRef(endVoice);
   endRef.current = endVoice;
-  const closePanel = () => { if (inSession.current) endVoice(); setOpen(false); };
+  const closePanel = () => { if (inSession.current) endVoice(); stopReading(); setOpen(false); };
   const closeRef = useRef(closePanel);
   closeRef.current = closePanel;
 
@@ -551,37 +635,42 @@ export function Assistant() {
     const onOpen = (e: Event) => {
       const detail = (e as CustomEvent).detail;
       if (detail && typeof detail === 'object' && detail.voice) { startRef.current(); return; }
-      setOpen(true);
+      if (!(shownNow.current && !open)) setOpen(true);
       if (typeof detail === 'string' && detail) setText(detail);
     };
     window.addEventListener('assistant-open', onOpen);
     return () => window.removeEventListener('assistant-open', onOpen);
-  }, []);
-  // Voice settings decide whether the mic buttons show; refreshed each time the panel opens.
+  }, [open]);
+  // Leaving the full page (or closing the panel) ends voice: nothing listens or talks from a hidden assistant.
   useEffect(() => {
-    if (!can('ai.use') || !appVoiceOk() || !(support.recorder || support.browserStt)) return;
+    if (!shown) { if (inSession.current) endRef.current(); stopReading(); }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shown]);
+  // The voice settings (and whether changes are on, for the header) are refreshed each time the assistant shows.
+  useEffect(() => {
+    if (!can('ai.use')) return;
     void loadVoice();
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
-  // The custom commands on offer, refreshed each time the panel opens.
+  }, [shown]);
+  // The custom commands on offer, refreshed each time the assistant shows.
   useEffect(() => {
-    if (!open || !can('ai.use')) return;
+    if (!shown || !can('ai.use')) return;
     let gone = false;
     api.get<{ commands: MyCommand[] }>('/ai/commands/mine')
       .then((r) => { if (!gone) setCommands(Array.isArray(r?.commands) ? r.commands : []); })
       .catch(() => { if (!gone) setCommands([]); });
     return () => { gone = true; };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [open]);
+  }, [shown]);
   // Braces matter: newer browsers return a Promise from scrollIntoView, and React treats a returned value as a clean-up.
-  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [lines, busy]);
+  useEffect(() => { end.current?.scrollIntoView({ block: 'end' }); }, [lines, busy, step]);
   // The message box grows with the text, up to a few lines, like chat apps.
   useEffect(() => {
     const el = box.current;
     if (!el) return;
     el.style.height = 'auto';
     el.style.height = `${Math.min(el.scrollHeight, 140)}px`;
-  }, [text, open, session]);
+  }, [text, shown, session]);
   useEffect(() => {
     // Opening for voice does not focus the box, so a phone keyboard does not cover the orb.
     if (open && !forVoice.current) box.current?.focus({ preventScroll: true });
@@ -591,7 +680,7 @@ export function Assistant() {
   const hadSession = useRef(false);
   useEffect(() => {
     if (session) orb.current?.focus({ preventScroll: true });
-    else if (hadSession.current && open) {
+    else if (hadSession.current && shown) {
       const mic = micBtn.current;
       if (mic && !mic.disabled && !window.matchMedia('(pointer: fine)').matches) mic.focus({ preventScroll: true });
       else box.current?.focus({ preventScroll: true });
@@ -599,40 +688,46 @@ export function Assistant() {
     hadSession.current = session;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [session]);
-  // Esc stops voice if it is on, otherwise closes the panel. Only when pressed inside the panel, so an Esc meant for a dialog or menu leaves it alone.
+  // Esc stops voice (or reading aloud) if it is on, otherwise closes the panel. Only when pressed inside the assistant, so an Esc meant for a dialog or menu leaves it alone.
   useEffect(() => {
-    if (!open) return;
+    if (!shown) return;
     const onKey = (e: globalThis.KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented) return;
       const t = e.target as Node;
       // Focus on the page itself (a click on plain text) counts as here, unless a dialog is open.
       if (!panel.current?.contains(t) && !(t === document.body && !document.querySelector('[aria-modal="true"]'))) return;
-      if (inSession.current) endRef.current(); else closeRef.current();
+      if (inSession.current) endRef.current();
+      else if (readStop.current) { readStop.current(); readStop.current = null; setReading(null); }
+      else if (!pageMode) closeRef.current();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [open]);
-  // No listening in the background: leaving the tab or the page ends voice.
+  }, [shown, pageMode]);
+  // No listening in the background: leaving the tab or the page ends voice and gives the mic back.
   useEffect(() => {
-    const onHide = () => { if (document.hidden && inSession.current) endRef.current(); };
+    const onHide = () => {
+      if (!document.hidden) return;
+      if (inSession.current) endRef.current();
+      else releaseMic();
+    };
     document.addEventListener('visibilitychange', onHide);
-    return () => { document.removeEventListener('visibilitychange', onHide); if (inSession.current) endRef.current(); };
+    return () => { document.removeEventListener('visibilitychange', onHide); if (inSession.current) endRef.current(); releaseMic(); };
   }, []);
-  // Cards waiting for an admin, or still being done, are checked now and then while the panel is open, so the real result shows up.
+  // Cards waiting for an admin, or still being done, are checked now and then while the assistant shows, so the real result shows up.
   const refreshRef = useRef<(card: CardView) => Promise<CardView | null>>(async () => null);
   useEffect(() => {
-    if (!open) return;
+    if (!shown) return;
     const t = setInterval(() => {
       if (document.hidden) return;
       for (const l of linesNow.current) if (l.action && (l.action.status === 'awaiting_approval' || l.action.status === 'running')) void refreshRef.current(l.action);
     }, 30000);
     return () => clearInterval(t);
-  }, [open]);
-  // A running command is checked every 1.5 s while the panel is open (not while the tab is hidden), until it ends.
+  }, [shown]);
+  // A running command is checked every 1.5 s while the assistant shows (not while the tab is hidden), until it ends.
   const jobRef = useRef<(job: JobView) => Promise<JobView | null>>(async () => null);
   const checking = useRef(new Set<number>());
   useEffect(() => {
-    if (!open) return;
+    if (!shown) return;
     const t = setInterval(() => {
       if (document.hidden) return;
       for (const l of linesNow.current) {
@@ -643,38 +738,71 @@ export function Assistant() {
       }
     }, 1500);
     return () => clearInterval(t);
-  }, [open]);
+  }, [shown]);
 
   if (!can('ai.use')) return null;
 
-  const ask = async (question: string, voice?: { lang: VoiceLang }): Promise<{ text: string; failed: boolean; action?: CardView; job?: JobView } | null> => {
+  /** Reads one answer aloud outside a voice session (typed question or replay). Stop, Esc or the orb interrupt it. */
+  const readAloud = (words: string, index: number) => {
+    stopReading();
+    const v = voiceNow();
+    if (!support.tts) return;
+    const lang = answerLang(words, v.chosen ?? v.lang);
+    const said = speakable(words, { lang, names: v.c?.speak_names ?? true, maxChars: SPEAK_MAX });
+    if (!said) return;
+    setReading(index);
+    let stop: (() => void) | null = null;
+    stop = speak(said, {
+      lang, rate: v.c?.rate ?? 1, voiceHint: v.c?.voice_hint || undefined,
+      onError: (e) => {
+        const noVoice = e instanceof VoiceError && e.code === 'no-voice';
+        setNotice(noVoice ? `No ${LANG_NAMES[lang]} voice on this device; answers are shown as text.` : 'The answer could not be read aloud; it is shown as text.');
+      },
+      onEnd: () => {
+        if (readStop.current === stop || readStop.current === null) { readStop.current = null; setReading((r) => (r === index ? null : r)); }
+      },
+    });
+    readStop.current = stop;
+  };
+
+  const ask = async (question: string, voice?: { lang: VoiceLang }): Promise<{ text: string; failed: boolean; action?: CardView; job?: JobView; key?: number } | null> => {
     const q = question.trim();
     if (!q || asking.current) return null;
+    stopReading();
     setLines((l) => [...l, { role: 'user', text: q }]);
     if (!voice) setText('');
     setPast(null);
     asking.current = true;
     setBusy(true);
+    setStep('');
     const mine = chat.current;
     const ctl = new AbortController();
     request.current = ctl;
     const id = conv.current;
     const leadNow = lead.current;
+    const began = Date.now();
     try {
-      const r = await api.post('/ai/converse', {
+      const r = await converseStream<any>({
         message: q, ...(leadNow ? { lead_id: leadNow } : {}), ...(id ? { conversation_id: id } : {}), ...(voice ? { voice: true, lang: voice.lang } : {}),
-      }, ctl.signal);
+      }, ctl.signal, (label) => {
+        if (mine !== chat.current) return;
+        setStep(label);
+        if (inSession.current && phaseNow.current === 'processing') setStatus(`${label}…`);
+      });
       if (mine !== chat.current) return null;
       setConv(r.conversation_id);
       const action: CardView | undefined = r.action ?? undefined;
       // The words matched a custom command: the server started it, and the chat follows it.
       const job: JobView | undefined = r.job ?? undefined;
+      const model = typeof r.model_label === 'string' && r.model_label ? r.model_label : modelLabel(r.provider, r.model);
+      const ms = typeof r.ms === 'number' && r.ms > 0 ? r.ms : Date.now() - began;
+      const key = ++lineSeq.current;
       // The same open card offered again moves under this answer, so one card is never drawn twice.
       setLines((l) => [
         ...l.map((x) => (action && x.action?.id === action.id ? (({ action: _old, ...rest }) => rest)(x) : x)),
-        { role: 'assistant', text: r.text, tools: r.tools, ...(action ? { action } : {}), ...(job ? { job } : {}) },
+        { role: 'assistant', key, text: r.text, tools: r.tools, ...(job ? {} : { model, ms }), ...(action ? { action } : {}), ...(job ? { job } : {}) },
       ]);
-      return { text: r.text, failed: false, action, job };
+      return { text: r.text, failed: false, action, job, key };
     } catch (err) {
       if (mine !== chat.current) return null;
       if (isCancel(err)) {
@@ -685,17 +813,47 @@ export function Assistant() {
       const gone = err instanceof ApiError && err.status === 404 && id !== null && !leadNow;
       if (gone || timedOut(err)) setConv(null); // A chat past its time limit: the next question starts a new chat.
       const message = gone ? 'That earlier chat is no longer kept. Ask again and I will start a new chat.' : plainError(err);
-      setLines((l) => [...l, { role: 'assistant', text: message, failed: true }]);
+      setLines((l) => [...l, { role: 'assistant', text: message, failed: true, hint: gone ? '' : errorHint(err) }]);
       return { text: message, failed: true };
     } finally {
       if (request.current === ctl) request.current = null;
-      if (mine === chat.current) { asking.current = false; setBusy(false); }
+      if (mine === chat.current) { asking.current = false; setBusy(false); setStep(''); }
     }
+  };
+  /** A typed question (or a tapped suggestion): when "Read answers aloud" is on, the answer is read too. */
+  const askTyped = async (question: string) => {
+    unlockSpeech(); // Inside the tap or key press, so iPhones allow the reading later.
+    if (inSession.current) endVoice();
+    const reply = await ask(question);
+    if (!reply || reply.failed || reply.key === undefined) return;
+    const v = voiceNow();
+    if (reply.job) {
+      // A command: its final answer is read when it ends (see readTypedJob).
+      if (JOB_ACTIVE.has(reply.job.status)) typedJobs.current.set(reply.job.id, reply.key);
+      else if (!v.muted && shownNow.current) readAloud(jobResult(reply.job), reply.key);
+      return;
+    }
+    if (v.muted || !shownNow.current) return;
+    if (reply.action) {
+      const lang = v.chosen ?? v.lang;
+      readAloud(`${cardSpoken(reply.action.summary, lang, v.c?.speak_names ?? true)} ${ON_SCREEN[lang]}`.trim(), reply.key);
+      return;
+    }
+    if (reply.text.trim()) readAloud(reply.text, reply.key);
+  };
+  /** Commands started by a typed question (job id -> answer key): their final answer is read aloud once they end. */
+  const typedJobs = useRef(new Map<number, number>());
+  const readTypedJob = (j: JobView) => {
+    const key = typedJobs.current.get(j.id);
+    if (key === undefined || JOB_ACTIVE.has(j.status)) return;
+    typedJobs.current.delete(j.id);
+    if (!voiceNow().muted && shownNow.current && !inSession.current) readAloud(jobResult(j), key);
   };
   const stopAsk = () => request.current?.abort();
   /** Runs a custom command from its button, in this chat. The server checks everything again before each step. */
   const runCommand = async (cmd: MyCommand) => {
     if (asking.current) return;
+    stopReading();
     setLines((l) => [...l, { role: 'user', text: cmd.name }]);
     setPast(null);
     asking.current = true;
@@ -712,7 +870,7 @@ export function Assistant() {
       const gone = err instanceof ApiError && err.status === 404 && id !== null;
       if (gone || timedOut(err)) setConv(null);
       const message = gone ? 'That earlier chat is no longer kept. Tap the command again to start it in a new chat.' : plainError(err);
-      setLines((l) => [...l, { role: 'assistant', text: message, failed: true }]);
+      setLines((l) => [...l, { role: 'assistant', text: message, failed: true, hint: gone ? '' : errorHint(err) }]);
     } finally {
       if (mine === chat.current) { asking.current = false; setBusy(false); }
     }
@@ -721,8 +879,10 @@ export function Assistant() {
     chat.current++;
     request.current?.abort();
     if (inSession.current) endVoice();
+    stopReading();
     asking.current = false;
     setBusy(false);
+    setStep('');
   };
   const newChat = () => { leaveChat(); setLines([]); setConv(null); setPast(null); };
   const showPast = async () => {
@@ -748,7 +908,7 @@ export function Assistant() {
     // Enter sends; Shift+Enter starts a new line. Phones keep Enter for new lines and use the send button.
     if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing && window.matchMedia('(pointer: fine)').matches) {
       e.preventDefault();
-      void ask(text);
+      void askTyped(text);
     }
   };
 
@@ -799,7 +959,7 @@ export function Assistant() {
   const refreshJob = async (job: JobView): Promise<JobView | null> => {
     try {
       const r = await api.get<{ job: JobView }>(`/ai/jobs/${job.id}`);
-      if (r?.job) { putJob(r.job); followJob(r.job); return r.job; }
+      if (r?.job) { putJob(r.job); followJob(r.job); readTypedJob(r.job); return r.job; }
     } catch { /* Unreachable or gone; the caller says so. */ }
     return null;
   };
@@ -808,7 +968,7 @@ export function Assistant() {
   const stopJob = async (job: JobView): Promise<string> => {
     try {
       const r = await api.post<{ job: JobView }>(`/ai/jobs/${job.id}/cancel`, {});
-      if (r?.job) { putJob(r.job); followJob(r.job); }
+      if (r?.job) { putJob(r.job); followJob(r.job); readTypedJob(r.job); }
       return '';
     } catch (e) {
       const now = await refreshJob(job);
@@ -868,26 +1028,29 @@ export function Assistant() {
 
   // ---------- Voice ----------
   const alive = (s: number) => s === sid.current;
-  const fail = (s: number, message: string) => {
+  /** A voice problem: said on the status line, and shown in the chat as a bubble with what to do. */
+  const fail = (s: number, message: string, e?: unknown) => {
     if (!alive(s)) return;
     setPhase('failed');
     setStatus(message);
+    setLines((l) => [...l, { role: 'assistant', text: message, failed: true, hint: e ? errorHint(e) : '' }]);
   };
-  /** Reads words aloud unless muted, then carries on. The mic is off while speaking, so the device does not hear itself. */
-  const sayThen = (s: number, words: string, after: () => void) => {
+  /** Reads words aloud unless muted, then carries on. Nothing records while speaking (on phones the mic is closed too). */
+  const sayThen = (s: number, words: string, after: () => void, lang?: VoiceLang) => {
     const v = voiceNow();
     if (v.muted || !words.trim()) { after(); return; }
     const g = ++speechGen.current;
     setPhase('speaking');
+    const speakLang = lang ?? v.lang;
     stopSpeech.current = speak(words, {
-      lang: v.lang, rate: v.c?.rate ?? 1, voiceHint: v.c?.voice_hint || undefined,
+      lang: speakLang, rate: v.c?.rate ?? 1, voiceHint: v.c?.voice_hint || undefined,
       onError: (e) => {
         // Only a missing voice (or no speech on this device at all) gets the "no voice" notice, once a session; any other failure is said as it is.
         const noVoice = e instanceof VoiceError && e.code === 'no-voice';
         if (!noVoice) setNotice('The answer could not be read aloud; it is shown as text.');
         else if (!noVoiceShown.current) {
           noVoiceShown.current = true;
-          setNotice(`No ${LANG_NAMES[v.lang]} voice on this device; answers are shown as text.`);
+          setNotice(`No ${LANG_NAMES[speakLang]} voice on this device; answers are shown as text.`);
         }
       },
       onEnd: () => {
@@ -899,16 +1062,23 @@ export function Assistant() {
   };
   const afterReply = (s: number) => {
     if (!alive(s)) return;
-    if (voiceNow().mode === 'continuous') { idleSince.current = Date.now(); void listenTurn(s); } else setPhase('idle');
+    if (voiceNow().mode === 'continuous') { idleSince.current = Date.now(); void listenTurn(s); } else { setPhase('idle'); setStatus(''); }
   };
   const quietEnd = () => { endVoice(); setNotice('Voice ended because nobody spoke for a while.'); };
+  /**
+   * Nothing usable was heard (silence, "A", noise). Release G: "Sorry, I didn't catch that. Please say it again."; in
+   * continuous mode it listens again once, then pauses; in push mode (and always in the app) it waits for a tap.
+   */
   const notCaught = (s: number) => {
     const v = voiceNow();
-    setStatus(NOT_CAUGHT[v.lang]);
+    const words = DIDNT_CATCH[v.lang];
+    misses.current++;
+    setStatus(words);
     setLevel(0);
-    sayThen(s, NOT_CAUGHT[v.lang], () => {
+    sayThen(s, words, () => {
       if (!alive(s)) return;
       if (v.mode !== 'continuous') { setPhase('idle'); return; }
+      if (misses.current >= 2) { misses.current = 0; setPhase('idle'); setStatus('Paused. Tap the orb to ask.'); return; }
       if (Date.now() - idleSince.current >= (v.c?.continuous_idle_seconds ?? 60) * 1000) quietEnd();
       else void listenTurn(s);
     });
@@ -976,7 +1146,7 @@ export function Assistant() {
     if (ofJob) voiceJob.current = null;
     // Only what the server reported is said: its outcome, or why the card could not be answered.
     const said = r.action && !OPEN_CARD.has(r.action.status) && r.action.status !== 'running' ? cardResult(r.action) : r.error || (r.action ? cardResult(r.action) : '') || TAP_CARD[v.lang];
-    const spoken = speakable(said, { lang: v.lang, names: voiceNow().c?.speak_names ?? false });
+    const spoken = speakable(said, { lang: v.lang, names: voiceNow().c?.speak_names ?? false, maxChars: SPEAK_MAX });
     setStatus(spoken || said);
     sayThen(s, spoken, () => afterReply(s));
   };
@@ -1010,9 +1180,10 @@ export function Assistant() {
     if (!JOB_ACTIVE.has(j.status)) {
       voiceJob.current = null;
       const said = jobResult(j);
-      const spoken = speakable(said, { lang: voiceNow().lang, names: voiceNow().c?.speak_names ?? false });
+      const lang = answerLang(said, voiceNow().chosen ?? voiceNow().lang);
+      const spoken = speakable(said, { lang, names: voiceNow().c?.speak_names ?? false, maxChars: SPEAK_MAX });
       setStatus(spoken || 'The answer is on screen.');
-      sayThen(vj.s, spoken, () => afterReply(vj.s));
+      sayThen(vj.s, spoken, () => afterReply(vj.s), lang);
       return;
     }
     const card = j.action;
@@ -1026,6 +1197,14 @@ export function Assistant() {
     }
   };
 
+  /** "Speak now": shown (with a soft beep) only once the mic really records, so the first words are never lost. */
+  const nowListening = (s: number) => {
+    if (!alive(s)) return;
+    setPhase('listening');
+    setStatus('Listening…');
+    beep();
+  };
+
   /** One turn: listen, turn speech into words, ask, show and read the answer. With `forCard`, the words answer the card being waited on instead. */
   const listenTurn = async (s: number, forCard = false): Promise<void> => {
     if (!alive(s)) return;
@@ -1037,13 +1216,20 @@ export function Assistant() {
     // A tap on the card while listening took over; this turn ends quietly.
     const tapped = () => forCard && !awaiting.current;
     const idleLeft = Math.max(2, c.continuous_idle_seconds - (Date.now() - idleSince.current) / 1000);
-    setPhase('listening');
-    setStatus('Listening…');
+    setPhase('preparing');
+    setStatus('Getting the mic ready…');
+    setHeard('');
     setLevel(0);
     let words: string | null = null;
     try {
       if (v.engine === 'gemini') {
-        const rec = recordClip({ maxSeconds: c.max_clip_seconds, silenceSeconds: c.silence_seconds, noSpeechSeconds: continuous ? idleLeft : 8, onLevel: setLevel });
+        const rec = recordClip({
+          maxSeconds: c.max_clip_seconds, silenceSeconds: c.silence_seconds, noSpeechSeconds: continuous ? idleLeft : 8, onLevel: setLevel,
+          onReady: () => nowListening(s),
+          // Kept open between questions only in a desktop browser's continuous mode. Phones (a live mic makes speech quiet
+          // or moves it to the earpiece), push mode (no mic dot while answering) and the app give the mic back each time.
+          keepStream: !v.inApp && continuous && !phoneBrowser(),
+        });
         listening.current = rec;
         const clip = await rec.done;
         if (listening.current === rec) listening.current = null;
@@ -1059,9 +1245,14 @@ export function Assistant() {
         } finally {
           if (request.current === ctl) request.current = null;
         }
+        if (alive(s) && words?.trim()) setHeard(words.trim());
       } else {
         // A card's Yes counts only from final words with a clean end: never a half-heard word or an error.
-        const rec = listenBrowser({ lang: v.lang, finalOnly: forCard, onInterim: (t) => { if (alive(s)) setStatus(t); } });
+        const rec = listenBrowser({
+          lang: v.lang, finalOnly: forCard, onStart: () => nowListening(s),
+          onInterim: (t) => { if (alive(s)) setHeard(t); },
+          ...(forCard ? {} : { silenceSeconds: effectiveSilenceSeconds(c.silence_seconds), noSpeechSeconds: continuous ? idleLeft : 8 }),
+        });
         listening.current = rec;
         words = await rec.done;
         if (listening.current === rec) listening.current = null;
@@ -1078,29 +1269,33 @@ export function Assistant() {
       setLevel(0);
       const message = plainError(e);
       // Speech to text failed (or its budget is used up): never an answer to the card. It stays for a tap.
-      if (forCard) { awaiting.current = null; fail(s, `${message} ${TAP_CARD[v.lang]}`); return; }
+      if (forCard) { awaiting.current = null; fail(s, `${message} ${TAP_CARD[v.lang]}`, e); return; }
       // A problem with the speech service (not the mic, the clip or a limit): the next turn tries the other way, if this device has it.
       const other: Engine = v.engine === 'gemini' ? 'browser' : 'gemini';
       const micProblem = e instanceof VoiceError && (e.code === 'denied' || e.code === 'no-mic');
       const ownLimit = e instanceof ApiError && [400, 403, 413, 422, 429].includes(e.status);
       if (!micProblem && !ownLimit && usable(c, other)) {
+        if (v.engine === 'browser') browserFailed.current = true;
         setPref({ engine: other });
         fail(s, `${message} Tap the orb to try again with ${other === 'browser' ? 'browser speech' : 'speech to text on the server'}.`);
-      } else fail(s, message);
+      } else fail(s, message, e);
       return;
     }
     if (!alive(s) || tapped()) return;
     const question = (words ?? '').trim();
     // A yes or no never goes to the AI as a question.
     if (forCard) { idleSince.current = Date.now(); void answerCard(s, question); return; }
-    // An unclear or empty transcript (or only noise tags) is never sent as a question.
-    if (!heardWords(question)) { notCaught(s); return; }
+    // An unclear, empty or one-short-word transcript ("A") is never sent as a question.
+    if (!heardWords(question) || isFragment(question)) { notCaught(s); return; }
+    misses.current = 0;
     idleSince.current = Date.now();
     setPhase('processing');
     setStatus('Thinking…');
+    // The language is only a hint: the answer follows the words of the question.
     const reply = await ask(question, { lang: v.lang });
+    setHeard('');
     if (!alive(s) || !reply) return;
-    if (reply.failed) { fail(s, reply.text); return; }
+    if (reply.failed) { setPhase('failed'); setStatus(reply.text); return; }
     if (reply.job) {
       // A custom command started: it runs on the server; its progress shows, and its answer is read out when it ends.
       voiceJob.current = { id: reply.job.id, s, spoken: new Set() };
@@ -1111,20 +1306,24 @@ export function Assistant() {
     }
     const card = reply.action;
     if (card && card.status === 'pending') { sayCard(s, card); return; }
-    const spoken = speakable(reply.text, { lang: v.lang, names: c.speak_names });
-    setStatus(spoken || 'The answer is on screen.');
-    sayThen(s, spoken, () => afterReply(s));
+    const lang = answerLang(reply.text, v.chosen ?? v.lang);
+    const spoken = speakable(reply.text, { lang, names: c.speak_names, maxChars: SPEAK_MAX });
+    setStatus(spoken ? 'Speaking…' : 'The answer is on screen.');
+    sayThen(s, spoken, () => afterReply(s), lang);
   };
 
   /** Starts a voice session. Called from a tap: speech is unlocked before anything is awaited. */
   const startVoice = async () => {
     unlockSpeech();
+    stopReading();
     if (inSession.current) return;
-    // Already open: the [open] effect will not run, so do not leave the flag set for the next open.
-    forVoice.current = !open;
-    setOpen(true);
+    // Already showing: the [open] effect will not run, so do not leave the flag set for the next open.
+    forVoice.current = !shown;
+    if (!pageMode) setOpen(true);
     // A switch to the other engine after a failure lasts only for that session; a new one starts with the admin's choice.
     if (prefs.current!.engine) setPref({ engine: null });
+    browserFailed.current = false;
+    misses.current = 0;
     setPast(null);
     setNotice('');
     noVoiceShown.current = false;
@@ -1146,7 +1345,7 @@ export function Assistant() {
       setLines([{ role: 'assistant', text: c.welcome_message }]);
       setPhase('speaking');
       setStatus(c.welcome_message);
-      sayThen(s, speakable(c.welcome_message, { lang: v.lang, names: c.speak_names }), () => { idleSince.current = Date.now(); void listenTurn(s); });
+      sayThen(s, speakable(c.welcome_message, { lang: v.lang, names: c.speak_names, maxChars: SPEAK_MAX }), () => { idleSince.current = Date.now(); void listenTurn(s); });
       return;
     }
     void listenTurn(s);
@@ -1156,35 +1355,351 @@ export function Assistant() {
   const orbTap = () => {
     const s = sid.current;
     if (phase === 'listening') { listening.current?.stop(); return; }
-    if (phase === 'processing') return;
+    if (phase === 'processing' || phase === 'preparing') return;
     if (phase === 'speaking') {
       speechGen.current++;
       stopSpeech.current?.();
       stopSpeech.current = null;
-      if (voiceNow().mode !== 'continuous') { setPhase('idle'); return; }
+      if (voiceNow().mode !== 'continuous') { setPhase('idle'); setStatus(''); return; }
     } else unlockSpeech();
     setNotice('');
     idleSince.current = Date.now();
+    misses.current = 0;
     // While a card waits for a spoken yes or no, the next words answer that card.
     void listenTurn(s, !!awaiting.current);
   };
-  const toggleMute = () => {
-    const next = !voiceNow().muted;
-    setPref({ muted: next });
-    // Muting mid-answer stops the voice; the session carries on as if it had finished.
-    if (next) stopSpeech.current?.();
+  /** The orb outside a session: stop reading aloud, or start talking. */
+  const orbPress = () => {
+    if (session) { orbTap(); return; }
+    if (readStop.current) { stopReading(); return; }
+    if (busy) return;
+    if (voiceNow().on) void startVoice();
+    else box.current?.focus();
+  };
+  /** The replay button under an answer: reads it again, or stops it. */
+  const replay = (l: Line, index: number) => {
+    // index: the answer's key (or a stand-in for answers from a past chat).
+    if (reading === index) { stopReading(); return; }
+    // The mic is open: stop listening first, so the answer is not recorded into the question.
+    if (inSession.current && (phaseNow.current === 'listening' || phaseNow.current === 'preparing')) {
+      listening.current?.cancel();
+      listening.current = null;
+      sid.current++; // The cancelled turn ends quietly; the session stays and the orb starts the next one.
+      setPhase('idle');
+      setStatus('');
+      setLevel(0);
+    }
+    if (inSession.current && phaseNow.current === 'speaking') {
+      speechGen.current++;
+      stopSpeech.current?.();
+      stopSpeech.current = null;
+      setPhase('idle');
+      setStatus('');
+    }
+    unlockSpeech();
+    readAloud(l.text, index);
+  };
+  const toggleRead = (on: boolean) => {
+    setPref({ muted: !on });
+    // Switching off mid-answer stops the voice; the session carries on as if it had finished.
+    if (!on) { stopSpeech.current?.(); stopReading(); }
   };
   const v = voiceNow();
   const c = cfg.current;
   const voiceOn = v.on;
-  const nextLang = c && c.languages.length > 1 ? c.languages[(c.languages.indexOf(v.lang) + 1) % c.languages.length] : null;
-  const orbLabel = phase === 'listening' ? 'Finish speaking' : phase === 'speaking' ? 'Stop reading the answer' : phase === 'processing' ? 'Working' : 'Start speaking';
+  const langChoices: (VoiceLang | null)[] = c ? [null, ...c.languages] : [];
+  const nextLang = langChoices.length > 2 ? langChoices[(langChoices.indexOf(v.chosen) + 1) % langChoices.length] : undefined;
   const firstName = user?.name?.split(' ')[0] ?? '';
   const phoneMic = voiceOn && !/^\/inbox\/\d+/.test(location.pathname);
+  const suggestions = SUGGEST[roleGroup(user?.role ?? '')];
+  const writesOn = Boolean(c?.writes_enabled);
+  const subtitle = `${leadId ? 'Knows this lead · ' : ''}${writesOn ? 'Can prepare changes for your Yes' : 'Looks things up for you'}`;
+  const inApp = v.inApp;
+
+  // What the orb shows: the voice session's phase, or reading aloud / waiting for a typed answer.
+  const orbState: Phase = session ? phase : reading !== null ? 'speaking' : busy ? 'processing' : 'idle';
+  const stepText = step ? `${step}…` : '';
+  const statusText = (() => {
+    if (session) {
+      if (phase === 'processing' && stepText && (status === 'Thinking…' || !status)) return stepText;
+      if (status) return status;
+      if (phase === 'listening') return 'Listening…';
+      if (phase === 'preparing') return 'Getting the mic ready…';
+      if (phase === 'speaking') return 'Speaking… tap the orb to stop';
+      return voiceOn ? 'Tap the orb and ask.' : '';
+    }
+    if (reading !== null) return 'Reading the answer… tap the orb to stop';
+    if (busy) return stepText || 'Thinking…';
+    return voiceOn ? 'Tap the orb and ask, or type below.' : 'Type your question below.';
+  })();
+  const orbLabel = orbState === 'listening' ? 'Finish speaking' : orbState === 'speaking' ? 'Stop reading the answer'
+    : orbState === 'processing' || orbState === 'preparing' ? 'Working' : voiceOn ? 'Start speaking' : 'Type your question';
+  const orbIcon = (size: number) => (orbState === 'speaking' ? <Volume2 size={size} /> : orbState === 'processing' ? <AudioLines size={size} />
+    : orbState === 'failed' ? <MicOff size={size} /> : voiceOn ? <Mic size={size} /> : <Sparkles size={size} />);
+  const orbButton = (big: boolean) => (
+    <button ref={orb} type="button" onClick={orbPress} aria-label={orbLabel} title={orbLabel}
+      aria-disabled={orbState === 'processing' || orbState === 'preparing' || undefined} data-state={orbState}
+      className={cx('voice-orb', big ? 'voice-orb-lg' : 'voice-orb-sm')}>
+      <span className="voice-orb-ring" aria-hidden="true" />
+      <span className="voice-orb-ring voice-orb-ring2" aria-hidden="true" />
+      <span className="voice-orb-core" aria-hidden="true">{orbIcon(big ? 34 : 20)}</span>
+    </button>
+  );
+  /** On a phone the sheet covers the page: a lead link closes it so the lead page shows. */
+  const onLeadOpen = () => {
+    if (pageMode) return;
+    if (inApp || window.matchMedia('(max-width: 639px)').matches) closePanel();
+  };
+  const busyLabel = stepText || 'Thinking…';
+  /** Answers carry a key; one from a past chat uses a stand-in from its place in the list. */
+  const lineKey = (l: Line, i: number) => l.key ?? -(i + 1);
+
+  const body = (
+    <>
+      <header className={cx('relative flex items-center gap-2.5 overflow-hidden px-4 py-3', !pageMode && 'pt-[calc(env(safe-area-inset-top)+0.75rem)] sm:pt-3', pageMode && 'rounded-t-3xl')}
+        style={{ background: 'linear-gradient(135deg, var(--nav-from), var(--nav-to))', color: 'var(--nav-ink)' }}>
+        <Skyline variant="light" className="pointer-events-none absolute inset-x-0 bottom-0 h-10 w-full opacity-30" />
+        <span className="brand-grad relative flex size-9 items-center justify-center rounded-xl text-white shadow-md dark:text-slate-950"><Sparkles size={17} /></span>
+        <div className="relative min-w-0 flex-1">
+          <p className="truncate text-[15px] font-bold">{c?.assistant_name || 'Archstone Assistant'}</p>
+          <p className="truncate text-xs" style={{ color: 'var(--nav-muted)' }}>{subtitle}</p>
+        </div>
+        {!pageMode && !inApp && (
+          <IconButton label="Open full page" onClick={() => { closePanel(); navigate('/assistant'); }} className="relative hidden !text-[color:var(--nav-ink)] sm:inline-flex"><Maximize2 size={17} /></IconButton>
+        )}
+        <IconButton label="Past chats" onClick={() => void showPast()} className="relative !text-[color:var(--nav-ink)]"><History size={17} /></IconButton>
+        {lines.length > 0 && <IconButton label="New chat" onClick={newChat} className="relative !text-[color:var(--nav-ink)]"><RotateCcw size={17} /></IconButton>}
+        {!pageMode && <IconButton label="Close assistant" onClick={closePanel} className="relative !text-[color:var(--nav-ink)]"><X size={19} /></IconButton>}
+      </header>
+
+      {c && (voiceOn || support.tts) && aiEnabled && (
+        <SettingsRow>
+          {nextLang !== undefined && (
+            <button type="button" onClick={() => setPref({ lang: nextLang })}
+              aria-label={`Language: ${v.chosen ? LANG_NAMES[v.chosen] : 'Auto'}. Tap for ${nextLang ? LANG_NAMES[nextLang] : 'Auto'}.`}
+              title="Language for listening and reading. Auto: answers come in the language you ask in."
+              className="press inline-flex min-h-9 items-center gap-1.5 rounded-full border border-line px-3 text-[12.5px] font-semibold text-body hover:bg-surface-2 max-sm:min-h-11">
+              <Languages size={15} aria-hidden />{v.chosen ? LANG_NAMES[v.chosen] : 'Auto'}
+            </button>
+          )}
+          {voiceOn && !inApp && (
+            <button type="button" aria-label={`Mode: ${v.mode === 'push' ? 'push to talk' : 'continuous'}. Tap to change.`} onClick={() => setPref({ mode: v.mode === 'push' ? 'continuous' : 'push' })}
+              className="press inline-flex min-h-9 items-center gap-1.5 rounded-full px-3 text-[12.5px] text-body hover:bg-surface-2 max-sm:min-h-11">
+              <AudioLines size={15} aria-hidden />{v.mode === 'push' ? 'Push to talk' : 'Continuous'}
+            </button>
+          )}
+          <div className="flex-1" />
+          {support.tts && (
+            <label className="flex items-center text-[12.5px] text-body">
+              <span className="pr-0.5">Read answers aloud</span>
+              <Switch label="Read answers aloud" checked={!v.muted} onChange={toggleRead} />
+            </label>
+          )}
+        </SettingsRow>
+      )}
+
+      {/* Once there is a chat, the orb becomes a slim bar so the answers get the room. */}
+      {(lines.length > 0 || past) && (voiceOn || session || reading !== null) && (
+        <div className="flex items-center gap-3 border-b border-line/60 bg-surface-2/60 px-3 py-2">
+          {orbButton(false)}
+          <div className="min-w-0 flex-1">
+            <p role="status" aria-live="polite" className={cx('line-clamp-2 text-[13.5px] font-semibold break-words', orbState === 'failed' ? 'text-danger-ink' : 'text-ink')}>{statusText}</p>
+            {heard && <p className="line-clamp-2 text-[12.5px] break-words text-muted italic">“{heard}”</p>}
+          </div>
+          {(session || reading !== null) && (
+            <button type="button" onClick={() => { if (session) endVoice(); else stopReading(); }}
+              className="press inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-[13px] font-semibold text-ink hover:bg-surface-2">
+              <Square size={12} fill="currentColor" aria-hidden />Stop
+            </button>
+          )}
+        </div>
+      )}
+
+      <div className="scroll-thin flex-1 overflow-y-auto px-4 py-4" aria-live="polite">
+        {!aiEnabled && <p className="mb-3 rounded-xl bg-warn-soft px-3 py-2 text-[13px] text-warn-ink">AI is off until your admin adds a Claude or Gemini key in Settings, Integrations.</p>}
+
+        {past && (
+          <div className="mb-4 rounded-2xl border border-line p-2">
+            <p className="px-2 pb-1 text-xs font-bold text-muted">Past chats</p>
+            {!past.length && <p className="px-2 py-1 text-[13px] text-muted">No past chats yet.</p>}
+            {past.map((p) => (
+              <button key={p.id} type="button" onClick={() => void openPast(p.id)} className="block min-h-11 w-full truncate rounded-xl px-2 py-2 text-left text-[13px] text-body hover:bg-surface-2">{p.title || 'Chat'}</button>
+            ))}
+          </div>
+        )}
+
+        {!lines.length && !past && aiEnabled && (
+          <div className={cx('flex min-h-full flex-col items-center pb-2 text-center', pageMode ? 'justify-center' : 'justify-start pt-2')}>
+            {orbButton(true)}
+            <p role="status" aria-live="polite" className={cx('mt-3 min-h-[1.5rem] max-w-md px-2 text-[16px] font-bold break-words', orbState === 'failed' ? 'text-danger-ink' : 'text-ink')}>{statusText}</p>
+            {heard && <p className="mt-1 max-w-md px-2 text-[14px] break-words text-muted italic">“{heard}”</p>}
+            {!session && (
+              <>
+                <p className="mt-4 text-2xl font-bold text-grad">{firstName ? `Hi ${firstName},` : 'Hi,'}</p>
+                <p className="mb-4 text-muted">how can I help{leadId ? ' with this lead' : ''}?</p>
+                {!!commands.length && (
+                  <div className="ai-cmd-list mb-3 w-full text-left">
+                    <p className="mb-1.5 text-xs font-bold text-muted">Your commands</p>
+                    <div className="flex flex-wrap gap-1.5">
+                      {commands.map((cmd) => (
+                        <button key={cmd.id} type="button" onClick={() => void runCommand(cmd)} aria-label={cmd.name} title={cmd.description || undefined} aria-description={cmd.description || undefined}
+                          className="ai-cmd press inline-flex min-h-11 items-center gap-1.5 rounded-2xl border border-brand/30 bg-brand-soft px-3.5 py-2 text-left text-[13px] font-semibold text-brand-ink hover:-translate-y-px hover:shadow-sm">
+                          <Zap size={14} className="shrink-0" aria-hidden />{cmd.name}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+                <div className={cx('ai-chips flex w-full flex-wrap gap-2', pageMode ? 'justify-center' : 'justify-start')} role="group" aria-label="Suggested questions">
+                  {suggestions.map((q) => (
+                    <button key={q} type="button" onClick={() => void askTyped(q)}
+                      className="press inline-flex min-h-11 items-center gap-1.5 rounded-2xl border border-line bg-surface px-3.5 py-2 text-left text-[13px] text-body hover:-translate-y-px hover:border-brand/40 hover:bg-brand-soft hover:shadow-sm">
+                      <Sparkles size={14} className="shrink-0 text-brand" aria-hidden />{q}
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        <div className={cx('space-y-5', pageMode && 'mx-auto max-w-3xl')}>
+          {lines.map((l, i) => l.role === 'user' ? (
+            <div key={i} className="ai-msg flex justify-end">
+              <p className="max-w-[85%] rounded-3xl rounded-br-lg bg-brand px-4 py-2.5 text-[15px] break-words whitespace-pre-line text-white dark:text-slate-950">{l.text}</p>
+            </div>
+          ) : l.note ? (
+            <p key={i} className="text-center text-[12.5px] text-muted">{l.text}</p>
+          ) : l.failed ? (
+            <div key={i} className="ai-msg flex gap-2.5" role="alert">
+              <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-warn-soft text-warn-ink"><TriangleAlert size={14} aria-hidden /></span>
+              <div className="min-w-0 flex-1 rounded-2xl rounded-tl-md border border-warn/40 bg-warn-soft px-3.5 py-2.5">
+                <p className="text-[14.5px] break-words text-warn-ink">{l.text}</p>
+                {l.hint && <p className="mt-1 text-[12.5px] break-words text-body">{l.hint}</p>}
+              </div>
+            </div>
+          ) : (
+            <div key={i} className="ai-msg flex gap-2.5">
+              <span className="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full bg-brand-soft text-brand-ink"><Sparkles size={14} aria-hidden /></span>
+              <div className="min-w-0 flex-1">
+                {!!l.text && <RichText text={l.text} leadLinks onLeadOpen={onLeadOpen} className="text-[15px] leading-relaxed text-ink" />}
+                {(!!l.tools?.length || l.model || l.ms) && !l.job && (
+                  <p className="mt-1.5 flex flex-wrap items-center gap-1 text-[11.5px] text-muted">
+                    <Search size={12} aria-hidden />
+                    {[
+                      l.tools?.length ? `Looked at: ${[...new Set(l.tools.map((t) => t.label))].join(', ')}` : '',
+                      l.model ?? '',
+                      l.ms ? fmtSeconds(l.ms) : '',
+                    ].filter(Boolean).join(' · ')}
+                  </p>
+                )}
+                {l.action && <ActionCard card={l.action} onDecide={tapDecide} onRefresh={refreshAction} />}
+                {l.job && <JobBlock job={l.job} onStop={stopJob} onDecide={tapDecide} onRefresh={refreshAction} onCheck={refreshJob} />}
+                {!!l.text && (
+                  <div className="-ml-2 mt-1 flex items-center gap-0.5">
+                    {support.tts && (
+                      <button type="button" onClick={() => replay(l, lineKey(l, i))} aria-label={reading === lineKey(l, i) ? 'Stop reading' : 'Read this answer aloud'} title={reading === lineKey(l, i) ? 'Stop' : 'Read aloud'}
+                        className="inline-flex h-8 items-center gap-1 rounded-lg px-2 text-xs text-muted hover:bg-surface-2 hover:text-ink max-sm:h-11">
+                        {reading === lineKey(l, i) ? <VolumeX size={14} aria-hidden /> : <Volume2 size={14} aria-hidden />}{reading === lineKey(l, i) ? 'Stop' : 'Listen'}
+                      </button>
+                    )}
+                    <CopyButton text={l.text} />
+                  </div>
+                )}
+              </div>
+            </div>
+          ))}
+          {busy && (
+            <div className="ai-msg flex items-center gap-2.5" role="status" aria-label={busyLabel}>
+              <span className="flex size-7 items-center justify-center rounded-full bg-brand-soft text-brand-ink"><Sparkles size={14} aria-hidden /></span>
+              <span className="dots text-muted" aria-hidden="true"><span /><span /><span /></span>
+              <span className="text-[13px] text-muted">{busyLabel}</span>
+            </div>
+          )}
+        </div>
+        <div ref={end} />
+      </div>
+
+      {notice && (
+        <div className="mx-3 mb-1 flex items-start gap-2 rounded-xl bg-warn-soft px-3 py-2 text-[12.5px] text-warn-ink" role="status">
+          <p className="flex-1">{notice}</p>
+          <button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="-m-1 rounded-md p-1 hover:bg-surface/40"><X size={14} /></button>
+        </div>
+      )}
+
+      {session ? (
+        <div className="border-t border-line/60 px-3 pt-3 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]" aria-label="Voice">
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            {phase === 'listening' && (
+              <button type="button" onClick={() => listening.current?.stop()} className="press inline-flex min-h-11 items-center gap-1.5 rounded-full bg-brand px-4 text-[14px] font-semibold text-white dark:text-slate-950">
+                <ArrowUp size={15} aria-hidden />Send now
+              </button>
+            )}
+            <button type="button" onClick={endVoice} className="press inline-flex min-h-11 items-center gap-1.5 rounded-full border border-line bg-surface px-4 text-[14px] font-semibold text-ink hover:bg-surface-2">
+              <Square size={12} fill="currentColor" aria-hidden />Stop voice
+            </button>
+          </div>
+          {inApp && (
+            <p className="mt-2 px-2 text-center text-[11.5px] text-body">
+              The microphone is used only while you use the mic button. Your words are turned into text through the company server (Google's speech service); the recording is not kept.
+            </p>
+          )}
+        </div>
+      ) : (
+        <form onSubmit={(e: FormEvent) => { e.preventDefault(); void askTyped(text); }} className={cx('px-3 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.75rem)]', pageMode && 'mx-auto w-full max-w-3xl')}>
+          {!!commands.length && lines.length > 0 && (
+            <div className="ai-cmd-row scroll-thin -mx-1 mb-1.5 flex gap-1.5 overflow-x-auto px-1 pb-0.5" role="group" aria-label="Your commands">
+              {commands.map((cmd) => (
+                <button key={cmd.id} type="button" onClick={() => void runCommand(cmd)} disabled={busy} aria-label={cmd.name} title={cmd.description || undefined} aria-description={cmd.description || undefined}
+                  className="ai-cmd press inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-3 text-[12.5px] font-semibold whitespace-nowrap text-brand-ink disabled:opacity-40">
+                  <Zap size={13} aria-hidden />{cmd.name}
+                </button>
+              ))}
+            </div>
+          )}
+          {pageMode && lines.length > 0 && (
+            <div className="ai-cmd-row scroll-thin -mx-1 mb-1.5 flex gap-1.5 overflow-x-auto px-1 pb-0.5" role="group" aria-label="Suggested questions">
+              {suggestions.map((q) => (
+                <button key={q} type="button" onClick={() => void askTyped(q)} disabled={busy}
+                  className="press inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-line bg-surface px-3 text-[12.5px] whitespace-nowrap text-body hover:bg-brand-soft disabled:opacity-40">
+                  <Sparkles size={13} className="text-brand" aria-hidden />{q}
+                </button>
+              ))}
+            </div>
+          )}
+          <div className="flex items-end gap-2 rounded-3xl border border-line bg-surface px-3 py-2 shadow-sm focus-within:border-brand/60">
+            <textarea ref={box} rows={1} aria-label="Ask the assistant" placeholder={voiceOn ? 'Type, or tap the mic…' : 'Ask anything'} value={text} maxLength={4000} enterKeyHint="send"
+              onChange={(e) => setText(e.target.value)} onKeyDown={onKey}
+              className="max-h-36 min-h-[28px] flex-1 resize-none bg-transparent py-1 text-[16px] text-ink placeholder:text-muted focus:outline-none focus-visible:outline-none sm:text-[15px]" />
+            {voiceOn && (
+              <button ref={micBtn} type="button" aria-label="Speak your question" title="Speak" onClick={() => void startVoice()} disabled={busy}
+                className="flex size-10 shrink-0 items-center justify-center rounded-full text-brand-ink hover:bg-brand-soft disabled:opacity-30 max-sm:size-11">
+                <Mic size={19} />
+              </button>
+            )}
+            {busy ? (
+              <button key="stop" type="button" aria-label="Stop" title="Stop" onClick={stopAsk}
+                className="flex size-10 shrink-0 items-center justify-center rounded-full bg-ink text-surface hover:opacity-90 max-sm:size-11">
+                <Square size={13} fill="currentColor" />
+              </button>
+            ) : (
+              <button key="send" type="submit" aria-label="Send" disabled={!text.trim()}
+                className="flex size-10 shrink-0 items-center justify-center rounded-full bg-brand text-white transition-opacity hover:bg-brand-strong disabled:opacity-30 max-sm:size-11 dark:text-slate-950">
+                <ArrowUp size={18} />
+              </button>
+            )}
+          </div>
+          <p className="mt-1.5 text-center text-[11px] text-muted">
+            {writesOn ? 'AI can make mistakes. Nothing in the CRM changes until you press Yes on a card.' : 'AI can make mistakes. It only reads what you are allowed to see.'}
+          </p>
+        </form>
+      )}
+    </>
+  );
 
   return (
     <>
-      {!open && (
+      {!shown && (
         <>
           <button aria-label="Open AI assistant" onClick={() => setOpen(true)}
             className="press brand-grad fixed right-4 bottom-5 z-30 hidden size-12 items-center justify-center rounded-full text-white shadow-lg hover:-translate-y-0.5 lg:flex dark:text-slate-950">
@@ -1204,179 +1719,17 @@ export function Assistant() {
           )}
         </>
       )}
-      {open && (
-        <aside ref={panel} aria-label="AI assistant" className="fade-in fixed inset-x-0 bottom-0 z-50 flex h-[90dvh] flex-col overflow-hidden rounded-t-3xl border border-line bg-surface shadow-2xl sm:right-4 sm:bottom-4 sm:left-auto sm:h-[78dvh] sm:w-[440px] sm:rounded-3xl">
-          <header className="relative flex items-center gap-2.5 overflow-hidden px-4 py-3" style={{ background: 'linear-gradient(135deg, var(--nav-from), var(--nav-to))', color: 'var(--nav-ink)' }}>
-            <Skyline variant="light" className="pointer-events-none absolute inset-x-0 bottom-0 h-10 w-full opacity-30" />
-            <span className="brand-grad relative flex size-9 items-center justify-center rounded-xl text-white shadow-md dark:text-slate-950"><Sparkles size={17} /></span>
-            <div className="relative min-w-0 flex-1">
-              <p className="truncate text-[15px] font-bold">{c?.assistant_name || 'Archstone Assistant'}</p>
-              <p className="truncate text-xs" style={{ color: 'var(--nav-muted)' }}>{leadId ? 'Knows this lead · changes need your Yes' : 'Looks things up · changes need your Yes'}</p>
-            </div>
-            <IconButton label="Past chats" onClick={() => void showPast()} className="relative !text-[color:var(--nav-ink)]"><History size={17} /></IconButton>
-            {lines.length > 0 && <IconButton label="New chat" onClick={newChat} className="relative !text-[color:var(--nav-ink)]"><RotateCcw size={17} /></IconButton>}
-            <IconButton label="Close assistant" onClick={closePanel} className="relative !text-[color:var(--nav-ink)]"><X size={19} /></IconButton>
-          </header>
-
-          <div className="scroll-thin flex-1 overflow-y-auto px-4 py-4" aria-live="polite">
-            {!aiEnabled && <p className="mb-3 rounded-xl bg-amber-50 px-3 py-2 text-[13px] text-amber-900 dark:bg-amber-950/40 dark:text-amber-200">AI is off until your admin adds a Claude or Gemini key in Settings, Integrations.</p>}
-
-            {past && (
-              <div className="mb-4 rounded-2xl border border-line p-2">
-                <p className="px-2 pb-1 text-xs font-bold text-muted">Past chats</p>
-                {!past.length && <p className="px-2 py-1 text-[13px] text-muted">No past chats yet.</p>}
-                {past.map((p) => (
-                  <button key={p.id} type="button" onClick={() => void openPast(p.id)} className="block w-full truncate rounded-xl px-2 py-2 text-left text-[13px] text-body hover:bg-surface-2">{p.title || 'Chat'}</button>
-                ))}
-              </div>
-            )}
-
-            {!lines.length && !past && aiEnabled && !session && (
-              <div className="flex h-full flex-col justify-end pb-2">
-                <p className="text-2xl font-bold text-grad">{firstName ? `Hi ${firstName},` : 'Hi,'}</p>
-                <p className="mb-4 text-muted">how can I help{leadId ? ' with this lead' : ''}?</p>
-                {!!commands.length && (
-                  <div className="ai-cmd-list mb-3">
-                    <p className="mb-1.5 text-xs font-bold text-muted">Your commands</p>
-                    <div className="flex flex-wrap gap-1.5">
-                      {commands.map((cmd) => (
-                        <button key={cmd.id} type="button" onClick={() => void runCommand(cmd)} aria-label={cmd.name} title={cmd.description || undefined} aria-description={cmd.description || undefined}
-                          className="ai-cmd press inline-flex min-h-11 items-center gap-1.5 rounded-2xl border border-brand/30 bg-brand-soft px-3.5 py-2 text-left text-[13px] font-semibold text-brand-ink hover:-translate-y-px hover:shadow-sm">
-                          <Zap size={14} className="shrink-0" aria-hidden />{cmd.name}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                )}
-                <div className="space-y-2">
-                  {SUGGESTIONS.map((s) => (
-                    <button key={s} onClick={() => void ask(s)} className="press flex min-h-11 w-full items-center gap-2 rounded-2xl border border-line bg-surface px-3.5 py-2.5 text-left text-[13px] text-body hover:-translate-y-px hover:border-brand/40 hover:bg-brand-soft hover:shadow-sm"><Sparkles size={14} className="shrink-0 text-brand" />{s}</button>
-                  ))}
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-5">
-              {lines.map((l, i) => l.role === 'user' ? (
-                <div key={i} className="flex justify-end">
-                  <p className="max-w-[85%] rounded-3xl rounded-br-lg bg-surface-2 px-4 py-2.5 text-[15px] break-words whitespace-pre-line text-ink">{l.text}</p>
-                </div>
-              ) : l.note ? (
-                <p key={i} className="text-center text-[12.5px] text-muted">{l.text}</p>
-              ) : (
-                <div key={i} className="flex gap-2.5">
-                  <span className={cx('mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full', l.failed ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300' : 'bg-brand-soft text-brand-ink')}><Sparkles size={14} /></span>
-                  <div className="min-w-0 flex-1">
-                    {!!l.text && <RichText text={l.text} className={cx('text-[15px] leading-relaxed', l.failed ? 'text-red-700 dark:text-red-300' : 'text-ink')} />}
-                    {!!l.tools?.length && (
-                      <p className="mt-1.5 flex flex-wrap items-center gap-1 text-[11.5px] text-muted">
-                        <Search size={12} aria-hidden />Looked up: {[...new Set(l.tools.map((t) => t.label))].join(', ')}
-                      </p>
-                    )}
-                    {l.action && <ActionCard card={l.action} onDecide={tapDecide} onRefresh={refreshAction} />}
-                    {l.job && <JobBlock job={l.job} onStop={stopJob} onDecide={tapDecide} onRefresh={refreshAction} onCheck={refreshJob} />}
-                    {!l.failed && !!l.text && <div className="-ml-2 mt-1"><CopyButton text={l.text} /></div>}
-                  </div>
-                </div>
-              ))}
-              {busy && (
-                <div className="flex items-center gap-2.5" role="status" aria-label="Thinking">
-                  <span className="flex size-7 items-center justify-center rounded-full bg-brand-soft text-brand-ink"><Sparkles size={14} /></span>
-                  <span className="dots text-muted" aria-hidden="true"><span /><span /><span /></span>
-                </div>
-              )}
-            </div>
-            <div ref={end} />
-          </div>
-
-          {notice && (
-            <div className="mx-3 mb-1 flex items-start gap-2 rounded-xl bg-amber-50 px-3 py-2 text-[12.5px] text-amber-900 dark:bg-amber-950/40 dark:text-amber-200" role="status">
-              <p className="flex-1">{notice}</p>
-              <button type="button" aria-label="Dismiss" onClick={() => setNotice('')} className="-m-1 rounded-md p-1 hover:bg-amber-100 dark:hover:bg-amber-900/40"><X size={14} /></button>
-            </div>
-          )}
-
-          {session ? (
-            <div className="border-t border-line/60 px-3 pt-3 pb-3" aria-label="Voice">
-              <div className="flex flex-col items-center gap-2">
-                <button ref={orb} type="button" onClick={orbTap} aria-label={orbLabel} title={orbLabel} aria-disabled={phase === 'processing' || undefined} data-state={phase} className="voice-orb">
-                  <span className="voice-orb-ring" aria-hidden="true" />
-                  <span className="voice-orb-core" aria-hidden="true">
-                    {phase === 'speaking' ? <Volume2 size={26} /> : phase === 'processing' ? <AudioLines size={26} /> : phase === 'failed' ? <MicOff size={26} /> : <Mic size={26} />}
-                  </span>
-                </button>
-                <p role="status" aria-live="polite" className={cx('line-clamp-3 min-h-[1.5rem] max-w-full px-2 text-center text-[14px] break-words', phase === 'failed' ? 'text-red-700 dark:text-red-300' : 'text-body')}>
-                  {status || (phase === 'idle' ? 'Tap the mic to speak.' : '')}
-                </p>
-              </div>
-              <div className="mt-2 flex flex-wrap items-center justify-center gap-1.5">
-                {phase === 'listening' && (
-                  <button type="button" onClick={() => listening.current?.stop()} className="press inline-flex h-9 items-center gap-1.5 rounded-full bg-brand px-3.5 text-[13px] font-semibold text-white dark:text-slate-950">
-                    <ArrowUp size={15} />Send
-                  </button>
-                )}
-                <button type="button" onClick={endVoice} className="press inline-flex h-9 items-center gap-1.5 rounded-full border border-line bg-surface px-3.5 text-[13px] font-semibold text-ink hover:bg-surface-2">
-                  <Square size={12} fill="currentColor" />Stop
-                </button>
-                <IconButton label={v.muted ? 'Read answers aloud' : 'Mute answers'} onClick={toggleMute} className="size-9 rounded-full">
-                  {v.muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
-                </IconButton>
-                {!v.inApp && (
-                  <button type="button" aria-label={`Mode: ${v.mode === 'push' ? 'push to talk' : 'continuous'}. Tap to change.`} onClick={() => setPref({ mode: v.mode === 'push' ? 'continuous' : 'push' })}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[12.5px] text-body hover:bg-surface-2">
-                    <AudioLines size={15} />{v.mode === 'push' ? 'Push to talk' : 'Continuous'}
-                  </button>
-                )}
-                {nextLang && (
-                  <button type="button" aria-label={`Language: ${LANG_NAMES[v.lang]}. Tap for ${LANG_NAMES[nextLang]}.`} onClick={() => setPref({ lang: nextLang })}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3 text-[12.5px] text-body hover:bg-surface-2">
-                    <Languages size={15} />{LANG_NAMES[v.lang]}
-                  </button>
-                )}
-              </div>
-              {v.inApp && (
-                <p className="mt-2 px-2 text-center text-[11.5px] text-body">
-                  The microphone is used only while you use the mic button. Your words are turned into text through the company server (Google's speech service); the recording is not kept.
-                </p>
-              )}
-            </div>
-          ) : (
-            <form onSubmit={(e: FormEvent) => { e.preventDefault(); void ask(text); }} className="px-3 pt-1 pb-3">
-              {!!commands.length && lines.length > 0 && (
-                <div className="ai-cmd-row scroll-thin -mx-1 mb-1.5 flex gap-1.5 overflow-x-auto px-1 pb-0.5" role="group" aria-label="Your commands">
-                  {commands.map((cmd) => (
-                    <button key={cmd.id} type="button" onClick={() => void runCommand(cmd)} disabled={busy} aria-label={cmd.name} title={cmd.description || undefined} aria-description={cmd.description || undefined}
-                      className="ai-cmd press inline-flex h-9 shrink-0 items-center gap-1 rounded-full border border-brand/30 bg-brand-soft px-3 text-[12.5px] font-semibold whitespace-nowrap text-brand-ink disabled:opacity-40">
-                      <Zap size={13} aria-hidden />{cmd.name}
-                    </button>
-                  ))}
-                </div>
-              )}
-              <div className="flex items-end gap-2 rounded-3xl border border-line bg-surface px-3 py-2 shadow-sm focus-within:border-brand/60">
-                <textarea ref={box} rows={1} aria-label="Ask the assistant" placeholder="Ask anything" value={text} maxLength={4000}
-                  onChange={(e) => setText(e.target.value)} onKeyDown={onKey}
-                  className="max-h-36 min-h-[28px] flex-1 resize-none bg-transparent py-1 text-[15px] text-ink placeholder:text-muted focus:outline-none focus-visible:outline-none" />
-                {voiceOn && (
-                  <button ref={micBtn} type="button" aria-label="Speak your question" title="Speak" onClick={() => void startVoice()} disabled={busy}
-                    className="flex size-9 shrink-0 items-center justify-center rounded-full text-brand-ink hover:bg-brand-soft disabled:opacity-30">
-                    <Mic size={18} />
-                  </button>
-                )}
-                {busy ? (
-                  <button key="stop" type="button" aria-label="Stop" title="Stop" onClick={stopAsk}
-                    className="flex size-9 shrink-0 items-center justify-center rounded-full bg-ink text-surface hover:opacity-90">
-                    <Square size={13} fill="currentColor" />
-                  </button>
-                ) : (
-                  <button key="send" type="submit" aria-label="Send" disabled={!text.trim()}
-                    className="flex size-9 shrink-0 items-center justify-center rounded-full bg-brand text-white transition-opacity hover:bg-brand-strong disabled:opacity-30 dark:text-slate-950">
-                    <ArrowUp size={18} />
-                  </button>
-                )}
-              </div>
-              <p className="mt-1.5 text-center text-[11px] text-muted">AI can make mistakes. Nothing in the CRM changes until you press Yes on a card.</p>
-            </form>
-          )}
+      {pageMode && slot && createPortal(
+        <section ref={panel} aria-label="AI assistant" className="ai-panel ai-page mx-auto flex h-full max-w-5xl flex-col overflow-hidden bg-surface sm:my-3 sm:h-[calc(100%-1.5rem)] sm:rounded-3xl sm:border sm:border-line sm:shadow-sm">
+          {body}
+        </section>,
+        slot,
+      )}
+      {open && !pageMode && (
+        <aside ref={panel} aria-label="AI assistant"
+          className={cx('ai-panel fade-in fixed inset-0 z-50 flex flex-col overflow-hidden bg-surface shadow-2xl',
+            !inApp && 'sm:inset-auto sm:right-4 sm:bottom-4 sm:h-[min(86dvh,880px)] sm:w-[520px] sm:rounded-3xl sm:border sm:border-line')}>
+          {body}
         </aside>
       )}
     </>

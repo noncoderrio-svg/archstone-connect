@@ -10,10 +10,10 @@ import { clauseSql, leadFilters } from '../filters.ts';
 import { managerChain, teamOf } from '../hierarchy.ts';
 import { agentPerformance } from '../performance.ts';
 import { protectionOf } from '../protection.ts';
-import { buildReport, summaryLine, targetProgress } from '../reports.ts';
+import { buildReport, summaryLine, targetProgress, type Report } from '../reports.ts';
 import { featureOn } from '../workplace.ts';
 import { WRITE_TOOLS } from './actions.ts';
-import { toolAllowed, type ExecTool, type ReadTool } from './toolBase.ts';
+import { toolAllowed, type ExecTool, type ReadTool, type ToolSettings } from './toolBase.ts';
 
 export type { ExecTool, Outcome, Prepared, ReadTool, WriteTool } from './toolBase.ts';
 export { toolAllowed };
@@ -45,6 +45,105 @@ function leadRows(user: SessionUser, q: Record<string, unknown>, order: string, 
   return { total, shown: leads.length, leads };
 }
 
+// ---------- Names instead of ids (Release G) ----------
+// The AI may write "Skyline" or "Priya" instead of an id. The server picks the closest name, only among what this person
+// may see: projects as list_projects shows them, people as list_staff shows them. The chosen name goes back in `matched`.
+const normName = (v: string) => v.normalize('NFC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+
+/** How well a written name fits a real one, 0 to 100. 30 or more counts as a match. */
+export function nameScore(written: string, real: string): number {
+  const w = normName(written);
+  const n = normName(real);
+  if (w.length < 2 || !n) return 0;
+  if (w === n) return 100;
+  if (n.includes(w) || w.includes(n)) return 60 + (20 * Math.min(w.length, n.length)) / Math.max(w.length, n.length);
+  const wt = w.split(' ');
+  const nt = n.split(' ');
+  const hits = wt.filter((t) => t.length > 1 && nt.some((u) => u === t || (t.length >= 3 && u.length >= 3 && (u.startsWith(t) || t.startsWith(u))))).length;
+  return hits ? 20 + (30 * hits) / Math.max(wt.length, nt.length) : 0;
+}
+
+/** The best match in the list (the first one on a tie), or null when nothing scores 30. */
+export function bestName<T>(written: string, list: T[], nameOf: (x: T) => string): T | null {
+  let best: T | null = null;
+  let top = 0;
+  for (const x of list) {
+    const score = nameScore(written, nameOf(x));
+    if (score > top) { top = score; best = x; }
+  }
+  return top >= 30 ? best : null;
+}
+
+/** Projects this person may look up, as list_projects shows them. */
+const visibleProjects = () => all<{ id: number; name: string }>('SELECT id, name FROM projects ORDER BY name LIMIT 200');
+
+/** Active people this person works with, as list_staff shows them (an admin: everyone active). */
+export function visibleStaff(user: SessionUser) {
+  const ids = user.role === 'admin' ? null : [...new Set([user.id, ...managerChain(user.id), ...teamOf(user.id)])];
+  return all<{ id: number; name: string; role: string }>(
+    `SELECT id, name, role FROM users WHERE status = 'active'${ids ? ` AND id IN (${ids.map(() => '?').join(',')})` : ''} ORDER BY name`,
+    ...(ids ?? []),
+  );
+}
+
+const projectName = z.string().trim().min(1).max(80).optional().describe('Project name as the user said it, e.g. "Skyline" (instead of project_id)');
+const ownerName = z.string().trim().min(1).max(60).optional().describe('Person\'s name as the user said it, e.g. "Priya" (instead of owner_id)');
+
+type Resolved = { project_id?: number; owner_id?: number; matched?: { project?: string; owner?: string } };
+type NotFound = { not_found: string; choices: string[] };
+
+/** Turns project / owner names into ids inside this person's view. An id given with the name wins. */
+export function resolveNames(user: SessionUser, a: { project?: string; owner?: string; project_id?: number; owner_id?: number }): Resolved | NotFound {
+  const out: Resolved = { project_id: a.project_id, owner_id: a.owner_id };
+  const matched: { project?: string; owner?: string } = {};
+  if (a.project && !a.project_id) {
+    const list = visibleProjects();
+    const p = bestName(a.project, list, (x) => x.name);
+    if (!p) return { not_found: `No project called "${a.project.slice(0, 60)}". Choose one of these names.`, choices: list.slice(0, 30).map((x) => x.name) };
+    out.project_id = p.id;
+    matched.project = p.name;
+  }
+  if (a.owner && !a.owner_id) {
+    const list = visibleStaff(user);
+    const u = bestName(a.owner, list, (x) => x.name);
+    if (!u) return { not_found: `No one called "${a.owner.slice(0, 60)}" among the people this user works with. Choose one of these names.`, choices: list.slice(0, 30).map((x) => x.name) };
+    out.owner_id = u.id;
+    matched.owner = u.name;
+  }
+  if (matched.project || matched.owner) out.matched = matched;
+  return out;
+}
+const notFound = (r: Resolved | NotFound): r is NotFound => 'not_found' in r;
+/** Adds `matched` to a result when a name was used. */
+const withMatched = <T extends object>(r: Resolved, data: T) => (r.matched ? { matched: r.matched, ...data } : data);
+
+/** report_summary, compact (Release G): totals and the top 10 of each breakdown, never the whole report. */
+export function compactReport(r: Report, days: number) {
+  const top = <T>(rows: T[], n = 10) => rows.slice(0, n);
+  const booked = r.funnel.find((f) => f.stage === 'Booked')?.count ?? 0;
+  const visits = r.sources.reduce((sum, x) => sum + (Number(x.visits) || 0), 0);
+  return {
+    days,
+    summary: summaryLine(r),
+    totals: {
+      new_leads: r.newLeads, site_visits: visits, booked,
+      scheduled_lakhs: r.collections?.scheduled ?? 0, collected_lakhs: r.collections?.collected ?? 0, overdue_lakhs: r.collections?.overdue ?? 0,
+    },
+    by_stage: Object.fromEntries(r.funnel.filter((f) => f.count).map((f) => [f.stage, f.count])),
+    by_source: top(r.sources).map((x) => ({
+      source: x.source, leads: x.leads, qualified: x.qualified, visits: x.visits, booked: x.booked,
+      ...(r.canSeeSpend ? { spend_inr: x.spend, cost_per_lead_inr: x.cpl } : {}),
+    })),
+    ...(r.sources.length > 10 ? { more_sources: r.sources.length - 10 } : {}),
+    by_project: top(r.projects).map((x) => ({ project: x.project, leads: x.leads, hot: x.hot, booked: x.booked, revenue_lakhs: x.revenue_lakhs })),
+    ...(r.projects.length > 10 ? { more_projects: r.projects.length - 10 } : {}),
+    by_owner: top(r.team.filter((x) => x.leads || x.calls || x.visits || x.booked)).map((x) => ({
+      name: x.name, leads: x.leads, calls: x.calls, connected: x.connected, visits: x.visits, booked: x.booked,
+    })),
+    lost_reasons: top(r.lost, 5),
+  };
+}
+
 const SORT_SQL = { activity: 'l.last_activity_at DESC', newest: 'l.created_at DESC', score: 'l.score DESC, l.last_activity_at DESC' } as const;
 
 const READ_TOOLS: ReadTool[] = [
@@ -59,7 +158,9 @@ const READ_TOOLS: ReadTool[] = [
       temperature: z.enum(['Hot', 'Warm', 'Cold']).optional(),
       source: z.string().max(40).optional(),
       project_id: id.optional(),
+      project: projectName,
       owner_id: id.optional().describe('Leads owned by this person'),
+      owner: ownerName,
       unassigned: z.boolean().optional().describe('Only leads with no owner'),
       follow_up: z.enum(['overdue', 'today', 'upcoming', 'none']).optional(),
       created_from: day.optional().describe('India date YYYY-MM-DD'),
@@ -68,13 +169,17 @@ const READ_TOOLS: ReadTool[] = [
       sort: z.enum(['activity', 'newest', 'score']).default('activity'),
       limit: limit(25, 10),
     }),
-    run: (user, a) => leadRows(user, {
-      q: a.text, stage: a.stage, temperature: a.temperature, source: a.source, project: a.project_id ? String(a.project_id) : undefined,
-      owner: a.unassigned ? 'none' : a.owner_id ? String(a.owner_id) : undefined, task: a.follow_up,
-      created_from: a.created_from ? istMidnightUtc(a.created_from) : undefined,
-      created_to: a.created_to ? istMidnightUtc(addDays(a.created_to, 1)) : undefined,
-      kind: a.kind === 'all' ? undefined : a.kind,
-    }, SORT_SQL[a.sort as keyof typeof SORT_SQL], a.limit),
+    run: (user, a) => {
+      const r = resolveNames(user, a);
+      if (notFound(r)) return r;
+      return withMatched(r, leadRows(user, {
+        q: a.text, stage: a.stage, temperature: a.temperature, source: a.source, project: r.project_id ? String(r.project_id) : undefined,
+        owner: a.unassigned ? 'none' : r.owner_id ? String(r.owner_id) : undefined, task: a.follow_up,
+        created_from: a.created_from ? istMidnightUtc(a.created_from) : undefined,
+        created_to: a.created_to ? istMidnightUtc(addDays(a.created_to, 1)) : undefined,
+        kind: a.kind === 'all' ? undefined : a.kind,
+      }, SORT_SQL[a.sort as keyof typeof SORT_SQL], a.limit));
+    },
   },
   {
     name: 'get_lead_details',
@@ -119,17 +224,24 @@ const READ_TOOLS: ReadTool[] = [
     label: 'Hot leads',
     description: 'Open Hot leads the user may see, highest score first, with owner and next follow-up.',
     kind: 'read',
-    args: z.object({ project_id: id.optional(), owner_id: id.optional(), limit: limit(25, 10) }),
-    run: (user, a) => leadRows(user, { temperature: 'Hot', project: a.project_id ? String(a.project_id) : undefined, owner: a.owner_id ? String(a.owner_id) : undefined },
-      'l.score DESC, l.last_activity_at DESC', a.limit, " AND l.stage NOT IN ('Booked','Lost','Unqualified')"),
+    args: z.object({ project_id: id.optional(), project: projectName, owner_id: id.optional(), owner: ownerName, limit: limit(25, 10) }),
+    run: (user, a) => {
+      const r = resolveNames(user, a);
+      if (notFound(r)) return r;
+      return withMatched(r, leadRows(user, { temperature: 'Hot', project: r.project_id ? String(r.project_id) : undefined, owner: r.owner_id ? String(r.owner_id) : undefined },
+        'l.score DESC, l.last_activity_at DESC', a.limit, " AND l.stage NOT IN ('Booked','Lost','Unqualified')"));
+    },
   },
   {
     name: 'get_followups',
     label: 'Follow-ups',
     description: 'Open follow-up tasks: overdue, due today, or upcoming. Managers see their team; others see their own. Returns counts for all three and the list for the chosen view.',
     kind: 'read',
-    args: z.object({ view: z.enum(['overdue', 'today', 'upcoming']).default('overdue'), owner_id: id.optional(), limit: limit(25, 10) }),
-    run: (user, a) => {
+    args: z.object({ view: z.enum(['overdue', 'today', 'upcoming']).default('overdue'), owner_id: id.optional(), owner: ownerName, limit: limit(25, 10) }),
+    run: (user, input) => {
+      const r = resolveNames(user, input);
+      if (notFound(r)) return r;
+      const a = { ...input, owner_id: r.owner_id };
       const scope = leadScope(user);
       const mine = !isManager(user.role);
       const base = `${scope.sql}${mine ? ' AND t.owner_id = ?' : ''}${a.owner_id ? ' AND t.owner_id = ?' : ''}`;
@@ -141,13 +253,13 @@ const READ_TOOLS: ReadTool[] = [
       };
       const now = nowIso();
       const count = (v: string) => get<{ n: number }>(`SELECT COUNT(*) n FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE ${base} AND t.completed_at IS NULL AND ${due[v]}`, ...params, now)!.n;
-      return {
+      return withMatched(r, {
         counts: { overdue: count('overdue'), today: count('today'), upcoming: count('upcoming') },
         view: a.view,
         tasks: all(`SELECT t.id, t.lead_id, l.name AS lead_name, l.temperature, t.type, t.due_at, substr(t.notes, 1, 200) AS notes, u.name AS owner
           FROM tasks t JOIN leads l ON l.id = t.lead_id LEFT JOIN users u ON u.id = t.owner_id
           WHERE ${base} AND t.completed_at IS NULL AND ${due[a.view]} ORDER BY ${a.view === 'overdue' ? 'l.score DESC, t.due_at ASC' : 't.due_at ASC'} LIMIT ?`, ...params, now, a.limit),
-      };
+      });
     },
   },
   {
@@ -180,18 +292,21 @@ const READ_TOOLS: ReadTool[] = [
     feature: 'bookings',
     roles: BOOKING_ROLES,
     viewOnlyOk: true,
-    args: z.object({ project_id: id.optional(), from: day.optional().describe('Booked on or after this India date'), to: day.optional().describe('Booked on or before this India date (inclusive)'), limit: limit(25, 10) }),
-    run: (user, a) => {
+    args: z.object({ project_id: id.optional(), project: projectName, from: day.optional().describe('Booked on or after this India date'), to: day.optional().describe('Booked on or before this India date (inclusive)'), limit: limit(25, 10) }),
+    run: (user, input) => {
+      const r = resolveNames(user, input);
+      if (notFound(r)) return r;
+      const a = { ...input, project_id: r.project_id };
       const scope = leadScope(user);
       const where = `${scope.sql}${a.project_id ? ' AND u.project_id = ?' : ''}${a.from ? ' AND datetime(b.created_at) >= datetime(?)' : ''}${a.to ? ' AND datetime(b.created_at) < datetime(?)' : ''}`;
       const params = [...scope.params, ...(a.project_id ? [a.project_id] : []), ...(a.from ? [istMidnightUtc(a.from)] : []), ...(a.to ? [istMidnightUtc(addDays(a.to, 1))] : [])];
-      return {
+      return withMatched(r, {
         total: get<{ n: number }>(`SELECT COUNT(*) n FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id WHERE ${where}`, ...params)!.n,
         bookings: all(`SELECT b.id, b.lead_id, l.name AS buyer, u.tower, u.number AS flat, p.name AS project, b.amount_lakhs, b.status, b.handover_status, b.created_at,
             COALESCE((SELECT SUM(x.amount_lakhs) FROM payments x WHERE x.booking_id = b.id AND x.paid_at IS NOT NULL), 0) AS collected_lakhs
           FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id
           WHERE ${where} ORDER BY b.id DESC LIMIT ?`, ...params, a.limit),
-      };
+      });
     },
   },
   {
@@ -231,14 +346,15 @@ const READ_TOOLS: ReadTool[] = [
   {
     name: 'report_summary',
     label: 'Report summary',
-    description: 'The sales report for the last N days (new leads, funnel by stage, site visits, bookings, sources, team), limited to what the user may see. Same numbers as the Reports page.',
+    description: 'The sales report for the last N days, limited to what the user may see: totals, leads by stage, and the top 10 by source, project and person. Same numbers as the Reports page.',
     kind: 'read',
     permission: 'reports.view',
     feature: 'reports',
-    args: z.object({ days: z.coerce.number().int().min(1).max(365).default(30), project_id: id.optional() }),
+    args: z.object({ days: z.coerce.number().int().min(1).max(365).default(30), project_id: id.optional(), project: projectName }),
     run: (user, a) => {
-      const r = buildReport(user, a.days, { project: a.project_id ? String(a.project_id) : undefined });
-      return { days: a.days, summary: summaryLine(r), report: r };
+      const r = resolveNames(user, a);
+      if (notFound(r)) return r;
+      return withMatched(r, compactReport(buildReport(user, a.days, { project: r.project_id ? String(r.project_id) : undefined }), a.days));
     },
   },
   {
@@ -247,12 +363,17 @@ const READ_TOOLS: ReadTool[] = [
     description: 'Calls, follow-ups done on time, site visits and bookings per person, for people the user may see (their team; just themselves for non-managers). Default: last 30 days.',
     kind: 'read',
     feature: 'performance',
-    args: z.object({ from: day.optional(), to: day.optional().describe('Inclusive'), project_id: id.optional() }),
-    run: (user, a) => agentPerformance(user, {
-      ...(a.from ? { created_from: new Date(Date.parse(`${a.from}T00:00:00+05:30`)).toISOString() } : {}),
-      ...(a.to ? { created_to: new Date(Date.parse(`${addDays(a.to, 1)}T00:00:00+05:30`) - 1).toISOString() } : {}),
-      ...(a.project_id ? { project: String(a.project_id) } : {}),
-    } as Record<string, string>),
+    args: z.object({ from: day.optional(), to: day.optional().describe('Inclusive'), project_id: id.optional(), project: projectName }),
+    run: (user, a) => {
+      const r = resolveNames(user, a);
+      if (notFound(r)) return r;
+      const perf = agentPerformance(user, {
+        ...(a.from ? { created_from: new Date(Date.parse(`${a.from}T00:00:00+05:30`)).toISOString() } : {}),
+        ...(a.to ? { created_to: new Date(Date.parse(`${addDays(a.to, 1)}T00:00:00+05:30`) - 1).toISOString() } : {}),
+        ...(r.project_id ? { project: String(r.project_id) } : {}),
+      } as Record<string, string>);
+      return r.matched ? { matched: r.matched, performance: perf } : perf;
+    },
   },
   {
     name: 'get_my_targets',
@@ -292,6 +413,50 @@ const READ_TOOLS: ReadTool[] = [
 export const TOOLS: ExecTool[] = [...READ_TOOLS, ...WRITE_TOOLS];
 
 export const toolByName = (name: string) => TOOLS.find((t) => t.name === name);
+
+/** Release G: what the person sees while a tool runs ("Checking follow-ups"). */
+const STEP_LABELS: Record<string, string> = {
+  search_leads: 'Searching leads', get_lead_details: 'Reading the lead', get_lead_history: "Reading the lead's history",
+  get_hot_leads: 'Checking hot leads', get_followups: 'Checking follow-ups', get_site_visits: 'Checking site visits',
+  get_bookings: 'Checking bookings', list_projects: 'Checking projects', list_call_lists: 'Checking calling lists',
+  report_summary: 'Reading the report', get_team_performance: 'Checking team performance', get_my_targets: 'Checking your targets',
+  list_staff: 'Checking the team list',
+};
+export const FINAL_STEP_LABEL = 'Putting the answer together';
+export function stepLabel(name: string): string {
+  if (STEP_LABELS[name]) return STEP_LABELS[name];
+  return toolByName(name)?.kind === 'write' ? 'Preparing a change' : 'Looking it up';
+}
+
+const VISIT_NOT_HAPPENING = new Set(['Cancelled', 'No Show']);
+/**
+ * Release G: a short "today at a glance" line for this person (counts only), so "what first today" can be answered at
+ * once. Each count comes from the same look-up tool, as this person, and only when they may use that tool.
+ * Never throws: a count that cannot be read is left out.
+ */
+export function todayAtAGlance(user: SessionUser, s: ToolSettings): string {
+  const usable = (name: string) => {
+    const t = toolByName(name);
+    return t && t.kind === 'read' && !toolAllowed(user, t, s) ? t : null;
+  };
+  const runTool = (name: string, args: Record<string, unknown>): any => {
+    const t = usable(name);
+    if (!t) return null;
+    try { return t.run(user, t.args.parse(args)); } catch { return null; }
+  };
+  const parts: string[] = [];
+  const f = runTool('get_followups', { view: 'today', limit: 1 });
+  if (f?.counts) parts.push(`${f.counts.overdue} overdue follow-ups`, `${f.counts.today} follow-ups due today`);
+  const v = runTool('get_site_visits', { limit: 1 });
+  // Visits that will not happen (cancelled, no show) are not counted.
+  if (v?.by_status) parts.push(`${Object.entries(v.by_status as Record<string, number>).filter(([st]) => !VISIT_NOT_HAPPENING.has(st)).reduce((a, [, n]) => a + Number(n || 0), 0)} site visits today`);
+  const hot = runTool('get_hot_leads', { limit: 1 });
+  if (typeof hot?.total === 'number') parts.push(`${hot.total} hot leads open`);
+  const today = istToday();
+  const fresh = runTool('search_leads', { created_from: today, created_to: today, limit: 1 });
+  if (typeof fresh?.total === 'number') parts.push(`${fresh.total} new leads today`);
+  return parts.length ? `Today at a glance for this employee: ${parts.join(', ')}.` : '';
+}
 
 /** JSON schema for the AI, from the zod arguments. */
 export function toolSpec(tool: ExecTool) {
