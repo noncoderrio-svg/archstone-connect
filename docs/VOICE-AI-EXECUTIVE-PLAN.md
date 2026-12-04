@@ -1,6 +1,6 @@
 # CRM Voice AI Executive — Stage 1: audit and plan
 
-Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Release D (custom commands and jobs) live (2026-12-04), adds the tables ai_commands, ai_jobs and ai_job_steps; no commands exist until an admin makes them. Release E (AI audit, limits, spoken alerts) live (2026-12-04), no database changes; new limits and spoken alerts are off until an admin turns them on. Release F (voice in the Android app 1.4, AI records erased with a lead) live (2026-12-04), no database changes; app 1.4 must be uploaded in Settings and installed on phones. D1 and D3 are decided.** See sections 10 to 15.
+Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Release D (custom commands and jobs) live (2026-12-04), adds the tables ai_commands, ai_jobs and ai_job_steps; no commands exist until an admin makes them. Release E (AI audit, limits, spoken alerts) live (2026-12-04), no database changes; new limits and spoken alerts are off until an admin turns them on. Release F (voice in the Android app 1.4, AI records erased with a lead) live (2026-12-04), no database changes; app 1.4 must be uploaded in Settings and installed on phones. Release G (faster, talking assistant with reliable voice and a new look) live (2026-12-04), no database changes; the recommended AI Command Center settings in section 16 need an admin. D1 and D3 are decided.** See sections 10 to 16.
 Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
 
 ---
@@ -400,7 +400,7 @@ Every release adds automated tests (the CRM has 541 today) covering: permissions
 
 ## 16. Release G: a faster assistant that talks, hears the whole question and looks better (2026-12-04)
 
-**Built, not yet live.** No new tables or columns. Web and server only; the Android app 1.4 needs no update.
+**Live (2026-12-04).** No new tables or columns. Web and server only; the Android app 1.4 needs no update.
 
 **Why:** the owner said the assistant was too slow, did not talk, cut off his voice and looked bad. Voice questions reached the AI as "A" or "is pending". A simple "what first today" took 6 look-ups over 3 Opus calls, and the answers were long lists.
 
