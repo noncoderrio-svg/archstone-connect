@@ -1,6 +1,6 @@
 # CRM Voice AI Executive — Stage 1: audit and plan
 
-Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Release D (custom commands and jobs) built and tested, waiting for your approval to go live, because it adds tables. Still open: D1 (phone-app microphone) and D3 (model).** See sections 10 to 13.
+Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Release D (custom commands and jobs) live (2026-12-04), adds the tables ai_commands, ai_jobs and ai_job_steps; no commands exist until an admin makes them. Still open: D1 (phone-app microphone) and D3 (model).** See sections 10 to 13.
 Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
 
 ---
@@ -260,7 +260,7 @@ Every release adds automated tests (the CRM has 541 today) covering: permissions
 
 **Not checked:** a real AI model proposing changes, a real microphone, and real phones. The first real use, with the switch on for one admin first, is the real test.
 
-## 13. Release D: custom commands and multi-step jobs (2026-12-04, not live yet)
+## 13. Release D: custom commands and multi-step jobs (2026-12-04, live)
 
 **What it does**
 - An admin can make commands in AI Command Center → **Custom commands** without changing code. Each command has:
