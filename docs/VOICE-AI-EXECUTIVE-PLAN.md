@@ -1,6 +1,6 @@
 # CRM Voice AI Executive — Stage 1: audit and plan
 
-Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Release D (custom commands and jobs) live (2026-12-04), adds the tables ai_commands, ai_jobs and ai_job_steps; no commands exist until an admin makes them. Release E (AI audit, limits, spoken alerts) built and tested, not live yet; no database changes. Still open: D1 (phone-app microphone) and D3 (model).** See sections 10 to 14.
+Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Release D (custom commands and jobs) live (2026-12-04), adds the tables ai_commands, ai_jobs and ai_job_steps; no commands exist until an admin makes them. Release E (AI audit, limits, spoken alerts) live (2026-12-04), no database changes; new limits and spoken alerts are off until an admin turns them on. Still open: D1 (phone-app microphone) and D3 (model).** See sections 10 to 14.
 Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
 
 ---
@@ -322,6 +322,8 @@ Every release adds automated tests (the CRM has 541 today) covering: permissions
 **Not checked:** a real AI model running a command end to end, voice-started commands with a real microphone, and real phones.
 
 ## 14. Release E: AI audit center, cost limits, spoken alerts (2026-12-04)
+
+**Live** on 2026-12-04 (commit a0118fd).
 
 **What it adds** (no new tables or columns; everything lives in existing JSON fields and settings rows):
 - **AI Audit page** (`/ai-audit`, admins only; the server checks admin role and "Change settings"). Tabs: Chats (voice or typed, cost, the transcript in a side panel), Tool calls, Failures (command runs, change cards, refused or failed look-ups, failed AI calls), Approvals, Admin changes, Cost (per person per day and per month; speech to text, AI answers and read-aloud shown apart; read-aloud is on the device and free), Keep data. Each list has filters, paging and a CSV download. Phone numbers, emails and ID numbers are hidden on screen and in downloads. Opening a chat and downloading a file are recorded in the audit log.
