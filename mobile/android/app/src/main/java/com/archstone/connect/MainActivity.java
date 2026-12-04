@@ -9,6 +9,7 @@ import android.os.Bundle;
 import android.view.View;
 import android.view.WindowManager;
 import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
 import android.webkit.WebView;
 import androidx.activity.OnBackPressedCallback;
 import androidx.core.app.ActivityCompat;
@@ -17,7 +18,9 @@ import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
+import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeActivity;
+import com.getcapacitor.BridgeWebChromeClient;
 import org.json.JSONObject;
 
 public class MainActivity extends BridgeActivity {
@@ -94,6 +97,46 @@ public class MainActivity extends BridgeActivity {
         public void setScreenProtection(boolean on) {
             runOnUiThread(() -> applyScreenProtection(on));
         }
+
+        /**
+         * This app version lets the AI assistant use the microphone (only while the mic button is used).
+         * Older apps do not have this, so the CRM tells their users to update instead of showing a mic that fails.
+         * Only on the company CRM: any other site's mic request is always denied, so voice is shown as unavailable there.
+         */
+        @JavascriptInterface
+        public boolean micVoice() {
+            return onCrmPage();
+        }
+    }
+
+    /**
+     * Capacitor's own WebView helper (file uploads, alerts, location, full screen video all stay the same), with one
+     * extra rule for the microphone: only the company CRM may ask, and only for sound. Camera requests and any other
+     * site are refused. Android's own "Allow microphone?" prompt appears on the first mic tap, never at app start.
+     * Call sync never uses this or the microphone.
+     */
+    private static final class VoiceChromeClient extends BridgeWebChromeClient {
+        VoiceChromeClient(Bridge bridge) {
+            super(bridge);
+        }
+
+        @Override
+        public void onPermissionRequest(final PermissionRequest request) {
+            String origin = request.getOrigin() == null ? null : request.getOrigin().toString();
+            if (!isCrmOrigin(origin) || !onlyAudio(request.getResources())) {
+                request.deny();
+                return;
+            }
+            super.onPermissionRequest(request);
+        }
+
+        private static boolean onlyAudio(String[] resources) {
+            if (resources == null || resources.length == 0) return false;
+            for (String resource : resources) {
+                if (!PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) return false;
+            }
+            return true;
+        }
     }
 
     /** The page showing now, kept for the bridge, which runs off the main thread and cannot ask the WebView itself. */
@@ -117,6 +160,15 @@ public class MainActivity extends BridgeActivity {
     /** The company CRM's own address: the only place the app sends the person's sign-in (for uploaded alert sounds). */
     static boolean isCrmAddress(String url) {
         return isCrm(url);
+    }
+
+    /**
+     * The one check for who may use the microphone: the company CRM (https, the same address the app opens by default,
+     * mobile/www/index.html DEFAULT_SERVER and call sync's DEFAULT_SERVER). Another address typed on the start screen
+     * gets no microphone.
+     */
+    static boolean isCrmOrigin(String origin) {
+        return isCrm(origin);
     }
 
     private static boolean isCrm(String url) {
@@ -204,6 +256,8 @@ public class MainActivity extends BridgeActivity {
         super.onCreate(savedInstanceState);
         pendingLink = linkFrom(getIntent());
         getBridge().getWebView().addJavascriptInterface(new ArchstoneApp(), "ArchstoneApp");
+        // Same as Capacitor's, plus the microphone rule above. Nothing is asked here: the prompt waits for a mic tap.
+        getBridge().getWebView().setWebChromeClient(new VoiceChromeClient(getBridge()));
         // Which page is showing, so the call sync bridge answers the CRM only.
         getBridge().addWebViewListener(new com.getcapacitor.WebViewListener() {
             @Override

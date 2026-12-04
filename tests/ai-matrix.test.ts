@@ -647,7 +647,7 @@ describe('20. Voice on desktop and mobile browsers', () => {
       browser({ app: true, stt: true });
       const app = voice.voiceSupport();
       assert.deepEqual([app.mic, app.recorder, app.browserStt], [false, false, false]);
-      assert.equal(app.reason, 'Voice is not available in the Archstone app yet. Open the CRM in Chrome to use it.');
+      assert.equal(app.reason, 'Update the Archstone Connect app to use voice.'); // Release F: app 1.3 and older (no micVoice)
 
       browser({ secure: false, stt: true });
       const http = voice.voiceSupport();

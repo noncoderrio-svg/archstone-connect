@@ -1,6 +1,6 @@
 # CRM Voice AI Executive — Stage 1: audit and plan
 
-Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Release D (custom commands and jobs) live (2026-12-04), adds the tables ai_commands, ai_jobs and ai_job_steps; no commands exist until an admin makes them. Release E (AI audit, limits, spoken alerts) live (2026-12-04), no database changes; new limits and spoken alerts are off until an admin turns them on. Still open: D1 (phone-app microphone) and D3 (model).** See sections 10 to 14.
+Status: **Release A live (2026-12-03). Release B (voice) live (2026-12-03), no database changes. Release C (changes with your Yes) live (2026-12-03), adds the table ai_pending_actions; changes by the AI are off until an admin turns them on. Release D (custom commands and jobs) live (2026-12-04), adds the tables ai_commands, ai_jobs and ai_job_steps; no commands exist until an admin makes them. Release E (AI audit, limits, spoken alerts) live (2026-12-04), no database changes; new limits and spoken alerts are off until an admin turns them on. Release F (voice in the Android app 1.4, AI records erased with a lead) built (2026-12-04), not yet live, no database changes. D1 and D3 are decided.** See sections 10 to 15.
 Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
 
 ---
@@ -27,7 +27,7 @@ Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
 ## 2. What is missing
 
 1. **No tool calling.** Every AI call today is a single prompt with a fixed bundle of data. No tool registry, no confirmations.
-2. **No voice at all.** No microphone, speech-to-text or text-to-speech in the web app or the phone app.
+2. **No voice at all.** No microphone, speech-to-text or text-to-speech in the web app or the phone app. (Now built: Release B in browsers, Release F in the Android app 1.4.)
 3. **No AI usage or cost tracking.** Token usage from Claude and Gemini is thrown away; no budgets except for call AI.
 4. **Conversation history lives in the browser** and is sent back by the browser, so it could be forged. Once the AI can change data, history must be kept on the server.
 5. **Most write rules live inside route handlers**, not in reusable services: reassign team limits, the protection override, who may set Hot, stage rules, follow-up creation, site visits, call-list distribution. If an AI tool called the database directly it would skip these rules. They must be moved into services that both the screens and the AI use.
@@ -38,9 +38,9 @@ Date: 2026-12-03. Code base: branch `crm-ui-upgrade`, commit 1c5cbea.
 
 | # | Finding | Proposal |
 |---|---|---|
-| D1 | **Phone app and the microphone.** The CRM Android app has no `RECORD_AUDIO` permission, and the call module documents promise "the app never records". Voice commands in the app need the microphone. | Voice works first **in the browser** (desktop Chrome/Edge, phone Chrome), no app change. For the app: add microphone access **only while the user holds the mic button**, update the documents to say "the app records only spoken commands, never calls", new APK. Needs your yes. |
+| D1 | **Phone app and the microphone.** The CRM Android app has no `RECORD_AUDIO` permission, and the call module documents promise "the app never records". Voice commands in the app need the microphone. | Voice works first **in the browser** (desktop Chrome/Edge, phone Chrome), no app change. For the app: add microphone access **only while the user holds the mic button**, update the documents to say "the app records only spoken commands, never calls", new APK. Needs your yes. **Decided (yes) and built in Release F: Android app 1.4.** |
 | D2 | **Speech-to-text and text-to-speech provider.** Claude does not do speech. | STT: Gemini on the server (key already set up; works on every device including the app). TTS: the device's own voices first (free, has Indian English and Hindi on most phones), with a server voice provider as a later option you can switch on in the Command Center. |
-| D3 | **Which model.** | Claude Opus 5.5 (`claude-opus-5-5`, $4 / $20 per million tokens) as the main brain, at low effort for simple questions and higher effort for multi-step plans. You asked for cheaper models for simple commands: the Command Center gets a "fast model" setting (e.g. Claude Haiku 5.5, $0.10 / $0.50) used only if you switch it on. Gemini stays as the backup provider. Rough cost with caching: **about ₹2–4 per spoken command on Opus 5.5** (estimate, to be measured in Release A). |
+| D3 | **Which model.** | Claude Opus 5.5 (`claude-opus-5-5`, $4 / $20 per million tokens) as the main brain, at low effort for simple questions and higher effort for multi-step plans. You asked for cheaper models for simple commands: the Command Center gets a "fast model" setting (e.g. Claude Haiku 5.5, $0.10 / $0.50) used only if you switch it on. Gemini stays as the backup provider. Rough cost with caching: **about ₹2–4 per spoken command on Opus 5.5** (estimate, to be measured in Release A). **Decided:** Opus 5.5 stays the main model. To use a cheaper model, an admin sets "Fast model for short look-ups" in AI Command Center (off until set; `claude-haiku-5-5` recommended). |
 | D4 | **Where the AI loop runs.** | In the CRM server itself (a loop over the Claude Messages API, with the same loop for Gemini). Tools then run inside the CRM, with the speaker's own login and permissions. Anthropic's hosted agent service was considered and not chosen, because the tools must run against the CRM database and you also want Gemini as a fallback. |
 | D5 | **Roles.** The brief names Super Admin, Sales Manager, Team Leader, Sales Executive. | Use the CRM's existing roles (admin, site_head, sourcing_manager, closing_manager, payment_followup, telecaller) and the existing team hierarchy. No new roles. |
 | D6 | **HRM and money.** HRM is a separate app (orbit-hr); payments are financial. | Out of scope for now: the AI gets no HRM tools, cannot record or move payments, cannot delete anything, cannot change permissions. Bookings only as a *request for approval*, as today. |
@@ -118,8 +118,8 @@ Every release adds automated tests (the CRM has 541 today) covering: permissions
 ## 9. Decisions needed from you
 
 1. Approve this plan and the order of releases (start with Release A).
-2. D1: phone-app microphone for spoken commands only (can be decided before Release B).
-3. D3: Opus 5.5 as the main model, with an optional cheaper "fast model" switch.
+2. D1: phone-app microphone for spoken commands only (can be decided before Release B). **Decided: yes. Built in Release F (app 1.4).**
+3. D3: Opus 5.5 as the main model, with an optional cheaper "fast model" switch. **Decided: Opus 5.5 stays; the fast model setting is off until an admin sets it (`claude-haiku-5-5` recommended).**
 
 ## 10. Release A: what was built (2026-12-03)
 
@@ -166,7 +166,7 @@ Every release adds automated tests (the CRM has 541 today) covering: permissions
 - Usage now splits Answers and Speech to text, and prices have an "Audio in" column.
 
 **Not in this release:**
-- Voice inside the Archstone Android app. It needs microphone permission and a new app version: decision D1.
+- Voice inside the Archstone Android app. It needs microphone permission and a new app version: decision D1. (Built later in Release F, app 1.4.)
 - Wake word (D7).
 - Spoken alerts, which come in Release E.
 
@@ -369,4 +369,29 @@ Every release adds automated tests (the CRM has 541 today) covering: permissions
 - Spoken alerts in the Android app or in a closed tab. They work only while the CRM is open in a browser tab.
 - A background wake word.
 - New database tables or columns. Release E stores everything in existing JSON fields and settings rows.
-- Erasing AI audit rows when a lead is erased. Chats, tool calls, usage and change cards stay after a lead is erased. They are scrubbed whenever they are shown or exported, and the retention settings can prune them. **Follow-up:** add these rows to the lead erase. `tests/erase.test.ts` does not cover them yet.
+- Erasing AI audit rows when a lead is erased. Chats, tool calls, usage and change cards stay after a lead is erased. They are scrubbed whenever they are shown or exported, and the retention settings can prune them. **Follow-up:** add these rows to the lead erase. `tests/erase.test.ts` does not cover them yet. (Done in Release F: see section 15, `tests/ai-erase.test.ts`.)
+
+## 15. Release F: voice in the Android app, AI records erased with a lead (2026-12-04)
+
+**Built, not yet live.** No new tables or columns. Needs a new Android app (1.4) for voice in the app; the web part ships with the normal deploy.
+
+**Voice in the Android app (decision D1)**
+- The Archstone Connect app 1.4 (versionCode 5) may use the phone's microphone for the AI assistant only, and only while the mic button is used. Android asks "Allow microphone?" the first time someone taps the mic, never at app start.
+- Only the company CRM page (https, `crm.pyunoraomkar.com`) may use the microphone, and only for sound. Any other site opened in the app, and any camera request, is refused.
+- In the app the mic is always push to talk: it opens on a tap and closes after a short silence, Send, Stop or the longest clip. The continuous option is hidden. After a change card is read out, the mic does not open by itself: a tap on the mic (or on the card) answers it. There is no wake word and no listening in the background.
+- Speech is turned into text on the server (Gemini); the app's WebView has no browser speech recognition. The CRM does not keep the recording: the clip goes to the speech service and only the words come back. Answers are read aloud with the phone's own voices, as on the web.
+- Apps 1.3 and older still show "Update the Archstone Connect app to use voice." If the person blocks the microphone, the app says where to allow it (Settings, Apps, Archstone Connect, Permissions).
+- Call sync (built into the app, and the separate CRM Call Sync app) still never records and never uses the microphone. It has no `RECORD_AUDIO` in its own manifest. Spoken alerts stay off in the app.
+- The app stays signed with the same debug key as 1.2 and 1.3, so it installs over the old app. Build with `assembleDebug` (see the audit commands); do not switch to the call sync release key.
+
+**Erasing a lead now also clears its AI records**
+- When a lead is erased, the AI chats about it are cleared (the chat is kept as "Erased" so cost and look-up counts still add up), look-up details are emptied, open change cards for it are cancelled ("Cancelled because the lead was erased. Nothing was changed."), card and command texts are emptied, and the lead is removed from command runs and AI alert notifications. Other leads on the same card keep their names. A command run still in progress is stopped (as with Stop); a run or a change that is being done at that moment is cleared by a later erase once it has finished. A name is matched only as a whole name. AI usage, the audit log and custom commands are never touched. The audit line for the erase gives the counts.
+
+**Files**
+- `mobile/android/app/src/main/AndroidManifest.xml` (RECORD_AUDIO, MODIFY_AUDIO_SETTINGS, microphone not required), `mobile/android/app/src/main/java/com/archstone/connect/MainActivity.java` (`micVoice()`, mic permission only for the CRM and only for sound), `mobile/android/app/build.gradle` (1.4, code 5), `mobile/android/callsync-lib/AndroidManifest.xml` (comment).
+- `web/src/lib/device.ts` (`appVoiceOk`), `web/src/lib/voice.ts`, `web/src/components/Assistant.tsx`, wording in `web/src/pages/AiCenter.tsx`, `Settings.tsx`, `Account.tsx`.
+- `server/services/aiExec/erase.ts`, `server/routes/crm.ts` (lead erase).
+
+**Tests:** `tests/android-mic.test.ts` (manifests, no recording code in call sync, version, MainActivity checks, `appVoiceOk` and `voiceSupport` in a fake app), `tests/ai-erase.test.ts` (lead erase and AI records). `tests/ai-matrix.test.ts` scenario 20 now expects the new "update the app" text for old apps.
+
+**Not checked:** a real phone. The Android permission prompt, recording in the WebView (webm/opus), speech to text from the app, answers read aloud by the phone, and installing 1.4 over 1.3 must be tried on a real phone. The app was not built here.

@@ -1209,7 +1209,7 @@ function CallSyncSettings({ onSaved }: { onSaved: () => void }) {
             <p className="text-muted">Employees see this notice in the phone app today{f.scope !== data.policy.scope ? ' (it changes when you save)' : ''}:</p>
             <p className="mt-0.5 text-ink">{data.notice}</p>
           </div>
-          <p className="text-xs text-muted">The app never records calls itself and never deletes anything from the phone. The phone's own dialer makes the recording.</p>
+          <p className="text-xs text-muted">Call sync never records calls itself and never uses the microphone. It never deletes anything from the phone. The phone's own dialer makes the recording.</p>
         </section>
 
         <section className="space-y-3">

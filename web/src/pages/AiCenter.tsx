@@ -117,7 +117,7 @@ function VoiceCard({ v, set, geminiReady }: { v: VoiceSettings; set: (next: Voic
           <span className="text-[13px] text-body">Voice is {v.enabled ? 'on' : 'off'} for everyone who can use the assistant</span>
         </div>
         <p className="rounded-xl bg-surface-2 px-3 py-2 text-xs text-muted">
-          Voice needs a secure (https) connection and a microphone. It is not offered inside the Archstone Android app until the app gets microphone permission (decision D1). There is no wake word: the microphone only starts when someone taps it.
+          Voice needs a secure (https) connection and a microphone. It also works in the Archstone Android app 1.4 and later: the phone's microphone is used only while the mic button is used, and the server turns speech into text. Older versions of the app must be updated. There is no wake word: the microphone only starts when someone taps it.
         </p>
         <div className="grid gap-4 sm:grid-cols-2">
           <Field label="Assistant name" hint="Shown at the top of the assistant.">

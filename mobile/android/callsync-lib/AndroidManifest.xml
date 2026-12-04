@@ -4,6 +4,7 @@
   (callsync/app/src/main/AndroidManifest.xml), minus its launcher icon and app-wide settings.
   Deliberately NOT requested: READ_PHONE_STATE, RECORD_AUDIO, MANAGE_EXTERNAL_STORAGE, contacts, SMS, accessibility.
   Call sync does not record and does not listen to calls; it reads the call list and the dialer's own recording files.
+  The CRM app's own manifest asks for the microphone for the AI assistant only (app 1.4+); call sync never uses it.
 -->
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 

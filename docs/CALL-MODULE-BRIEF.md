@@ -4,7 +4,7 @@ This is the owner's master brief, condensed without dropping requirements. It up
 
 ## Business need
 About 10 company-owned Android phones (expandable to 100+), used for real-estate sales, pre-sales, follow-up, incoming and outgoing calls. Wanted:
-- The phone's own supported dialer records calls. The companion app never records.
+- The phone's own supported dialer records calls. The companion app never records. (Companion app = call sync. The main CRM app 1.4+ uses the microphone for the AI assistant only, never for calls; call sync never does.)
 - Detect incoming, outgoing, missed, rejected and answered calls; sync call logs to the CRM.
 - Detect recording files the app is allowed to read; upload them securely.
 - Match calls and recordings to CRM leads by phone number, and to the employee and device.

@@ -4,7 +4,7 @@ import { useLocation } from 'react-router-dom';
 import { LANG_NAMES, cardSpoken, confirmPrompt, confirmWord, speakable, type VoiceLang } from '../../../shared/voiceText.ts';
 import { ApiError, JOB_ACTIVE, api, type AiCardView, type JobView, type MyCommand } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
-import { inAndroidApp } from '../lib/device.ts';
+import { appVoiceOk, inAndroidApp } from '../lib/device.ts';
 import { VoiceError, listenBrowser, recordClip, setAssistantBusy, speak, stopSpeaking, unlockSpeech, voiceSupport, type Listening } from '../lib/voice.ts';
 import { RichText, plainText } from './RichText.tsx';
 import { Badge, IconButton, Progress, Skyline, cx } from './ui.tsx';
@@ -496,7 +496,9 @@ export function Assistant() {
   const voiceNow = () => {
     const c = cfg.current;
     const p = prefs.current!;
-    const mode: Mode = p.mode ?? c?.mode ?? 'push';
+    // In the Android app the mic opens only on a tap (push to talk), never again on its own.
+    const inApp = inAndroidApp();
+    const mode: Mode = inApp ? 'push' : p.mode ?? c?.mode ?? 'push';
     const muted = p.muted ?? (c ? !c.speak_replies : false);
     const lang: VoiceLang = c ? (p.lang && c.languages.includes(p.lang) ? p.lang : c.default_language) : 'en';
     let engine: Engine | null = null;
@@ -504,8 +506,10 @@ export function Assistant() {
       const first = p.engine ?? c.stt_engine;
       const other: Engine = first === 'gemini' ? 'browser' : 'gemini';
       engine = usable(c, first) ? first : usable(c, other) ? other : null;
+      // The app's WebView has no browser speech recognition: the server always turns speech into text there.
+      if (inApp) engine = usable(c, 'gemini') ? 'gemini' : null;
     }
-    return { c, mode, muted, lang, engine, on: Boolean(c?.enabled && engine && !inAndroidApp() && aiEnabled) };
+    return { c, mode, muted, lang, engine, inApp, on: Boolean(c?.enabled && engine && appVoiceOk() && aiEnabled) };
   };
   const setPref = (patch: Partial<Prefs>) => {
     Object.assign(prefs.current!, patch);
@@ -555,7 +559,7 @@ export function Assistant() {
   }, []);
   // Voice settings decide whether the mic buttons show; refreshed each time the panel opens.
   useEffect(() => {
-    if (!can('ai.use') || inAndroidApp() || !(support.recorder || support.browserStt)) return;
+    if (!can('ai.use') || !appVoiceOk() || !(support.recorder || support.browserStt)) return;
     void loadVoice();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open]);
@@ -919,6 +923,20 @@ export function Assistant() {
     setStatus(TAP_CARD[voiceNow().lang]);
   };
   /**
+   * After a card's prompt is read out: on the web the mic opens for the yes or no; in the Android app it opens only on a
+   * tap (the card keeps waiting, so the next mic tap answers it), as the app's mic rule says.
+   */
+  const listenForCard = (s: number, target: { id: number }) => {
+    if (!alive(s) || awaiting.current !== target) return;
+    if (voiceNow().inApp) {
+      setLevel(0);
+      setPhase('idle');
+      setStatus(TAP_CARD[voiceNow().lang]);
+      return;
+    }
+    void listenTurn(s, true);
+  };
+  /**
    * The answer to a card, by voice. Only a whole-utterance yes or no counts (confirmWord); anything else asks once more,
    * then leaves the card for a tap. The request goes to the card that was read out, with its own key.
    */
@@ -939,7 +957,7 @@ export function Assistant() {
       target.tries++;
       if (target.tries >= 2) { confirmStop(s); return; }
       setStatus(SAY_YES_NO[v.lang]);
-      sayThen(s, SAY_YES_NO[v.lang], () => { if (alive(s) && awaiting.current === target) void listenTurn(s, true); });
+      sayThen(s, SAY_YES_NO[v.lang], () => listenForCard(s, target));
       return;
     }
     awaiting.current = null;
@@ -973,7 +991,7 @@ export function Assistant() {
       awaiting.current = target;
       const words = `${said} ${confirmPrompt(v.lang)}`.trim();
       setStatus(words);
-      sayThen(s, words, () => { if (alive(s) && awaiting.current === target) void listenTurn(s, true); });
+      sayThen(s, words, () => listenForCard(s, target));
     } else {
       const words = `${said} ${ON_SCREEN[v.lang]}`.trim();
       setStatus(words);
@@ -1113,7 +1131,7 @@ export function Assistant() {
     const c = cfg.current ?? await loadVoice();
     const v = voiceNow();
     if (!c || !v.on) {
-      setNotice(inAndroidApp() || !(support.recorder || support.browserStt) ? (support.reason ?? 'Voice is not available on this device.')
+      setNotice(!appVoiceOk() || !(support.recorder || support.browserStt) ? (support.reason ?? 'Voice is not available on this device.')
         : !c ? 'Voice could not be loaded. Please try again.'
         : !c.enabled ? 'Voice is switched off. An admin can turn it on in the AI Command Center.'
         : 'Voice is not available on this device.');
@@ -1303,10 +1321,12 @@ export function Assistant() {
                 <IconButton label={v.muted ? 'Read answers aloud' : 'Mute answers'} onClick={toggleMute} className="size-9 rounded-full">
                   {v.muted ? <VolumeX size={17} /> : <Volume2 size={17} />}
                 </IconButton>
-                <button type="button" aria-label={`Mode: ${v.mode === 'push' ? 'push to talk' : 'continuous'}. Tap to change.`} onClick={() => setPref({ mode: v.mode === 'push' ? 'continuous' : 'push' })}
-                  className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[12.5px] text-body hover:bg-surface-2">
-                  <AudioLines size={15} />{v.mode === 'push' ? 'Push to talk' : 'Continuous'}
-                </button>
+                {!v.inApp && (
+                  <button type="button" aria-label={`Mode: ${v.mode === 'push' ? 'push to talk' : 'continuous'}. Tap to change.`} onClick={() => setPref({ mode: v.mode === 'push' ? 'continuous' : 'push' })}
+                    className="inline-flex h-9 items-center gap-1.5 rounded-full px-3 text-[12.5px] text-body hover:bg-surface-2">
+                    <AudioLines size={15} />{v.mode === 'push' ? 'Push to talk' : 'Continuous'}
+                  </button>
+                )}
                 {nextLang && (
                   <button type="button" aria-label={`Language: ${LANG_NAMES[v.lang]}. Tap for ${LANG_NAMES[nextLang]}.`} onClick={() => setPref({ lang: nextLang })}
                     className="inline-flex h-9 items-center gap-1.5 rounded-full border border-line px-3 text-[12.5px] text-body hover:bg-surface-2">
@@ -1314,6 +1334,11 @@ export function Assistant() {
                   </button>
                 )}
               </div>
+              {v.inApp && (
+                <p className="mt-2 px-2 text-center text-[11.5px] text-body">
+                  The microphone is used only while you use the mic button. Your words are turned into text through the company server (Google's speech service); the recording is not kept.
+                </p>
+              )}
             </div>
           ) : (
             <form onSubmit={(e: FormEvent) => { e.preventDefault(); void ask(text); }} className="px-3 pt-1 pb-3">

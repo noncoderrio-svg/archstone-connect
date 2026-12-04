@@ -65,4 +65,8 @@
     <!-- Android tells the app when someone screenshots it (Android 14+) or records it (Android 15+), so admins can be alerted. Granted at install, no prompt. -->
     <uses-permission android:name="android.permission.DETECT_SCREEN_CAPTURE" />
     <uses-permission android:name="android.permission.DETECT_SCREEN_RECORDING" />
+    <!-- Microphone: only for the AI assistant's voice questions, only while the mic button is used. Call sync never uses it. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
 </manifest>

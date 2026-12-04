@@ -7,8 +7,8 @@ android {
         applicationId "com.archstone.connect"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "1.3"
+        versionCode 5
+        versionName "1.4"
         // Call sync is built in from this version. It needs Android 8 or later; on Android 7 the CRM app still runs
         // and call sync stays off (see AndroidManifest.xml overrideLibrary and callsync-lib res/values*/bools.xml).
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"

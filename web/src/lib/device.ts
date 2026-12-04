@@ -7,6 +7,8 @@ declare global {
       pushToken: () => string; takeLink: () => string; configureFirebase?: (json: string) => void; setScreenProtection?: (on: boolean) => void;
       // App 1.3 and later: call sync is built in.
       callSyncStatus?: () => string; openCallSync?: (code: string, server: string) => void;
+      // App 1.4 and later: the AI assistant may use the phone's microphone, only while the mic button is used.
+      micVoice?: () => boolean;
     };
     archstoneOpen?: (link: string) => void;
     /** Called by the Android app when Android reports a screenshot or a screen recording of it. */
@@ -15,6 +17,20 @@ declare global {
 }
 
 export const inAndroidApp = () => Boolean(window.ArchstoneApp);
+
+/**
+ * Voice may use the microphone here: a normal browser, or the Android app 1.4 and later (which says so with micVoice).
+ * Older apps have no microphone permission, so their users are asked to update instead.
+ */
+export function appVoiceOk(w: { ArchstoneApp?: Window['ArchstoneApp'] } | undefined = typeof window === 'undefined' ? undefined : window): boolean {
+  const app = w?.ArchstoneApp;
+  if (!app) return true;
+  try {
+    return typeof app.micVoice === 'function' && app.micVoice() === true;
+  } catch {
+    return false;
+  }
+}
 
 /** Lets the Android app report screenshots and screen recordings, with the screen they happened on. */
 export function listenForCaptures() {

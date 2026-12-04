@@ -464,9 +464,9 @@ export const writeToolByName = (name: string) => WRITE_TOOLS.find((t) => t.name 
 // ---------- Fixed wording ----------
 export const PROPOSED_TEXT = "I've prepared this. Nothing has changed yet. Check the card and press Yes to go ahead, or No to cancel.";
 const WAITING_NOTE = 'Not done. It is shown to the employee as a card; only their Yes on the card runs it. You cannot confirm it and nothing typed in chat confirms it. Do not say it was done.';
-const EXPIRED = 'This card has expired. Nothing was changed. Ask again.';
+export const EXPIRED = 'This card has expired. Nothing was changed. Ask again.';
 const STALE = 'The records changed after this card was made. Nothing was changed. Ask again if you still want this.';
-const CANCELLED = 'Cancelled. Nothing was changed.';
+export const CANCELLED = 'Cancelled. Nothing was changed.';
 const SUPERSEDED = 'A newer card replaced this one. Nothing was changed.';
 const UNCONFIRMED = 'We could not confirm the result. Check before trying again.';
 const RISK_UP = 'This change now needs more checks than the card asked for. Nothing was changed. Ask again if you still want this.';

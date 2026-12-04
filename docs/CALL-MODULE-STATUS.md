@@ -53,7 +53,7 @@ Not run by anyone: a real phone or emulator, a real AI key, the live server.
 
 | # | Requirement | Status | Evidence | Gap or reason |
 | --- | --- | --- | --- | --- |
-| 1 | The phone's own dialer records. The app never records. | Done | B: APK permission list has no `RECORD_AUDIO`. C: no `MediaRecorder` or `AudioRecord` anywhere in `callsync/app/src/main`. | |
+| 1 | The phone's own dialer records. The app never records. | Done | B: APK permission list has no `RECORD_AUDIO`. C: no `MediaRecorder` or `AudioRecord` anywhere in `callsync/app/src/main`. | Note (2026-12-04): the main CRM app 1.4 and later uses the microphone for the AI assistant only, while its mic button is used. Call sync (built in or separate) never records and never uses the microphone; `tests/android-mic.test.ts` checks this. |
 | 2 | Detect incoming, outgoing, missed, rejected, answered calls and sync them | Server: Done. Phone app: Cannot be tested here | T: `every kind of call is stored once, and sending the same list again changes nothing`. C: `Finder.readCalls`, `SyncWorker.pass`. | Reading each maker's call list needs real phones. |
 | 3 | Detect recording files the app may read; upload securely | Server: Done. Phone app: Cannot be tested here | T: `a recording of an unmatched call is accepted, checked and parked`, `the file on disk is encrypted`. C: `Finder.recordings`, `Uploader`. | Whether a dialer's files are readable at all is unknown until tested per model. |
 | 4 | Match calls and recordings to leads by number, and to the employee and device | Done | T: `a number matches its lead however it is written`, `a lead's other number matches…`, `a phone can be handed to another employee… earlier calls stay with the first one`. | |

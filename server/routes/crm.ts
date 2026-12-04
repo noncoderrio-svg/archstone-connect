@@ -11,6 +11,7 @@ import { draftReply, summarize } from '../services/ai.ts';
 import { sendAutomation } from '../services/whatsapp.ts';
 import { eraseDocuments } from './postsales.ts';
 import { eraseLeadCalls } from '../services/phoneCalls.ts';
+import { eraseAiDetail, eraseLeadAi } from '../services/aiExec/erase.ts';
 import { featureOn } from '../services/workplace.ts';
 import { inboxNumberSql } from './messaging.ts';
 import { approvalsShownSql } from './sales.ts';
@@ -447,7 +448,9 @@ crm.post('/leads/:id/restore', requirePermission('lead.delete'), (req, res) => {
 /** Personal-data erasure request: removes identity and message content, keeps anonymous counts. */
 crm.post('/leads/:id/erase', requirePermission('lead.delete'), (req, res) => {
   const lead = visibleLead(req.user, id(req.params.id));
-  tx(() => {
+  const ai = tx(() => {
+    // The AI assistant's records are found by the old name and phone, so they go first.
+    const counts = eraseLeadAi(lead.id, { name: lead.name, phone: lead.phone });
     run(
       `UPDATE leads SET name = 'Erased contact', phone = ?, email = '', notes = '', labels = '[]', do_not_contact = 1, wa_opt_in = 0, deleted_at = ? WHERE id = ?`,
       `erased-${lead.id}`, nowIso(), lead.id,
@@ -456,8 +459,9 @@ crm.post('/leads/:id/erase', requirePermission('lead.delete'), (req, res) => {
     run(`UPDATE activities SET body = '' WHERE lead_id = ?`, lead.id);
     eraseDocuments(lead.id);
     eraseLeadCalls(lead.id);
+    return counts;
   });
-  audit(req, 'lead.erase', 'lead', lead.id);
+  audit(req, 'lead.erase', 'lead', lead.id, eraseAiDetail(ai));
   broadcast('leads');
   res.json({ ok: true });
 });

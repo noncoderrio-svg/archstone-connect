@@ -259,7 +259,7 @@ function CallSyncSection() {
   }
   return (
     <Section id="call-sync" tone="ok" icon={<PhoneCall size={20} />} title="Call sync on this phone"
-      hint="Sends this phone's calls, and the recordings your phone's own dialer makes, to the CRM automatically. It does not record anything itself."
+      hint="Sends this phone's calls, and the recordings your phone's own dialer makes, to the CRM automatically. Call sync does not record anything itself."
       status={<Badge tone={on ? 'green' : status.signed_in ? 'amber' : 'neutral'}>{on ? 'On' : status.signed_in ? 'Needs you' : 'Off'}</Badge>}>
       <p className="text-sm text-muted">
         {on ? `On, as ${status.name || 'you'}. Nothing to do: it runs by itself.`

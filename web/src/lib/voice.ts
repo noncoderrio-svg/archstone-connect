@@ -2,7 +2,7 @@
 // Nothing here listens on its own: every function is started by a tap, and every path stops the
 // microphone, timers and audio context when it ends.
 import { LANG_NAMES, LANG_TAGS, sentenceChunks, type VoiceLang } from '../../../shared/voiceText.ts';
-import { inAndroidApp } from './device.ts';
+import { appVoiceOk, inAndroidApp } from './device.ts';
 
 export interface VoiceSupport { mic: boolean; recorder: boolean; browserStt: boolean; tts: boolean; reason: string | null }
 
@@ -44,16 +44,19 @@ function recorderType(): string | null {
 export function voiceSupport(): VoiceSupport {
   if (!hasWindow()) return { mic: false, recorder: false, browserStt: false, tts: false, reason: 'Voice is not available here.' };
   const app = inAndroidApp();
+  // The Android app 1.4+ may use the mic (server speech to text only); older apps may not.
+  const appOk = appVoiceOk();
   const secure = window.isSecureContext === true;
   const media = Boolean(navigator.mediaDevices && typeof navigator.mediaDevices.getUserMedia === 'function');
-  const mic = secure && media && !app;
+  const mic = secure && media && appOk;
   const recorder = mic && recorderType() !== null;
   // Browsers refuse speech recognition on plain http, so it only counts on a secure page.
+  // The app's WebView has no browser speech recognition, so in the app the server always turns speech into text.
   const browserStt = Boolean(recognitionCtor()) && !app && secure;
   const tts = Boolean(synth()) && typeof SpeechSynthesisUtterance !== 'undefined';
   let reason: string | null = null;
   if (!mic) {
-    if (app) reason = 'Voice is not available in the Archstone app yet. Open the CRM in Chrome to use it.';
+    if (!appOk) reason = 'Update the Archstone Connect app to use voice.';
     else if (!secure) reason = 'Voice needs a secure (https) connection.';
     else reason = 'This browser cannot use the microphone.';
   }
@@ -222,10 +225,12 @@ export function stopSpeaking(): void {
 
 // ---------- Listening ----------
 
+const APP_MIC_BLOCKED = "Microphone is blocked for the Archstone app. Allow it in your phone's Settings → Apps → Archstone Connect → Permissions.";
+
 function micError(e: unknown): VoiceError {
   const name = (e as { name?: string })?.name ?? '';
   if (name === 'NotAllowedError' || name === 'SecurityError' || name === 'PermissionDeniedError') {
-    return new VoiceError('denied', "Microphone is blocked. Allow it in the browser's site settings, then try again.");
+    return new VoiceError('denied', inAndroidApp() ? APP_MIC_BLOCKED : "Microphone is blocked. Allow it in the browser's site settings, then try again.");
   }
   if (name === 'NotFoundError' || name === 'DevicesNotFoundError' || name === 'OverconstrainedError') {
     return new VoiceError('no-mic', 'No microphone was found on this device.');
@@ -287,7 +292,7 @@ export function recordClip(o: {
   };
 
   const start = async () => {
-    if (!hasWindow() || !navigator.mediaDevices?.getUserMedia || inAndroidApp()) {
+    if (!hasWindow() || !navigator.mediaDevices?.getUserMedia || !appVoiceOk()) {
       throw new VoiceError('unsupported', voiceSupport().reason ?? 'This browser cannot use the microphone.');
     }
     const type = recorderType();
