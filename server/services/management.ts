@@ -61,7 +61,7 @@ export const slaPercent = (s: Sla) => { const judged = s.within + s.late + s.mis
  * Calls to leads in [from, to): calls made, and incoming calls answered (a missed call reached nobody). Call Sync phone
  * calls, plus CRM calls with no phone-call copy, so one real call is counted once. Takes four parameters: from, to, from, to.
  */
-const TOUCHES = `
+export const TOUCHES = `
   SELECT pc.user_id, pc.lead_id, pc.started_at AS at, pc.type AS kind, pc.answered AS connected, COALESCE(pc.duration_seconds, 0) AS secs
   FROM phone_calls pc
   WHERE pc.started_at >= ? AND pc.started_at < ? AND pc.deleted_at IS NULL AND pc.dismissed_at IS NULL AND pc.lead_id IS NOT NULL

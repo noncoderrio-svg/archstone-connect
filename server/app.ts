@@ -36,6 +36,9 @@ import { appPublic, mobileApp } from './routes/mobileApp.ts';
 import { config } from './config.ts';
 import { tickOnce } from './services/scheduler.ts';
 import { featureGate } from './services/featureGate.ts';
+import { mcpAdmin } from './mcp/admin.ts';
+import { oauthRoutes } from './mcp/oauth.ts';
+import { mcpRoutes } from './mcp/server.ts';
 
 /** A simple per-address limit for each minute, to blunt scripted abuse. */
 function rateLimit(perMinute: number): RequestHandler {
@@ -78,6 +81,10 @@ export function createApp() {
     res.json({ ok: true });
   });
 
+  // The Claude connector (read-only MCP) and its own OAuth sign-in. /mcp has its own per-person limit as well.
+  app.use(['/.well-known', '/oauth'], rateLimit(120));
+  app.use('/mcp', rateLimit(600));
+  app.use(oauthRoutes, mcpRoutes);
   app.use('/webhooks', rateLimit(300), webhooks);
   app.use(legal);
   // Limited per address on its own paths only, so the rest of the app keeps its own limits.
@@ -103,7 +110,7 @@ export function createApp() {
   app.use('/api', rateLimit(600), publicRecordingStream);
   app.use('/public', rateLimit(600), publicMedia, publicBuyer);
   // featureGate: a part switched off in Settings → Features answers 404 here, before any of its routes.
-  app.use('/api', requireAuth, featureGate, erase, admin, aiExec, aiAudit, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, scoring, sales, messaging, workplace, mobileApp, sounds, marketing, recordings, callMonitor, callDelete, callAi);
+  app.use('/api', requireAuth, featureGate, erase, admin, aiExec, aiAudit, control, insights, dialer, account, postsales, payments, partners, growth, routing, crm, scoring, sales, messaging, workplace, mobileApp, sounds, marketing, recordings, callMonitor, callDelete, callAi, mcpAdmin);
   app.use('/api', (_req, _res, next) => next(new HttpError(404, 'Not found.')));
 
   const dist = resolve('dist');

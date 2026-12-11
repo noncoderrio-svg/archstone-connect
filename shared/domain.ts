@@ -235,6 +235,7 @@ export const PERMISSION_GROUPS = [
     items: [
       ['media.manage', 'Upload and delete property files'],
       ['ai.use', 'Use the AI assistant'],
+      ['ai.connector', 'Use Archstone in Claude'],
     ],
   },
   {
@@ -290,6 +291,8 @@ export const ADDED_ACTIONS: { version: number; actions: Action[]; when?: Action 
   { version: 5, actions: ['bulletin.view', 'duty.manage', 'kyc.view'] },
   // The Calls dashboard, for the roles that manage a team.
   { version: 6, actions: ['calls.monitor', 'calls.delete'] },
+  // The Claude connector (read-only MCP): no role has it by default, only admins (who always have everything).
+  { version: 7, actions: ['ai.connector'] },
 ];
 
 /** What a customer may object to on a call. The AI picks from this list and the pages show the labels. */

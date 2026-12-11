@@ -36,7 +36,7 @@ interface Settings {
   user_monthly_budget_usd?: number; max_conversation_minutes?: number; max_workflow_steps?: number;
   max_concurrent_per_user?: number; max_concurrent_total?: number; audit_retention_days?: number;
 }
-interface Tool { name: string; label: string; description: string; kind: string; permission: string | null; feature: string | null; fixed_roles: Role[] | null }
+interface Tool { name: string; label: string; description: string; kind: string; permission: string | null; feature: string | null; fixed_roles: Role[] | null; connector_only?: boolean }
 interface State {
   settings: Settings; keys: { claude: boolean; gemini: boolean }; models: { claude: string; gemini: string }; which_ai: Provider;
   order: ('claude' | 'gemini')[]; budget: { today: number; month: number; user_today: number; user_month?: number }; roles: Role[]; tools: Tool[];
@@ -455,7 +455,7 @@ export default function AiCenter() {
         hint="Off until switched on here, and only while changes by the AI are on above. The AI only prepares a card; nothing changes until the employee presses Yes, and the CRM checks their permissions, team and lead visibility again at that moment."
         tools={data.tools.filter((t) => t.kind === 'write')} roles={data.roles} toolSwitch={toolSwitch} setTool={setTool} write />
 
-      {can('settings.manage') && <CommandsCard pageTools={data.tools} roles={data.roles} maxSteps={Math.min(40, Math.max(1, data.settings.max_workflow_steps ?? 10))} />}
+      {can('settings.manage') && <CommandsCard pageTools={data.tools.filter((t) => !t.connector_only)} roles={data.roles} maxSteps={Math.min(40, Math.max(1, data.settings.max_workflow_steps ?? 10))} />}
 
       {isAdmin && <Approvals />}
 
@@ -526,7 +526,7 @@ function ToolList({ title, hint, icon, tools, roles, toolSwitch, setTool, write 
             <li key={t.name} className="py-3">
               <div className="flex items-start justify-between gap-3">
                 <div className="min-w-0">
-                  <p className="font-bold text-ink">{t.label} {write ? <Badge tone="amber">changes data · needs Yes</Badge> : <Badge>read only</Badge>}</p>
+                  <p className="font-bold text-ink">{t.label} {write ? <Badge tone="amber">changes data · needs Yes</Badge> : <Badge>read only</Badge>}{t.connector_only && <> <Badge>Claude connector</Badge></>}</p>
                   <p className="text-[13px] text-muted">{t.description}</p>
                   {(t.permission || t.feature || t.fixed_roles) && (
                     <p className="mt-0.5 text-xs text-muted">

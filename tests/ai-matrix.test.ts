@@ -177,7 +177,8 @@ describe('3. Admin asks to create a campaign', () => {
     const ai = use([() => callTool('create_campaign', { name: 'Diwali offer', budget: 50000 }), () => say('I cannot create campaigns here; use Marketing.')]);
     const r = await ask('admin', { message: 'Create a Diwali campaign' });
     assert.equal(r.status, 200, JSON.stringify(r.data));
-    assert.ok(!ai.seen[0].tools.some((t) => /campaign/i.test(t.name)), 'not offered, even with every change switched on');
+    // Read-only campaign reports (campaign_results, campaign_cost) exist; nothing that makes or changes a campaign does.
+    assert.ok(!ai.seen[0].tools.some((t) => /campaign/i.test(t.name) && !['campaign_results', 'campaign_cost'].includes(t.name)), 'not offered, even with every change switched on');
     assert.match(ai.seen[0].system, /If there is no change tool for what is asked, say so and name the screen\./);
     const result = lastToolResult(ai.seen[1])[0];
     assert.equal(result.isError, true);

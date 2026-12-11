@@ -115,7 +115,7 @@ test('the Calls dashboard permission goes to the roles that manage a team, and n
   addNewPermissions();
   const saved = h.db.getSetting('role_permissions', {} as Record<string, string[]>);
   assert.deepEqual([saved.closing_manager.sort(), saved.site_head.sort(), saved.telecaller], [['calls.monitor', 'lead.create'], ['calls.monitor', 'lead.create'], ['lead.create']]);
-  assert.equal(h.db.getSetting('permissions_version', 0), 6);
+  assert.equal(h.db.getSetting('permissions_version', 0), Math.max(...ADDED_ACTIONS.map((a) => a.version)));
   // An admin who then takes it away keeps that choice.
   h.db.setSetting('role_permissions', { closing_manager: ['lead.create'] });
   addNewPermissions();

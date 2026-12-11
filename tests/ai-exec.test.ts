@@ -246,16 +246,20 @@ test('every tool runs without error for an admin', async () => {
   const state = (await h.call('GET', '/api/ai/exec/settings', 'admin')).data;
   // Look-ups only: change tools (Release C) never run from the loop; they are covered in ai-actions.test.ts.
   const names: string[] = state.tools.filter((t: any) => t.kind === 'read').map((t: any) => t.name);
-  const steps = names.map((n) => () => callTool(n, n.includes('lead_') ? { lead_id: lead } : {}));
-  const ai = scripted('claude', [...steps, () => say('done')]);
-  providers.setTestProviders({ claude: ai.provider });
   await h.call('PUT', '/api/ai/exec/settings', 'admin', { ...state.settings, max_tool_calls: 20 });
-  const r = await ask('admin', { message: 'run everything' });
-  assert.equal(r.status, 200, JSON.stringify(r.data));
-  for (let i = 1; i <= names.length; i++) {
-    const res = lastToolResult(ai.seen[i])[0];
-    assert.equal(res.isError, false, `${res.name}: ${res.content}`);
-    assert.ok(!/\+91\d{6}/.test(res.content), `${res.name} leaks no phone number`);
+  // One question can run at most 20 look-ups, so the tools are run in batches of 19.
+  for (let start = 0; start < names.length; start += 19) {
+    const batch = names.slice(start, start + 19);
+    const steps = batch.map((n) => () => callTool(n, n.includes('lead_') ? { lead_id: lead } : {}));
+    const ai = scripted('claude', [...steps, () => say('done')]);
+    providers.setTestProviders({ claude: ai.provider });
+    const r = await ask('admin', { message: 'run everything' });
+    assert.equal(r.status, 200, JSON.stringify(r.data));
+    for (let i = 1; i <= batch.length; i++) {
+      const res = lastToolResult(ai.seen[i])[0];
+      assert.equal(res.isError, false, `${res.name}: ${res.content}`);
+      assert.ok(!/\+91\d{6}/.test(res.content), `${res.name} leaks no phone number`);
+    }
   }
 });
 

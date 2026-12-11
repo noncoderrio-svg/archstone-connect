@@ -1218,6 +1218,31 @@ CREATE TABLE IF NOT EXISTS ai_job_steps (
 addColumn('ai_pending_actions', 'job_id', 'INTEGER');
 addColumn('ai_pending_actions', 'force_approval', 'INTEGER NOT NULL DEFAULT 0');
 
+// ---------- Claude connector (remote MCP, read-only): one row per connection a person allowed. Only token hashes are kept. ----------
+db.exec(`
+CREATE TABLE IF NOT EXISTS mcp_grants (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  client_name TEXT NOT NULL DEFAULT '',
+  client_id TEXT NOT NULL,
+  access_hash TEXT,
+  access_expires_at TEXT,
+  refresh_hash TEXT,
+  refresh_expires_at TEXT,
+  scope TEXT NOT NULL DEFAULT 'crm.read',
+  created_at TEXT NOT NULL DEFAULT (datetime('now')),
+  last_used_at TEXT,
+  revoked_at TEXT,
+  revoked_by INTEGER,
+  prev_refresh_hash TEXT
+);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_grants_access ON mcp_grants(access_hash);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_grants_refresh ON mcp_grants(refresh_hash);
+`);
+// The refresh token a grant last replaced: using it again revokes the grant, even after a restart.
+addColumn('mcp_grants', 'prev_refresh_hash', 'TEXT');
+db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_grants_prev_refresh ON mcp_grants(prev_refresh_hash);');
+
 type Row = Record<string, any>;
 type Params = SQLInputValue[];
 

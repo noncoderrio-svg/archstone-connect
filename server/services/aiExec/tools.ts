@@ -13,6 +13,7 @@ import { protectionOf } from '../protection.ts';
 import { buildReport, summaryLine, targetProgress, type Report } from '../reports.ts';
 import { featureOn } from '../workplace.ts';
 import { WRITE_TOOLS } from './actions.ts';
+import { ANALYSIS_TOOLS } from '../analysis/index.ts';
 import { toolAllowed, type ExecTool, type ReadTool, type ToolSettings } from './toolBase.ts';
 
 export type { ExecTool, Outcome, Prepared, ReadTool, WriteTool } from './toolBase.ts';
@@ -410,7 +411,8 @@ const READ_TOOLS: ReadTool[] = [
 ];
 
 /** Every tool, look-ups first. One list, so the Command Center and its saved switches always cover the change tools too. */
-export const TOOLS: ExecTool[] = [...READ_TOOLS, ...WRITE_TOOLS];
+// The shared analysis tools (also offered to Claude through the connector) are look-ups like the rest. A name already used keeps the first.
+export const TOOLS: ExecTool[] = [...READ_TOOLS, ...ANALYSIS_TOOLS.filter((t) => !READ_TOOLS.some((r) => r.name === t.name)), ...WRITE_TOOLS];
 
 export const toolByName = (name: string) => TOOLS.find((t) => t.name === name);
 

@@ -15,6 +15,7 @@ import {
 } from '../services/aiExec/orchestrator.ts';
 import { execSettings, execSettingsSchema, saveExecSettings, saveVoiceSettings, voiceSettings, voiceSettingsSchema } from '../services/aiExec/settings.ts';
 import { TOOLS } from '../services/aiExec/tools.ts';
+import { ANALYSIS_TOOLS } from '../services/analysis/index.ts';
 import {
   commandAdminView, commandRow, commandsFor, commandTools, createCommand, deleteCommand, disableCommand, enableCommand, matchCommand, publishCommand,
   saveCommandDraft,
@@ -309,6 +310,15 @@ aiExec.post(
 );
 
 // ---------- AI Command Center (admins) ----------
+/**
+ * Every tool an admin can switch off or limit to roles: the assistant's own tools, then the shared analysis tools the
+ * Claude connector also offers (read-only). A name used twice keeps the first, as the connector does.
+ */
+const switchableTools = () => {
+  const seen = new Set<string>();
+  return [...TOOLS, ...ANALYSIS_TOOLS].filter((t) => (seen.has(t.name) ? false : (seen.add(t.name), true)));
+};
+
 function centerState(userId: number) {
   const s = execSettings();
   return {
@@ -322,7 +332,7 @@ function centerState(userId: number) {
     running: activeCounts().total,
     roles: ROLES,
     system_prompt: SYSTEM_PROMPT,
-    tools: TOOLS.map((t) => ({ name: t.name, label: t.label, description: t.description, kind: t.kind, permission: t.permission ?? null, feature: t.feature ?? null, fixed_roles: t.roles ?? null })),
+    tools: switchableTools().map((t) => ({ name: t.name, label: t.label, description: t.description, kind: t.kind, permission: t.permission ?? null, feature: t.feature ?? null, fixed_roles: t.roles ?? null, connector_only: !TOOLS.some((x) => x.name === t.name) })),
   };
 }
 
@@ -337,7 +347,7 @@ aiExec.put('/ai/exec/settings', requirePermission('settings.manage'), (req, res)
   const before = execSettings();
   const next = execSettingsSchema.parse(req.body);
   // Switches for tools that do not exist are dropped: the AI cannot be given new tools from here.
-  next.tools = Object.fromEntries(Object.entries(next.tools).filter(([name]) => TOOLS.some((t) => t.name === name)));
+  next.tools = Object.fromEntries(Object.entries(next.tools).filter(([name]) => switchableTools().some((t) => t.name === name)));
   saveExecSettings(next);
   const changed = changedKeys(before, execSettings());
   const writesOn = TOOLS.filter((t) => t.kind === 'write' && next.tools[t.name]?.enabled).map((t) => t.name);

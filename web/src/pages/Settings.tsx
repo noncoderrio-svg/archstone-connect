@@ -6,6 +6,7 @@ import { FEATURES, FEATURE_GROUPS, ROLES, ROLE_LABELS, SOURCES, STAGES, type Fea
 import { DatePill, FilterBar, FilterPill, SearchBox, dateBounds, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { AdminSounds } from '../components/SoundSettings.tsx';
+import { ClaudeConnectorCard } from '../components/ClaudeConnector.tsx';
 import { LABEL_COLORS, LabelChip } from '../components/Labels.tsx';
 import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Input, Modal, Notice, PageHeader, Segmented, Select, SelectField, Spinner, Switch, Tabs, TextField, cx, useAction, useConfirm, useToast } from '../components/ui.tsx';
 import { api, uploadWithProgress, useApi } from '../lib/api.ts';
@@ -1481,6 +1482,7 @@ export default function Settings() {
       {current === 'Integrations' && (
         <div className="space-y-3">
           <Integrations items={data.integrations} reload={reload} />
+          <ClaudeConnectorCard />
           <FirebaseCard firebase={data.firebase} reload={reload} />
           {data.is_admin && <BackupCard last={data.backup_download_last} reload={reload} />}
           <p className="text-[13px] text-muted">{data.backup_last ? `Last automatic backup: ${data.backup_last}.` : 'The first automatic backup runs shortly after start-up.'}{data.wa_quality ? ` WhatsApp quality update: ${data.wa_quality.event}.` : ''}</p>

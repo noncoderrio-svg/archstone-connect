@@ -2,6 +2,7 @@ import { Bell, BellRing, CalendarDays, Check, History, KeyRound, PhoneCall, Shie
 import { useSearchParams } from 'react-router-dom';
 import { ALERT_KINDS } from '../../../shared/domain.ts';
 import { MySounds } from '../components/SoundSettings.tsx';
+import { MyClaudeConnection } from '../components/ClaudeConnector.tsx';
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { ROLE_LABELS } from '../../../shared/domain.ts';
 import { Page } from '../components/Layout.tsx';
@@ -405,6 +406,8 @@ export default function Account() {
               ? <Button busy={google.busy} onClick={connectGoogle}>Connect Google</Button>
               : <p className="text-sm text-muted">Your administrator needs to add Google keys in Settings first.</p>}
         </Section>
+
+        <MyClaudeConnection />
 
         <Section id="password" tone="gold" icon={<KeyRound size={20} />} title="Change password" hint="At least 10 characters.">
           <form onSubmit={savePassword} className="grid gap-3 sm:grid-cols-2">
