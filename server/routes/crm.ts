@@ -18,6 +18,9 @@ import { approvalsShownSql } from './sales.ts';
 import { noteLeadOpen, openFlagCount } from '../services/watch.ts';
 import { protectionOf } from '../services/protection.ts';
 import { allowedAssignees, assignLeads, autoDistribute, changeLeadStage, createFollowUp } from '../services/leadWrites.ts';
+import { CALL_ANYWAY_TITLE, DISMISS_MAX_IDS, callWarning, duplicateGroupCount, duplicateLeads, duplicatesChanged, flagFilter, leadFlags } from '../services/leadFlags.ts';
+import { dismissDuplicates, duplicatesPage } from '../services/duplicates.ts';
+import { leavePresence, livePeople, touchPresence } from '../services/leadPresence.ts';
 
 export const crm = Router();
 
@@ -46,14 +49,17 @@ const leadFields = z.object({
 crm.get('/leads', (req, res) => {
   const scope = leadScope(req.user);
   const q = req.query as Record<string, string | undefined>;
-  const filter = leadFilters(q);
+  // Tag filters (repeat enquiry, possible duplicate, several callers) narrow the list and every count beside it.
+  const flag = flagFilter(q.flag, req.user);
+  const withFlag = (c: ReturnType<typeof leadFilters>) => ({ where: [...c.where, ...flag.where], params: [...c.params, ...flag.params] });
+  const filter = withFlag(leadFilters(q));
   const whereSql = scope.sql + clauseSql(filter);
   const params = [...scope.params, ...filter.params];
   const pageSize = q.board === '1' ? 300 : 40;
   const page = Math.max(1, Number(q.page) || 1);
   const total = get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE ${whereSql}`, ...params)!.n;
   // Stage counts ignore the chosen stage, so the other tabs still show their numbers.
-  const others = leadFilters(q, { skipStage: true });
+  const others = withFlag(leadFilters(q, { skipStage: true }));
   const stageCounts = all<{ stage: string; n: number }>(
     `SELECT l.stage, COUNT(*) n FROM leads l WHERE ${scope.sql}${clauseSql(others)} GROUP BY l.stage`,
     ...scope.params, ...others.params,
@@ -62,7 +68,7 @@ crm.get('/leads', (req, res) => {
     `SELECT l.id, l.name, l.phone, l.email, l.source, l.stage, l.configuration, l.budget_lakhs, l.temperature, l.score, l.labels,
        l.created_at, l.last_activity_at, l.unread_count, l.do_not_contact, l.wa_opted_out_at, l.wa_opt_in,
        l.utm_campaign, l.adset, l.ad, l.last_disposition,
-       (SELECT a.body FROM activities a WHERE a.lead_id = l.id AND a.body != '' AND a.hidden_at IS NULL AND a.type != 'manager_note' ORDER BY a.id DESC LIMIT 1) AS last_comment,
+       (SELECT a.body FROM activities a WHERE a.lead_id = l.id AND a.body != '' AND a.hidden_at IS NULL AND a.type != 'manager_note' AND a.title != '${CALL_ANYWAY_TITLE}' ORDER BY a.id DESC LIMIT 1) AS last_comment,
        (SELECT u2.name FROM activities a JOIN users u2 ON u2.id = a.actor_id WHERE a.lead_id = l.id AND a.hidden_at IS NULL AND a.type != 'manager_note' ORDER BY a.id DESC LIMIT 1) AS last_actor,
        p.name AS project_name, u.name AS owner_name, cl.name AS call_list_name, cl.kind AS call_list_kind,
        (SELECT MIN(t.due_at) FROM tasks t WHERE t.lead_id = l.id AND t.completed_at IS NULL) AS next_task_at
@@ -71,7 +77,7 @@ crm.get('/leads', (req, res) => {
     ...params, pageSize, (page - 1) * pageSize,
   );
   // Result tabs count everything except the result itself, so each tab keeps its number.
-  const otherResults = leadFilters({ ...q, disposition: undefined });
+  const otherResults = withFlag(leadFilters({ ...q, disposition: undefined }));
   const resultCounts = all<{ result: string; n: number }>(
     `SELECT l.last_disposition AS result, COUNT(*) n FROM leads l WHERE ${scope.sql}${clauseSql(otherResults)} AND l.last_disposition != '' GROUP BY l.last_disposition`,
     ...scope.params, ...otherResults.params,
@@ -85,9 +91,19 @@ crm.get('/leads', (req, res) => {
   const campaignHidden = q.kind === 'enquiries' && featureOn('dialer')
     ? get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE ${scope.sql} AND ${CAMPAIGN_ONLY_SQL}`, ...scope.params)!.n
     : null;
+  // For managers: how many of these leads two or more people called or commented on this week.
+  const team = flagFilter('callers', req.user);
+  const severalCallers = req.user.permissions.includes('lead.reassign')
+    ? get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE ${scope.sql}${clauseSql(sameKind)}${clauseSql(team)}`, ...scope.params, ...sameKind.params, ...team.params)!.n
+    : null;
+  const flags = leadFlags(rows.map((r) => r.id), req.user);
+  const live = livePeople(rows.map((r) => r.id), req.user.id);
   res.json({
     campaign_hidden: campaignHidden,
-    leads: rows.map((r) => presentLead(req.user, r)),
+    several_callers: severalCallers,
+    // For the "Duplicates (N)" button on the Leads page (at most a minute old).
+    duplicate_groups: q.kind === 'campaign' ? null : duplicateGroupCount(req.user),
+    leads: rows.map((r) => ({ ...presentLead(req.user, r), flags: flags.get(r.id), live: (live.get(r.id) ?? []).map((p) => ({ name: p.name, mode: p.mode })) })),
     total, page, pageSize,
     stage_counts: Object.fromEntries(stageCounts.map((s) => [s.stage, s.n])),
     result_counts: Object.fromEntries(resultCounts.map((r) => [r.result, r.n])),
@@ -120,9 +136,22 @@ crm.get('/leads-campaigns', (req, res) => {
   });
 });
 
+/** Who is working which of these leads right now, for the list's live dots. Only leads this person can see. */
+crm.get('/leads-live', (req, res) => {
+  const ids = String(req.query.ids ?? '').split(',').map(Number).filter((n) => Number.isInteger(n) && n > 0).slice(0, 300);
+  const scope = leadScope(req.user);
+  const visible = ids.length
+    ? all<{ id: number }>(`SELECT l.id FROM leads l WHERE l.id IN (SELECT value FROM json_each(?)) AND ${scope.sql}`, JSON.stringify(ids), ...scope.params).map((r) => r.id)
+    : [];
+  const live = livePeople(visible, req.user.id);
+  res.json({ live: Object.fromEntries([...live].map(([leadId, people]) => [leadId, people.map((p) => ({ name: p.name, mode: p.mode }))])) });
+});
+
 crm.get('/leads/export', requirePermission('lead.export'), (req, res) => {
   const scope = leadScope(req.user);
-  const filter = leadFilters(req.query);
+  const base = leadFilters(req.query);
+  const flag = flagFilter(req.query.flag, req.user);
+  const filter = { where: [...base.where, ...flag.where], params: [...base.params, ...flag.params] };
   const rows = all<any>(
     `SELECT l.name, l.phone, l.email, l.source, l.stage, p.name AS project, l.configuration, l.budget_lakhs, u.name AS assigned_to, l.created_at
      FROM leads l LEFT JOIN projects p ON p.id = l.project_id LEFT JOIN users u ON u.id = l.owner_id
@@ -205,7 +234,11 @@ crm.get('/leads/:id', (req, res) => {
     audit(req, 'lead.view', 'lead', lead.id);
   }
   const project = lead.project_id ? get('SELECT * FROM projects WHERE id = ?', lead.project_id) : null;
+  const flags = leadFlags([lead.id], req.user).get(lead.id)!;
   res.json({
+    flags,
+    duplicates: duplicateLeads(flags.duplicate_ids, req.user),
+    live: (livePeople([lead.id], req.user.id).get(lead.id) ?? []).map((p) => ({ name: p.name, mode: p.mode })),
     lead: presentLead(req.user, {
       ...lead,
       owner_name: get<any>('SELECT name FROM users WHERE id = ?', lead.owner_id)?.name ?? null,
@@ -290,6 +323,37 @@ crm.post('/leads/:id/manager-note', (req, res) => {
   run(`INSERT INTO activities(lead_id, type, title, body, actor_id) VALUES(?, 'manager_note', 'Manager note', ?, ?)`, lead.id, body, req.user.id);
   broadcast('leads');
   res.status(201).json({ ok: true });
+});
+
+/** Before a call: who else called in the last 30 minutes or is on a call now, and whose lead it is. Warns only; never blocks. */
+crm.get('/leads/:id/recent-callers', (req, res) => {
+  const lead = visibleLead(req.user, id(req.params.id));
+  res.json(callWarning(lead, req.user, { dialer: req.query.dialer === '1' }));
+});
+
+/**
+ * The person chose "Call anyway" and the call was placed: a note on the lead says who had called before, so managers can see it.
+ * The screens send this only after the call started. Written directly so the lead does not look freshly worked because of it,
+ * and it never counts as a comment or as the lead's last comment.
+ */
+crm.post('/leads/:id/call-anyway', (req, res) => {
+  const lead = workableLead(req.user, id(req.params.id));
+  const { dialer } = z.object({ dialer: z.boolean().optional() }).parse(req.body ?? {});
+  const { warning } = callWarning(lead, req.user, { dialer });
+  run(`INSERT INTO activities(lead_id, type, title, body, actor_id) VALUES(?, 'note', ?, ?, ?)`,
+    lead.id, CALL_ANYWAY_TITLE, warning ?? 'No warning was showing any more.', req.user.id);
+  broadcast('leads');
+  res.status(201).json({ ok: true });
+});
+
+/** A heartbeat from an open lead page: viewing, on a call, or leaving. Kept in memory only, never saved. */
+crm.post('/leads/:id/presence', (req, res) => {
+  const { mode } = z.object({ mode: z.enum(['viewing', 'calling', 'leave']) }).parse(req.body);
+  // Being on a call is working the lead: a role that may only view leads cannot say it is calling.
+  const lead = mode === 'calling' ? workableLead(req.user, id(req.params.id)) : visibleLead(req.user, id(req.params.id));
+  if (mode === 'leave') leavePresence(lead.id, req.user.id);
+  else touchPresence(lead.id, req.user, mode);
+  res.json({ live: (livePeople([lead.id], req.user.id).get(lead.id) ?? []).map((p) => ({ name: p.name, mode: p.mode })) });
 });
 
 crm.post('/leads/:id/stage', (req, res) => {
@@ -384,28 +448,21 @@ crm.get('/leads/:id/matches', (req, res) => res.json(homesFor(visibleLead(req.us
 crm.get('/projects/:id/buyers', (req, res) => res.json({ buyers: buyersFor(id(req.params.id), leadScope(req.user)) }));
 
 // ---------- Duplicates ----------
-crm.get('/leads-duplicates', requirePermission('lead.delete'), (req, res) => {
-  const scope = leadScope(req.user);
-  const leads = all<any>(
-    `SELECT l.id, l.name, l.phone, l.email, l.stage, l.source, l.created_at, u.name AS owner_name FROM leads l LEFT JOIN users u ON u.id = l.owner_id
-     WHERE ${scope.sql} AND l.merged_into IS NULL ORDER BY l.created_at`,
-    ...scope.params,
-  );
-  const groups = new Map<string, { reason: string; leads: any[] }>();
-  const add = (key: string, reason: string, lead: any) => {
-    const group = groups.get(key) ?? { reason, leads: [] };
-    group.leads.push(lead);
-    groups.set(key, group);
-  };
-  for (const lead of leads) {
-    if (lead.email.trim()) add(`email:${lead.email.trim().toLowerCase()}`, 'Same email', lead);
-    add(`name:${lead.name.trim().toLowerCase().replace(/\s+/g, ' ')}`, 'Same name', lead);
-  }
-  const masked = phoneMasked(req.user);
-  res.json({
-    groups: [...groups.values()].filter((g) => g.leads.length > 1).slice(0, 100)
-      .map((g) => ({ ...g, leads: g.leads.map((l) => ({ ...l, phone: masked ? maskPhone(l.phone) : l.phone })) })),
-  });
+// Anyone may see the duplicates among the leads they can see; merging and "Not duplicates" need lead.delete.
+// Filters: reason, project, owner, source, added (7 or 30 days), stage, q, sort, page, and lead (that lead's groups first).
+crm.get('/leads-duplicates', (req, res) => {
+  res.json({ ...duplicatesPage(req.user, req.query as Record<string, unknown>), can_merge: req.user.permissions.includes('lead.delete') });
+});
+
+/** "Not duplicates": hides the group for everyone. Kept in the settings store, never as new tables or columns. */
+crm.post('/leads-duplicates/dismiss', requirePermission('lead.delete'), (req, res) => {
+  // A group can be any size: it is stored as one answer, not as every pair inside it.
+  const { ids } = z.object({ ids: z.array(z.number().int().positive()).min(2).max(DISMISS_MAX_IDS) }).parse(req.body);
+  for (const leadId of new Set(ids)) visibleLead(req.user, leadId);
+  const entry = dismissDuplicates(ids);
+  audit(req, 'lead.duplicates_dismissed', 'lead', entry, `Not duplicates: ${new Set(ids).size} leads`);
+  broadcast('leads');
+  res.json({ ok: true });
 });
 
 crm.post('/leads/merge', requirePermission('lead.delete'), (req, res) => {
@@ -433,6 +490,7 @@ crm.post('/leads/merge', requirePermission('lead.delete'), (req, res) => {
     rescore(keepId);
   });
   audit(req, 'lead.merge', 'lead', String(keepId), `merged ${mergeId}`);
+  duplicatesChanged();
   broadcast('leads');
   res.json({ ok: true });
 });

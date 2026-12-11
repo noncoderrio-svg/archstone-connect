@@ -13,6 +13,7 @@ import {
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { callSeconds, emailLink, placeCall, smsLink } from '../lib/calling.ts';
+import { useCallCheck } from '../components/LeadFlags.tsx';
 import { lakhs, localToUtc, parseCsv, prettyPhone, timeAgo } from '../lib/format.ts';
 
 /** The fields a calling list can fill, and the column names that usually hold them. */
@@ -493,6 +494,7 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
   const [custom, setCustom] = useState({ when: '', type: 'Call back' });
   const [script, setScript] = useState(false);
   const { busy, run } = useAction();
+  const { busy: checking, callLead } = useCallCheck();
 
   // A reopened app must finish the open call before anything else.
   useEffect(() => { if (data?.pending) setCalling(true); }, [data?.pending, data?.lead?.id]);
@@ -529,8 +531,9 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
     );
   }
 
+  // Calling lists already give each number to one person, so this warns only if someone else called in the last 30 minutes.
   const call = async () => {
-    if (await run(async () => { await placeCall(lead.id, lead.phone); return true; })) setCalling(true);
+    if (await callLead(lead.id, () => placeCall(lead.id, lead.phone), { dialer: true })) setCalling(true);
   };
   const sessionTotal = data.calls_today + data.remaining;
   const touch = (channel: string) => run(() => api.post(`/leads/${lead.id}/touch`, { channel }));
@@ -588,7 +591,7 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
 
         {!calling ? (
           <>
-            <Button variant="primary" className="mt-4 h-12 w-full text-base" disabled={lead.phone_masked} onClick={call}><Phone size={18} />Call now</Button>
+            <Button variant="primary" className="mt-4 h-12 w-full text-base" busy={checking} disabled={lead.phone_masked} onClick={call}><Phone size={18} />Call now</Button>
             {lead.phone_masked && <p className="mt-1.5 text-center text-[13px] text-muted">Call is off because this number is hidden for you.</p>}
             <div className="mt-2 grid grid-cols-3 gap-2">
               <Link to={`/inbox/${lead.id}`}><Button variant="whatsapp" className="w-full"><MessageCircle size={16} />Chat</Button></Link>

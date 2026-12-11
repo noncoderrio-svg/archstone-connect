@@ -179,7 +179,10 @@ test('duplicates are found and merged without losing history', async () => {
   db.run(`INSERT INTO tasks(lead_id, owner_id, type, due_at) VALUES(?, ?, 'Call back', datetime('now', '+1 day'))`, other, teleId);
   await call('POST', `/api/leads/${other}/labels`, admin, { labels: ['Twin'] });
 
-  assert.equal((await call('GET', '/api/leads-duplicates', tele)).status, 403);
+  // Anyone may look at the duplicates among their own leads (the Duplicates page); only lead.delete may merge.
+  const asTele = await call('GET', '/api/leads-duplicates', tele);
+  assert.equal(asTele.status, 200);
+  assert.equal(asTele.data.can_merge, false);
   const groups = (await call('GET', '/api/leads-duplicates')).data.groups;
   assert.ok(groups.some((g: any) => g.leads.some((l: any) => l.id === keep) && g.leads.some((l: any) => l.id === other)));
 

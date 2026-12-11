@@ -113,7 +113,7 @@ function useEscape(open: boolean, close: () => void) {
   }, [open, close]);
 }
 
-const PAGE_TITLES: [RegExp, string][] = [[/^\/account/, 'My Account'], [/^\/leads\/\d+/, 'Lead'], [/^\/inbox\/\d+/, 'Chat']];
+const PAGE_TITLES: [RegExp, string][] = [[/^\/account/, 'My Account'], [/^\/leads\/duplicates/, 'Duplicates'], [/^\/leads\/\d+/, 'Lead'], [/^\/inbox\/\d+/, 'Chat']];
 const pageTitle = (path: string) => PAGE_TITLES.find(([re]) => re.test(path))?.[1] ?? NAV.find((i) => i.to === `/${path.split('/')[1]}`)?.label ?? 'Archstone';
 
 /** Desktop sidebar width choice, remembered per browser. Ctrl+B (Cmd+B on Mac) toggles it. */

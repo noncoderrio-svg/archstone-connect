@@ -13,6 +13,7 @@ import { answerFromReport, polishBrief } from '../services/ai.ts';
 import { audit, leadScope, presentLead, visibleLead } from '../services/core.ts';
 import { agentPerformance } from '../services/performance.ts';
 import { clauseSql, enquiriesSql, leadFilters, leadSort } from '../services/filters.ts';
+import { flagFilter } from '../services/leadFlags.ts';
 import { nextBestAction } from '../services/insight.ts';
 import { managementView } from '../services/management.ts';
 import { buildReport, currentMonth, leadsWorkbook, readWorkbook, reportPdf, reportWorkbook, targetProgress } from '../services/reports.ts';
@@ -49,7 +50,10 @@ insights.get('/reports/export', requirePermission('reports.view'), async (req, r
 
 insights.get('/leads/export.xlsx', requirePermission('lead.export'), async (req, res) => {
   const scope = leadScope(req.user);
-  const filter = leadFilters(req.query);
+  // The tag filter too (repeat enquiry, possible duplicate, several callers), so the file matches the screen.
+  const base = leadFilters(req.query);
+  const flag = flagFilter(req.query.flag, req.user);
+  const filter = { where: [...base.where, ...flag.where], params: [...base.params, ...flag.params] };
   const rows = all<any>(
     `SELECT l.name, l.phone, l.email, l.source, l.stage, p.name AS project, l.configuration, l.budget_lakhs, u.name AS assigned_to, l.created_at
      FROM leads l LEFT JOIN projects p ON p.id = l.project_id LEFT JOIN users u ON u.id = l.owner_id

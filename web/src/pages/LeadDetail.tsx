@@ -12,6 +12,7 @@ import { openAssistant } from '../components/Assistant.tsx';
 import { RichText } from '../components/RichText.tsx';
 import { ScoreCard } from '../components/ScoreCard.tsx';
 import { LabelButton, LabelChip, useLabels } from '../components/Labels.tsx';
+import { DuplicateModal, FlagChips, LiveBanner, TeamModal, teamTag, useCallCheck, usePresence } from '../components/LeadFlags.tsx';
 import { Page } from '../components/Layout.tsx';
 import {
   Badge, Input, Button, Card, CardHeader, Empty, ErrorNote, IconChip, Modal, Notice, PageHeader, Select, SelectField, Spinner, Stat, Stepper, TempBadge, TextField, Textarea,
@@ -452,6 +453,12 @@ export default function LeadDetail() {
   const { busy, run } = useAction();
   const ai = useAction();
   const askConfirm = useConfirm();
+  const { busy: checking, callLead } = useCallCheck();
+  const toast = useToast();
+  // True from pressing Call until the call's result is saved or the window is closed, so others see "on a call".
+  const [calling, setCalling] = useState(false);
+  const live = usePresence(id, calling);
+  const [flagModal, setFlagModal] = useState<'team' | 'duplicate' | null>(null);
 
   if (loading) return <Spinner />;
   if (error || !data) return <Page><ErrorNote>{error || 'Lead not found.'}</ErrorNote></Page>;
@@ -461,7 +468,7 @@ export default function LeadDetail() {
     if (await run(() => api.post(`/leads/${id}/manager-note`, { body: managerNote }), 'Manager note added')) { setManagerNote(''); void reload(); }
   };
   const buyer: Record<string, string> = JSON.parse(lead.profile || '{}');
-  const close = () => { setModal(null); void reload(); void reloadNext(); };
+  const close = () => { setModal(null); setCalling(false); void reload(); void reloadNext(); };
   const readOnly = isViewOnly(user!.role);
   const language = LANGUAGES.find((l) => l.code === lead.language)?.label;
   const canHandoff = isManager(user!.role) || (user!.role === 'telecaller' && lead.owner_id === user!.id);
@@ -484,9 +491,23 @@ export default function LeadDetail() {
   const addNote = async () => {
     if (await run(() => postOrQueue(`/leads/${id}/note`, { body: note }))) { setNote(''); void reload(); }
   };
-  const officeCall = async () => {
-    if (await run(() => api.post(`/leads/${id}/dial`), 'Your phone will ring first, then the customer')) setModal('call');
+  // Warns first if someone else called in the last 30 minutes, is on a call now, or the lead is someone else's.
+  // "On a call" is shown to others only while the call is really being placed, and cleared again if it fails.
+  const startCall = async () => {
+    const placed = await callLead(id, async () => {
+      setCalling(true);
+      try { await placeCall(id, lead.phone); } catch (e) { setCalling(false); throw e; }
+    });
+    if (placed) setModal('call');
   };
+  const officeCall = async () => {
+    const placed = await callLead(id, async () => {
+      setCalling(true);
+      try { await api.post(`/leads/${id}/dial`); } catch (e) { setCalling(false); throw e; }
+    });
+    if (placed) { toast('Your phone will ring first, then the customer'); setModal('call'); }
+  };
+  const othersViewing = (live ?? []).filter((p) => p.mode === 'viewing');
   const saveToGoogle = () => run(() => api.post(`/leads/${id}/google-contact`), 'Saved to Google Contacts');
   const toggleDnc = async () => {
     await run(() => api.patch(`/leads/${id}`, { do_not_contact: !lead.do_not_contact }));
@@ -508,7 +529,10 @@ export default function LeadDetail() {
         subtitle={`${prettyPhone(lead.phone)}${lead.email ? ` · ${lead.email}` : ''} · ${lead.source}`}
         actions={!readOnly ? <StageSelect lead={lead} onChange={reload} /> : undefined} />
 
-      {(lead.score_reason || lead.sentiment || (lead.intent && lead.intent !== 'general') || language || (lead.labels as string[]).length > 0) && (
+      <LiveBanner live={live ?? undefined} />
+
+      {(lead.score_reason || lead.sentiment || (lead.intent && lead.intent !== 'general') || language || (lead.labels as string[]).length > 0
+        || data.flags?.enquiries > 1 || data.flags?.duplicate_ids.length > 0 || teamTag(data.flags)) && (
         <div className="mb-3">
           {lead.score_reason && <p className="mb-1 text-[13px] text-muted">Score reason: {lead.score_reason}</p>}
           <div className="flex flex-wrap gap-1.5">
@@ -516,6 +540,7 @@ export default function LeadDetail() {
             {lead.intent && lead.intent !== 'general' && <Badge>Asked about {lead.intent}</Badge>}
             {language && <Badge>{language}</Badge>}
             {(lead.labels as string[]).map((l) => <LabelChip key={l} name={l} catalog={catalog} />)}
+            <FlagChips flags={data.flags} onTeam={() => setFlagModal('team')} onDuplicate={() => setFlagModal('duplicate')} />
           </div>
         </div>
       )}
@@ -547,9 +572,9 @@ export default function LeadDetail() {
       {!readOnly && (
         <div className="mb-4 flex flex-wrap gap-2 max-sm:grid max-sm:grid-cols-3 max-sm:[&_button]:w-full max-sm:[&_button]:px-1">
           {!lead.phone_masked && !lead.do_not_contact && (
-            <Button variant="primary" onClick={async () => { await run(() => placeCall(id, lead.phone)); setModal('call'); }}><Phone size={16} />Call</Button>
+            <Button variant="primary" busy={checking} onClick={startCall}><Phone size={16} />Call</Button>
           )}
-          {(telephonyLive || demoMode) && can('call.office') && !lead.do_not_contact && <Button busy={busy} onClick={officeCall}><PhoneCall size={16} />Office line</Button>}
+          {(telephonyLive || demoMode) && can('call.office') && !lead.do_not_contact && <Button busy={busy || checking} onClick={officeCall}><PhoneCall size={16} />Office line</Button>}
           <Link to={`/inbox/${id}`}><Button variant="whatsapp"><MessageCircle size={16} />WhatsApp</Button></Link>
           <LabelButton leadId={id} labels={lead.labels} onChange={reload} />
           {!lead.phone_masked && !lead.do_not_contact && <a href={smsLink(lead.phone, lead.name)} onClick={() => void api.post(`/leads/${id}/touch`, { channel: 'sms' })}><Button>SMS</Button></a>}
@@ -579,6 +604,11 @@ export default function LeadDetail() {
 
           <Card tone="info">
             <CardHeader tone="info" icon={<History size={16} />} title="Activity" hint="Calls, messages, notes, visits and changes, newest first" />
+            {!readOnly && othersViewing.length > 0 && (
+              <p className="mx-4 mb-2 rounded-lg bg-warn-soft px-3 py-1.5 text-[13px] font-medium text-warn-ink" role="status">
+                {othersViewing.map((p) => p.name).join(', ')} {othersViewing.length === 1 ? 'is' : 'are'} also here. Check new comments before writing.
+              </p>
+            )}
             {!readOnly && (
               <div className="flex gap-2 px-4 pb-3">
                 <Textarea aria-label="Add a note" rows={1} placeholder="Add a note" value={note} onChange={(e) => setNote(e.target.value)} />
@@ -594,7 +624,7 @@ export default function LeadDetail() {
             <ActivityTimeline
               timeline={timeline} tasks={tasks} visits={visits} leadId={id} readOnly={readOnly}
               canCall={!lead.phone_masked && !lead.do_not_contact}
-              onCall={async () => { await run(() => placeCall(id, lead.phone)); setModal('call'); }}
+              onCall={startCall}
               onDone={finishTask}
             />
           </Card>
@@ -721,6 +751,8 @@ export default function LeadDetail() {
       {modal === 'cost' && <CostSheetModal lead={lead} onClose={close} />}
       {modal === 'edit' && <EditModal lead={lead} onClose={close} />}
       {modal === 'script' && project && <ScriptModal project={project} onClose={close} />}
+      {flagModal === 'team' && data.flags && <TeamModal flags={data.flags} onClose={() => setFlagModal(null)} />}
+      {flagModal === 'duplicate' && <DuplicateModal leadId={id} leads={data.duplicates ?? []} canMerge={can('lead.delete')} onClose={() => setFlagModal(null)} />}
     </Page>
   );
 }

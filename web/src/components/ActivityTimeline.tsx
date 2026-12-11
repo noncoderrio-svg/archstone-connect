@@ -6,6 +6,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Button, Chip, Empty, Input, cx } from './ui.tsx';
 import { dateTime, dueLabel, timeOnly, timeUntil } from '../lib/format.ts';
+import { LABEL_COLORS } from './Labels.tsx';
 
 /** One entry of a lead's history, as the server sends it. */
 export type TimelineEntry = { id: number; type: string; title: string; body?: string; created_at: string; actor?: string | null };
@@ -60,8 +61,15 @@ const CONTACT = new Set(['call', 'phone_call', 'whatsapp', 'visit']);
 const GAP_DAYS = 7;
 
 /** Turns stored titles into plain sentences where the wording is certain. Anything else is shown as written. */
-function sentence(e: TimelineEntry): { text: string; byline: boolean } {
+function sentence(e: TimelineEntry, chip = false): { text: string; byline: boolean } {
   const who = e.actor ?? null;
+  // With the coloured "by name" chip, the chip is the only place the name appears.
+  if (chip) {
+    const logged = /^Call: (.+)$/.exec(e.title);
+    if (logged) return { text: `Logged a call: ${logged[1]}`, byline: false };
+    if (e.title === 'Note added') return { text: 'Added a note', byline: false };
+    return { text: e.title, byline: false };
+  }
   const stage = /^Stage: (.+?) → (.+)$/.exec(e.title);
   if (stage) return { text: `${who ?? 'Someone'} moved this lead from ${stage[1]} to ${stage[2]}`, byline: false };
   const stageOnly = /^Stage: (.+)$/.exec(e.title);
@@ -72,12 +80,22 @@ function sentence(e: TimelineEntry): { text: string; byline: boolean } {
   return { text: e.title, byline: Boolean(who) };
 }
 
+/**
+ * A comment someone wrote: a typed note, a manager note, or a call with words in it. Automatic notes
+ * ("Labels updated", "Called despite warning" and so on) are not comments, the same rule the server uses.
+ */
+const isComment = (e: TimelineEntry) => Boolean(e.actor) && Boolean((e.body ?? '').trim())
+  && (e.type === 'call' || e.type === 'manager_note' || (e.type === 'note' && e.title === 'Note added'));
+/** Colours for the "by name" chips, given out in order, so the first five writers always differ. */
+const WRITER_COLORS = ['teal', 'violet', 'amber', 'green', 'slate'];
+
 const dayGap = (a: string, b: string) => Math.floor((toDate(a).getTime() - toDate(b).getTime()) / 86400000);
 
-function Entry({ e, fresh, index }: { e: TimelineEntry; fresh: boolean; index: number }) {
+function Entry({ e, fresh, index, writerColor }: { e: TimelineEntry; fresh: boolean; index: number; writerColor: string | null }) {
   const [open, setOpen] = useState(false);
   const kind = KINDS[e.type] ?? { icon: <FileText size={15} />, tone: 'bg-surface-2 text-ink' };
-  const s = sentence(e);
+  const chip = Boolean(writerColor);
+  const s = sentence(e, chip);
   const body = e.body ?? '';
   const long = body.length > 140 || body.split('\n').length > 3;
   return (
@@ -85,7 +103,10 @@ function Entry({ e, fresh, index }: { e: TimelineEntry; fresh: boolean; index: n
       <span className={cx('mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full', kind.tone)} aria-hidden="true">{kind.icon}</span>
       <div className="min-w-0 flex-1">
         <p className="flex flex-wrap justify-between gap-x-3 text-sm">
-          <span className="font-medium text-ink">{s.text}</span>
+          <span className="font-medium text-ink">
+            {s.text}
+            {chip && <span className={cx('ml-1.5 inline-block rounded-full px-1.5 py-px align-middle text-[11px] font-semibold whitespace-nowrap', LABEL_COLORS[writerColor!])}>by {e.actor}</span>}
+          </span>
           <time className="text-xs text-muted" dateTime={e.created_at} title={dateTime(e.created_at)}>{timeOnly(e.created_at)}</time>
         </p>
         {body && <p className={cx('text-sm break-words whitespace-pre-line', long && !open && 'line-clamp-3')}>{body}</p>}
@@ -161,6 +182,14 @@ export function ActivityTimeline({ timeline, tasks, visits, leadId, readOnly, ca
   )), [timeline, kind, needle]);
 
   const filtering = Boolean(kind || needle);
+  // When two or more people commented in the last 7 days, each comment gets a coloured "by name" tag.
+  const weekAgo = Date.now() - 7 * 86400000;
+  const weekWriters = [...new Set(timeline.filter((t) => isComment(t) && toDate(t.created_at).getTime() >= weekAgo).map((t) => t.actor!))];
+  const markWriter = weekWriters.length >= 2;
+  // Colours by order of appearance: this week's writers first, then anyone who commented earlier.
+  const writerIndex = new Map<string, number>();
+  for (const name of [...weekWriters, ...timeline.filter(isComment).map((t) => t.actor!)]) if (!writerIndex.has(name)) writerIndex.set(name, writerIndex.size);
+  const colorOf = (e: TimelineEntry) => (markWriter && isComment(e) ? WRITER_COLORS[writerIndex.get(e.actor!)! % WRITER_COLORS.length] : null);
   // Rows are in newest-first order. A day heading is added whenever the day changes, and a gap marker when two contacts are far apart.
   const rows: ReactNode[] = [];
   let lastDay = '';
@@ -183,7 +212,7 @@ export function ActivityTimeline({ timeline, tasks, visits, leadId, readOnly, ca
       }
       lastContact = e.created_at;
     }
-    rows.push(<Entry key={e.id} e={e} fresh={fresh.has(e.id)} index={i} />);
+    rows.push(<Entry key={e.id} e={e} fresh={fresh.has(e.id)} index={i} writerColor={colorOf(e)} />);
   });
 
   return (

@@ -9,6 +9,7 @@ import {
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { placeCall } from '../lib/calling.ts';
+import { useCallCheck } from '../components/LeadFlags.tsx';
 import { dateTime, dueLabel, localToUtc } from '../lib/format.ts';
 import { isLeadRole, isManager } from '../../../shared/domain.ts';
 
@@ -50,6 +51,9 @@ export default function FollowUps() {
   const [when, setWhen] = useState('');
   const [picked, setPicked] = useState<number[]>([]);
   const { busy, run } = useAction();
+  const { busy: checking, callLead } = useCallCheck();
+  // Which row's Call button is checking or placing its call, so only that one spins.
+  const [callingId, setCallingId] = useState<number | null>(null);
   const manager = isManager(user!.role);
 
   const query = new URLSearchParams({ view: f.view });
@@ -103,7 +107,7 @@ export default function FollowUps() {
         </div>
         {open && (
           <span className="flex flex-wrap items-center gap-1.5">
-            {!t.masked && <Button size="sm" variant="primary" onClick={() => placeCall(t.lead_id, t.phone)}><Phone size={14} />Call</Button>}
+            {!t.masked && <Button size="sm" variant="primary" busy={checking && callingId === t.id} onClick={() => { setCallingId(t.id); void callLead(t.lead_id, () => placeCall(t.lead_id, t.phone)).finally(() => setCallingId(null)); }}><Phone size={14} />Call</Button>}
             <Link to={`/inbox/${t.lead_id}`}><Button size="sm" variant="whatsapp"><MessageCircle size={14} />WhatsApp</Button></Link>
             <Menu label={`Move follow-up for ${t.lead_name}`} icon={<AlarmClock size={14} />} items={[
               { label: '30 minutes', onClick: () => snooze(t.id, { minutes: 30 }) },

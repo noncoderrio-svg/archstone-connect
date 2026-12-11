@@ -1,4 +1,4 @@
-import { AlarmClock, Columns3, CopyCheck, Download, Flame, Hourglass, ListOrdered, MessageCircle, Plus, Rows3, Shuffle, Sparkles, Upload, UserCheck, UserX, Users } from 'lucide-react';
+import { AlarmClock, Columns3, CopyCheck, CopyPlus, Download, Flame, Hourglass, ListOrdered, MessageCircle, Plus, Repeat, Rows3, Shuffle, Sparkles, Upload, UserCheck, UserX, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CountTabs, DatePill, FilterBar, FilterPill, MultiPill, RangePill, SearchBox, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
@@ -10,6 +10,7 @@ import {
 } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { LabelChip, useLabels } from '../components/Labels.tsx';
+import { FlagChips, LiveDot, type LivePerson } from '../components/LeadFlags.tsx';
 import { useAuth } from '../lib/auth.tsx';
 import { ago, dueLabel, lakhs, parseCsv, prettyPhone } from '../lib/format.ts';
 
@@ -123,11 +124,6 @@ function LeadRow({ lead, children }: { lead: any; children: ReactNode }) {
 }
 
 /** One possible duplicate. Tap the row to open the lead; the button keeps its own job. */
-function DuplicateRow({ lead, children }: { lead: any; children: ReactNode }) {
-  const link = useCardLink({ to: `/leads/${lead.id}`, label: `Open lead ${lead.name}` });
-  return <li {...link} className={cx(link.className, 'flex flex-wrap items-center gap-2 px-3 py-2 pr-8 text-sm')}>{children}</li>;
-}
-
 function Board({ leads, onMoved }: { leads: any[]; onMoved: () => void }) {
   const { run } = useAction();
   const [over, setOver] = useState('');
@@ -172,7 +168,7 @@ function Board({ leads, onMoved }: { leads: any[]; onMoved: () => void }) {
   );
 }
 
-const FILTER_KEYS = ['q', 'stage', 'source', 'temperature', 'project', 'owner', 'label', 'date', 'from', 'to', 'task', 'action', 'budget', 'budget_max', 'configuration', 'overdue', 'sort', 'campaign', 'adset', 'ad', 'disposition', 'unread', 'waiting', 'list'] as const;
+const FILTER_KEYS = ['q', 'stage', 'source', 'temperature', 'project', 'owner', 'label', 'date', 'from', 'to', 'task', 'action', 'budget', 'budget_max', 'configuration', 'overdue', 'sort', 'campaign', 'adset', 'ad', 'disposition', 'unread', 'waiting', 'list', 'flag'] as const;
 
 const TASK_STATES = [{ value: 'overdue', label: 'Overdue' }, { value: 'today', label: 'Due today' }, { value: 'upcoming', label: 'Upcoming' }, { value: 'none', label: 'No follow-up' }];
 const BUDGETS = [{ value: 'lt100', label: 'Under ₹1 Cr' }, { value: '100-200', label: '₹1 to 2 Cr' }, { value: '200-500', label: '₹2 to 5 Cr' }, { value: 'gt500', label: 'Above ₹5 Cr' }];
@@ -200,37 +196,6 @@ function NextFollowUp({ at }: { at: string }) {
   return <Badge tone={due.tone === 'danger' ? 'red' : due.tone === 'warn' ? 'amber' : 'neutral'}><AlarmClock size={11} />{due.text}</Badge>;
 }
 
-function DuplicatesModal({ onClose, onDone }: { onClose: () => void; onDone: () => void }) {
-  const { data, reload } = useApi('/leads-duplicates');
-  const { busy, run } = useAction();
-  const merge = async (keep: any, other: any) => {
-    if (!confirm(`Merge ${other.name} (${prettyPhone(other.phone)}) into ${keep.name}? History moves to ${keep.name}, and this cannot be undone.`)) return;
-    if (await run(() => api.post('/leads/merge', { keep_id: keep.id, merge_id: other.id }), 'Leads merged')) { void reload(); onDone(); }
-  };
-  return (
-    <Modal title="Find duplicates" onClose={onClose} wide>
-      <p className="text-sm text-muted">These leads may be one person using two numbers. Choose which record to keep. WhatsApp consent stays with each number.</p>
-      {!data && <Spinner />}
-      {data && !data.groups.length && <Empty title="No duplicates found" />}
-      <div className="mt-2 space-y-3">
-        {data?.groups.map((g: any) => (
-          <div key={g.reason + g.leads[0].id} className="rounded-lg border border-line">
-            <p className="border-b border-line px-3 py-1.5 text-[13px] font-medium text-ink">{g.reason}</p>
-            <ul className="divide-y divide-line">
-              {g.leads.map((l: any, i: number) => (
-                <DuplicateRow key={l.id} lead={l}>
-                  <Link to={`/leads/${l.id}`} className="min-w-44 flex-1"><span className="block font-medium text-ink">{l.name}</span><span className="block text-xs text-muted">{prettyPhone(l.phone)} · {l.stage} · {l.owner_name ?? 'Unassigned'}</span></Link>
-                  <Button size="sm" busy={busy} onClick={() => merge(l, g.leads[i === 0 ? 1 : 0])}>Keep this one</Button>
-                </DuplicateRow>
-              ))}
-            </ul>
-          </div>
-        ))}
-      </div>
-    </Modal>
-  );
-}
-
 /** Real enquiries: Meta, Google, website, WhatsApp, walk-ins, referrals. CP and database numbers are on Campaign leads. */
 export default function Leads() {
   return <LeadsPage key="enquiries" mode="enquiries" />;
@@ -256,15 +221,22 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
   const { f, set: setF, clear, activeCount } = useFilters(FILTER_KEYS);
   const catalog = useLabels();
   const askName = usePromptText();
-  const [modal, setModal] = useState<'add' | 'import' | 'duplicates' | null>(() => (params.get('new') === '1' && can('lead.create') ? 'add' : null));
+  const [modal, setModal] = useState<'add' | 'import' | null>(() => (params.get('new') === '1' && can('lead.create') ? 'add' : null));
+  const navigate = useNavigate();
   const [selected, setSelected] = useState<number[]>([]);
   const [assignee, setAssignee] = useState('');
   const { busy, run } = useAction();
 
   // ?new=1 opens the Add lead window once, then the key is removed from the address.
+  // Old "Find duplicates" links (?duplicates=1&lead=N) open the Duplicates page instead.
   useEffect(() => {
-    if (!params.has('new')) return;
-    setParams((cur) => { const n = new URLSearchParams(cur); n.delete('new'); return n; }, { replace: true });
+    if (params.get('duplicates') === '1') {
+      const lead = Number(params.get('lead')) || 0;
+      navigate(`/leads/duplicates${lead ? `?lead=${lead}` : ''}`, { replace: true });
+      return;
+    }
+    if (!params.has('new') && !params.has('duplicates')) return;
+    setParams((cur) => { const n = new URLSearchParams(cur); n.delete('new'); n.delete('duplicates'); n.delete('lead'); return n; }, { replace: true });
   }, []);
 
   // A changed filter starts again from page 1. A shared link keeps its page on the first render.
@@ -296,6 +268,10 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
   }, [filterQuery, page, view]);
 
   const { data, loading, error, reload } = useApi(`/leads?${query}`, ['leads']);
+  // Who is working which row right now. Re-read on its own when someone opens, leaves or calls a lead.
+  const rowIds = (data?.leads ?? []).map((l: any) => l.id).join(',');
+  const { data: liveNow } = useApi<{ live: Record<string, LivePerson[]> }>(rowIds ? `/leads-live?ids=${rowIds}` : null, ['presence']);
+  const liveOf = (l: any): LivePerson[] => liveNow?.live[l.id] ?? (liveNow ? [] : l.live ?? []);
   const { data: projects } = useApi('/projects');
   const { data: directory } = useApi('/directory');
   const setFilter = (k: (typeof FILTER_KEYS)[number], v: string) => setF({ [k]: v });
@@ -341,10 +317,14 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
     { key: 'none', label: 'Unassigned', icon: <UserX size={14} />, on: f.owner === 'none', count: data?.unassigned, toggle: () => setFilter('owner', f.owner === 'none' ? '' : 'none') },
     { key: 'unread', label: 'Unread', icon: <MessageCircle size={14} />, on: f.unread === '1', toggle: () => setFilter('unread', f.unread === '1' ? '' : '1') },
     { key: 'waiting', label: 'Waiting', icon: <Hourglass size={14} />, on: f.waiting === '1', toggle: () => setFilter('waiting', f.waiting === '1' ? '' : '1') },
+    // Warning tags: the customer enquired again, may be a duplicate, or several staff worked the lead this week.
+    { key: 'repeat', label: 'Enquired again', icon: <Repeat size={14} />, on: f.flag === 'repeat', toggle: () => setFilter('flag', f.flag === 'repeat' ? '' : 'repeat') },
+    { key: 'duplicate', label: 'Possible duplicates', icon: <CopyPlus size={14} />, on: f.flag === 'duplicate', toggle: () => setFilter('flag', f.flag === 'duplicate' ? '' : 'duplicate') },
+    { key: 'callers', label: 'Several callers', icon: <Users size={14} />, on: f.flag === 'callers', toggle: () => setFilter('flag', f.flag === 'callers' ? '' : 'callers') },
   ];
   const moreItems = [
     ...(can('lead.export') ? [{ label: 'Download Excel', icon: <Download size={16} />, href: `/api/leads/export.xlsx?${filterQuery}` }, { label: 'Download CSV', icon: <Download size={16} />, href: `/api/leads/export?${filterQuery}` }] : []),
-    ...(can('lead.delete') ? [{ label: 'Find duplicates', icon: <CopyCheck size={16} />, onClick: () => setModal('duplicates') }] : []),
+    { label: 'Duplicates', icon: <CopyCheck size={16} />, onClick: () => navigate('/leads/duplicates') },
   ];
 
   const assign = async () => {
@@ -368,6 +348,9 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
           {can('lead.import') && <Link to="/dial"><Button><Upload size={16} />New calling list</Button></Link>}
         </> : <>
           {can('lead.reassign') && f.owner === 'none' && !!data?.total && <Button busy={busy} onClick={distribute}><Shuffle size={16} />Auto distribute</Button>}
+          {data?.duplicate_groups != null && (
+            <Link to="/leads/duplicates"><Button><CopyPlus size={16} />Duplicates{data.duplicate_groups ? ` (${data.duplicate_groups})` : ''}</Button></Link>
+          )}
           <Menu label="More lead actions" items={moreItems}>More</Menu>
           {can('lead.import') && <Button onClick={() => setModal('import')}><Upload size={16} />Import</Button>}
           {canAdd && <Button variant="primary" onClick={() => setModal('add')}><Plus size={16} />Add lead</Button>}
@@ -378,6 +361,13 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
           {data.campaign_hidden} number{data.campaign_hidden === 1 ? '' : 's'} from CP lists and old databases {data.campaign_hidden === 1 ? 'is' : 'are'} on the{' '}
           <Link to="/campaign-leads" className="font-medium text-brand-ink hover:underline">Campaign leads</Link> page. They show here once they are interested, book a visit or turn Hot.
         </p>
+      )}
+
+      {can('lead.reassign') && !!data?.several_callers && f.flag !== 'callers' && (
+        <button type="button" onClick={() => setFilter('flag', 'callers')}
+          className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-[13px] font-medium text-red-900 hover:underline dark:bg-red-950/60 dark:text-red-200">
+          <Users size={14} />{data.several_callers} {data.several_callers === 1 ? 'lead' : 'leads'} called by several people this week
+        </button>
       )}
 
       {!firstRun && (
@@ -461,7 +451,10 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
                         <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
                           <Badge tone={stageTone(l.stage)}>{l.stage}</Badge>
                           {l.next_task_at && <NextFollowUp at={l.next_task_at} />}
+                          {l.labels.map((x: string) => <LabelChip key={x} name={x} catalog={catalog} />)}
+                          <FlagChips flags={l.flags} />
                         </span>
+                        <LiveDot live={liveOf(l)} />
                         <span className="block truncate text-[13px] text-muted">{l.last_disposition ? `${l.last_disposition} · ` : ''}{l.project_name ?? 'No project'} · {ago(l.last_activity_at)}</span>
                         {l.email && !l.phone_masked && <span className="block truncate text-[13px] text-muted">{l.email}</span>}
                         {l.utm_campaign && <span className="block truncate text-xs text-muted">{l.utm_campaign}</span>}
@@ -501,7 +494,10 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
                               <Link to={`/leads/${l.id}`} className="font-semibold text-ink hover:text-brand-ink hover:underline">{l.name}</Link>
                               <span className="block text-[13px] text-muted tabular-nums">{prettyPhone(l.phone)}</span>
                           {l.email && !l.phone_masked && <span className="block max-w-56 truncate text-[13px] text-muted" title={l.email}>{l.email}</span>}
-                          {!!l.labels.length && <span className="flex flex-wrap gap-1">{l.labels.map((x: string) => <LabelChip key={x} name={x} catalog={catalog} />)}</span>}
+                          {(!!l.labels.length || l.flags?.enquiries > 1 || !!l.flags?.duplicate_ids.length || l.flags?.callers.length > 1) && (
+                            <span className="flex flex-wrap gap-1">{l.labels.map((x: string) => <LabelChip key={x} name={x} catalog={catalog} />)}<FlagChips flags={l.flags} /></span>
+                          )}
+                          <LiveDot live={liveOf(l)} />
                           {l.last_comment && <span className="block max-w-56 truncate text-xs text-muted" title={l.last_comment}>{l.last_comment}</span>}
                             </span>
                           </span>
@@ -543,7 +539,6 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
 
       {modal === 'add' && <AddLeadModal onClose={() => setModal(null)} />}
       {modal === 'import' && <ImportModal onClose={() => setModal(null)} onDone={reload} />}
-      {modal === 'duplicates' && <DuplicatesModal onClose={() => setModal(null)} onDone={reload} />}
     </Page>
   );
 }
