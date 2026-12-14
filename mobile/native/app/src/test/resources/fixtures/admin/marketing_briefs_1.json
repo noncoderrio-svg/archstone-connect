@@ -1,0 +1,367 @@
+{
+ "brief": {
+  "id": 1,
+  "project_id": 1,
+  "title": "Skyline Tower B pre-launch",
+  "goal": "Site visits from Pune families looking for 2 BHK",
+  "budget_inr": 150000,
+  "days": 21,
+  "notes": "Focus on Baner and Wakad.",
+  "status": "planned",
+  "stage": "",
+  "error": "",
+  "created_by": 1,
+  "created_at": "2026-12-14 01:30:07",
+  "project": "Skyline Residences"
+ },
+ "work": [
+  {
+   "agent": "director",
+   "status": "ok",
+   "provider": "simulated",
+   "model": "sample",
+   "simulated": true,
+   "error": "",
+   "at": "2026-12-14 01:30:07",
+   "output": {
+    "summary": "A 21-day lead campaign for Skyline Residences in Andheri East, aimed at genuine home buyers within reach of the site. The goal: Site visits from Pune families looking for 2 BHK.",
+    "positioning": "1, 1.5, 2 BHK and 2 BHK with balcony homes in Andheri East, from ₹90 lakhs.",
+    "key_messages": [
+     "1, 1.5, 2 BHK and 2 BHK with balcony in Andheri East",
+     "Homes from ₹90 lakhs",
+     "Book a site visit this weekend"
+    ],
+    "funnel": "Ad → instant form → call within 5 minutes → WhatsApp brochure → site visit.",
+    "budget_split": [
+     {
+      "name": "Lead forms",
+      "percent": 70,
+      "why": "The main source of enquiries."
+     },
+     {
+      "name": "Reels reach",
+      "percent": 20,
+      "why": "Makes the project familiar before people see the form."
+     },
+     {
+      "name": "Retargeting",
+      "percent": 10,
+      "why": "Reminds people who watched or opened the form."
+     }
+    ],
+    "target_cpl_inr": 450,
+    "expected_leads": 233,
+    "risks": [
+     "Low-intent form fills: add qualifying questions."
+    ],
+    "questions_for_owner": [
+     "What is the possession date?",
+     "Is there a current offer we may mention?"
+    ]
+   }
+  },
+  {
+   "agent": "audience",
+   "status": "ok",
+   "provider": "simulated",
+   "model": "sample",
+   "simulated": true,
+   "error": "",
+   "at": "2026-12-14 01:30:07",
+   "output": {
+    "personas": [
+     {
+      "name": "First home buyer",
+      "description": "Renting nearby and ready to own.",
+      "motivations": [
+       "Stop paying rent",
+       "Short commute"
+      ],
+      "objections": [
+       "Down payment",
+       "Loan eligibility"
+      ]
+     },
+     {
+      "name": "Family upgrading",
+      "description": "Needs a bigger home in the same area.",
+      "motivations": [
+       "More space",
+       "Schools nearby"
+      ],
+      "objections": [
+       "Selling the current home first"
+      ]
+     }
+    ],
+    "center": "Andheri East",
+    "radius_km": 25,
+    "nearby_areas": [
+     "Andheri East"
+    ],
+    "interests": [
+     "Real estate",
+     "Home loan",
+     "Property",
+     "First-time buyer",
+     "Apartment"
+    ],
+    "compliance_notes": [
+     "Open to all adults and all genders.",
+     "No targeting by religion, community, family status or income."
+    ]
+   }
+  },
+  {
+   "agent": "strategist",
+   "status": "ok",
+   "provider": "simulated",
+   "model": "sample",
+   "simulated": true,
+   "error": "",
+   "at": "2026-12-14 01:30:07",
+   "output": {
+    "objective": "OUTCOME_LEADS",
+    "lead_method": "instant_form",
+    "placements": "advantage_plus",
+    "adsets": [
+     {
+      "name": "First home buyer",
+      "persona": "First home buyer",
+      "share_percent": 60,
+      "interests": [
+       "Real estate",
+       "Home loan",
+       "Property",
+       "First-time buyer",
+       "Apartment"
+      ],
+      "radius_km": 25
+     },
+     {
+      "name": "Family upgrading",
+      "persona": "Family upgrading",
+      "share_percent": 40,
+      "interests": [
+       "Real estate",
+       "Home loan",
+       "Property",
+       "First-time buyer",
+       "Apartment"
+      ],
+      "radius_km": 25
+     }
+    ],
+    "form_questions": [
+     "Which home size are you looking for?",
+     "What is your budget?",
+     "When do you plan to buy?"
+    ],
+    "rationale": "Lead forms give the fastest enquiries; qualifying questions keep quality up."
+   }
+  },
+  {
+   "agent": "creative",
+   "status": "ok",
+   "provider": "simulated",
+   "model": "sample",
+   "simulated": true,
+   "error": "",
+   "at": "2026-12-14 01:30:07",
+   "output": {
+    "ads": [
+     {
+      "name": "Location",
+      "angle": "Where it is",
+      "headline": "Skyline Residences, Andheri East",
+      "primary_text": "1, 1.5, 2 BHK and 2 BHK with balcony homes at Skyline Residences, Andheri East. Homes from ₹90 lakhs. Share your details and our team will call you with the brochure.\n\nMahaRERA No: P52100011",
+      "description": "Book a site visit",
+      "cta": "LEARN_MORE"
+     },
+     {
+      "name": "Own home",
+      "angle": "Rent versus own",
+      "headline": "Your own home, closer than you think",
+      "primary_text": "Thinking of moving from rent to your own home? See Skyline Residences in Andheri East. 1, 1.5, 2 BHK and 2 BHK with balcony, from ₹90 lakhs.\n\nMahaRERA No: P52100011",
+      "description": "Book a site visit",
+      "cta": "LEARN_MORE"
+     },
+     {
+      "name": "Site visit",
+      "angle": "Come and see",
+      "headline": "See it for yourself this weekend",
+      "primary_text": "Visit Skyline Residences in Andheri East this weekend. Walk through the sample home and ask our team anything.\n\nMahaRERA No: P52100011",
+      "description": "Book a site visit",
+      "cta": "LEARN_MORE"
+     }
+    ],
+    "hooks": [
+     "Looking for a home in Andheri East?",
+     "Still paying rent?",
+     "One site visit can answer every question.",
+     "Inside Skyline Residences",
+     "What does your budget get you here?"
+    ],
+    "reel_script": {
+     "title": "Inside Skyline Residences",
+     "duration_seconds": 24,
+     "scenes": [
+      {
+       "seconds": "0-3",
+       "visual": "Drone shot of the neighbourhood",
+       "voiceover": "Looking for a home in Andheri East?",
+       "on_screen_text": "Andheri East"
+      },
+      {
+       "seconds": "3-15",
+       "visual": "Walk through the sample home",
+       "voiceover": "1, 1.5, 2 BHK and 2 BHK with balcony homes at Skyline Residences.",
+       "on_screen_text": "1, 1.5, 2 BHK and 2 BHK with balcony"
+      },
+      {
+       "seconds": "15-24",
+       "visual": "Logo, MahaRERA number and contact",
+       "voiceover": "Book your site visit today.",
+       "on_screen_text": "Book a site visit"
+      }
+     ]
+    },
+    "video_brief": "Vertical 9:16, natural light, real footage only. End card with logo, MahaRERA number and QR code for 3 seconds.",
+    "canva_brief": {
+     "format": "Instagram post 1080 x 1350 and story 1080 x 1920",
+     "layout": "Photo on top two-thirds, text panel below. MahaRERA number, maharera.maharashtra.gov.in and QR code in the top-right corner, as large as the phone number",
+     "colours": "Archstone brand colours on white",
+     "text_blocks": [
+      "Skyline Residences",
+      "1, 1.5, 2 BHK and 2 BHK with balcony · Andheri East",
+      "from ₹90 lakhs",
+      "MahaRERA No: P52100011"
+     ],
+     "image_direction": "A real photo of the building or sample home. No stock people."
+    }
+   }
+  },
+  {
+   "agent": "builder",
+   "status": "ok",
+   "provider": "rules",
+   "model": "rules",
+   "simulated": false,
+   "error": "",
+   "at": "2026-12-14 01:30:07",
+   "output": {
+    "lead_method": "instant_form",
+    "placements": "advantage_plus",
+    "form_questions": [
+     "Which home size are you looking for?",
+     "What is your budget?",
+     "When do you plan to buy?"
+    ],
+    "target_cpl_inr": 450,
+    "issues": [
+     {
+      "level": "warning",
+      "text": "Every ad image or video must show the MahaRERA number, maharera.maharashtra.gov.in and the project QR code, clearly, in the top-right corner."
+     }
+    ]
+   }
+  }
+ ],
+ "plan": {
+  "id": 1,
+  "brief_id": 1,
+  "name": "Skyline Residences | Skyline Tower B pre-launch",
+  "payload": {
+   "name": "Skyline Residences | Skyline Tower B pre-launch",
+   "objective": "OUTCOME_LEADS",
+   "daily_budget_inr": 7141,
+   "days": 21,
+   "adsets": [
+    {
+     "name": "First home buyer",
+     "daily_budget_inr": 4285,
+     "targeting": {
+      "countries": [
+       "IN"
+      ],
+      "center": "Andheri East",
+      "radius_km": 25,
+      "age_min": 18,
+      "age_max": 65,
+      "genders": "all",
+      "interests": [
+       "Real estate",
+       "Home loan",
+       "Property",
+       "First-time buyer",
+       "Apartment"
+      ]
+     }
+    },
+    {
+     "name": "Family upgrading",
+     "daily_budget_inr": 2856,
+     "targeting": {
+      "countries": [
+       "IN"
+      ],
+      "center": "Andheri East",
+      "radius_km": 25,
+      "age_min": 18,
+      "age_max": 65,
+      "genders": "all",
+      "interests": [
+       "Real estate",
+       "Home loan",
+       "Property",
+       "First-time buyer",
+       "Apartment"
+      ]
+     }
+    }
+   ],
+   "ads": [
+    {
+     "name": "Location",
+     "headline": "Skyline Residences, Andheri East",
+     "primary_text": "1, 1.5, 2 BHK and 2 BHK with balcony homes at Skyline Residences, Andheri East. Homes from ₹90 lakhs. Share your details and our team will call you with the brochure.\n\nMahaRERA No: P52100011",
+     "description": "Book a site visit",
+     "cta": "LEARN_MORE"
+    },
+    {
+     "name": "Own home",
+     "headline": "Your own home, closer than you think",
+     "primary_text": "Thinking of moving from rent to your own home? See Skyline Residences in Andheri East. 1, 1.5, 2 BHK and 2 BHK with balcony, from ₹90 lakhs.\n\nMahaRERA No: P52100011",
+     "description": "Book a site visit",
+     "cta": "LEARN_MORE"
+    },
+    {
+     "name": "Site visit",
+     "headline": "See it for yourself this weekend",
+     "primary_text": "Visit Skyline Residences in Andheri East this weekend. Walk through the sample home and ask our team anything.\n\nMahaRERA No: P52100011",
+     "description": "Book a site visit",
+     "cta": "LEARN_MORE"
+    }
+   ],
+   "lead_method": "instant_form",
+   "placements": "advantage_plus",
+   "form_questions": [
+    "Which home size are you looking for?",
+    "What is your budget?",
+    "When do you plan to buy?"
+   ],
+   "target_cpl_inr": 450
+  },
+  "issues": [
+   {
+    "level": "warning",
+    "text": "Every ad image or video must show the MahaRERA number, maharera.maharashtra.gov.in and the project QR code, clearly, in the top-right corner."
+   }
+  ],
+  "status": "draft",
+  "meta_campaign_id": "",
+  "simulated": false,
+  "created_at": "2026-12-14 01:30:07",
+  "updated_at": "2026-12-14 01:30:07"
+ }
+}

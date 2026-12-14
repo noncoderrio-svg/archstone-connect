@@ -329,12 +329,12 @@ class SetupWizardActivity : AppCompatActivity() {
         searchRounds++
         val c = call
         val began = testStartedMs
-        val folder = store.folderUri
+        val plan = RecordingSetup(this).plan()
         try {
             searcher.execute {
                 val now = System.currentTimeMillis()
                 val hit = try {
-                    val files = finder.recordings((c?.startMs ?: began) - 60_000, folder)
+                    val files = finder.recordings((c?.startMs ?: began) - 60_000, plan.pickerFolders, plan.libraryFolders)
                         .filter { it.size > 0 && it.modifiedMs <= now - 5_000 } // skip a file that is still being written
                     if (c != null) files.filter { Finder.matchCall(it, listOf(c)) != null }.maxByOrNull { it.modifiedMs }
                     else files.filter { it.modifiedMs >= began && (it.source == "folder" || Finder.clearlyCallRecording(it.folder, it.name)) }.maxByOrNull { it.modifiedMs }

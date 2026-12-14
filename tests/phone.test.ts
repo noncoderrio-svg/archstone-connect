@@ -132,7 +132,74 @@ test('alerts reach the phone without customer details', async () => {
   assert.equal(token, TOKEN);
   assert.equal(android.priority, 'HIGH');
   // The sound chosen in the CRM travels with the alert (no kind given: "anything else", the soft ping).
-  assert.deepEqual(data, { title: 'New lead', body: 'Open Archstone Connect for details.', link: '/leads/1', kind: '', sound: 'builtin:ping', volume: '70' });
+  const { sent_ms, ...rest } = data;
+  assert.ok(Math.abs(Number(sent_ms) - Date.now()) < 60_000, 'when it was sent, so the phone can drop a very late alert');
+  // lead_id is the deep link the app opens; alert says how strongly it rings ('other' here: no kind given).
+  assert.deepEqual(rest, { title: 'New lead', body: 'Open Archstone Connect for details.', link: '/leads/1', kind: '', alert: 'other', lead_id: '1', task_id: '', sound: 'builtin:ping', volume: '70' });
+});
+
+test('new-lead and follow-up alerts are high-priority data messages that wake the phone and open the lead', async () => {
+  const { pushToDevices, alertClass, leadIdOf } = await import('../server/services/fcm.ts');
+  assert.equal(alertClass('new_lead'), 'new_lead');
+  assert.equal(alertClass('followup'), 'follow_up');
+  assert.equal(alertClass('overdue'), 'follow_up');
+  assert.equal(alertClass('team'), 'other', 'a team member\'s overdue follow-up is not the person\'s own alarm');
+  assert.equal(alertClass('message'), 'other');
+  assert.equal(leadIdOf('/leads/42'), '42');
+  assert.equal(leadIdOf('/leads/42?tab=calls'), '42');
+  assert.equal(leadIdOf('/leads/42abc'), '');
+  assert.equal(leadIdOf('/followups'), '');
+  assert.equal(leadIdOf(''), '');
+
+  await pushToDevices(adminId, 'New lead assigned', 'Ravi Kumar · Meta Ads', '/leads/7', 'new_lead');
+  let msg = sent.at(-1).body.message;
+  assert.equal(msg.android.priority, 'HIGH');
+  assert.equal(msg.notification, undefined, 'data only: the app builds the full-screen alert itself');
+  assert.equal(msg.data.alert, 'new_lead');
+  assert.equal(msg.data.kind, 'new_lead');
+  assert.equal(msg.data.lead_id, '7');
+  assert.ok(Object.values(msg.data).every((v) => typeof v === 'string'), 'FCM data values must all be text');
+
+  await pushToDevices(adminId, 'Follow-up due: Call', 'Ravi Kumar', '/leads/7', 'followup');
+  msg = sent.at(-1).body.message;
+  assert.equal(msg.android.priority, 'HIGH');
+  assert.equal(msg.data.alert, 'follow_up');
+  assert.equal(msg.data.lead_id, '7');
+
+  await pushToDevices(adminId, 'Follow-up overdue: Call', 'Ravi Kumar', '/followups', 'overdue');
+  msg = sent.at(-1).body.message;
+  assert.equal(msg.data.alert, 'follow_up');
+  assert.equal(msg.data.lead_id, '', 'no lead in the link, so the app opens Follow-ups');
+  assert.equal(msg.data.task_id, '');
+});
+
+test('follow-up pushes name their task, so the phone rings once per task and never merges two overdue tasks', async () => {
+  const { pushToDevices, taskIdOf } = await import('../server/services/fcm.ts');
+  assert.equal(taskIdOf('/leads/42?task=7'), '7');
+  assert.equal(taskIdOf('/leads/42?tab=calls&task=9#x'), '9');
+  assert.equal(taskIdOf('/leads/42'), '');
+  assert.equal(taskIdOf('/leads/42?task=abc'), '');
+
+  await pushToDevices(adminId, 'Follow-up overdue: Call', 'Ravi Kumar', '/leads/7?task=31', 'overdue');
+  let msg = sent.at(-1).body.message;
+  assert.equal(msg.data.lead_id, '7');
+  assert.equal(msg.data.task_id, '31');
+  await pushToDevices(adminId, 'Follow-up overdue: Meeting', 'Asha Rao', '/leads/8?task=32', 'overdue');
+  msg = sent.at(-1).body.message;
+  assert.equal(msg.data.lead_id, '8');
+  assert.equal(msg.data.task_id, '32', 'a second overdue task is a different alert');
+
+  // The scheduler's links carry the lead and the task.
+  const { sendFollowUpReminders, sendOverdueAlerts } = await import('../server/services/scheduler.ts');
+  const lead = db.run(`INSERT INTO leads(name, phone, source, stage, owner_id) VALUES('Push Task Lead', '919800000777', 'Website', 'Contacted', ?)`, adminId).id;
+  const iso = (m: number) => new Date(Date.now() + m * 60000).toISOString().slice(0, 19).replace('T', ' ');
+  const soon = db.run(`INSERT INTO tasks(lead_id, owner_id, type, due_at) VALUES(?, ?, 'Call back', ?)`, lead, adminId, iso(5)).id;
+  const late = db.run(`INSERT INTO tasks(lead_id, owner_id, type, due_at) VALUES(?, ?, 'Meeting', ?)`, lead, adminId, iso(-30)).id;
+  sendFollowUpReminders();
+  sendOverdueAlerts();
+  const links = db.all('SELECT link FROM notifications WHERE user_id = ? AND link LIKE ?', adminId, `/leads/${lead}?task=%`).map((r: any) => r.link);
+  assert.ok(links.includes(`/leads/${lead}?task=${soon}`), 'the pre-due reminder names its task');
+  assert.ok(links.includes(`/leads/${lead}?task=${late}`), 'the overdue alert opens the lead and names its task');
 });
 
 test('each phone alert carries the sound chosen in the CRM: per type, off, quiet hours, and uploaded sounds', async () => {

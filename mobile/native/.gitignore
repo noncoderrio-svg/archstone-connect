@@ -1,0 +1,11 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+captures/
+.kotlin/
+
+# Reference and screenshot images stay on the build PC (192 MB)
+design-ref/
+app/screenshots/

@@ -1,0 +1,50 @@
+{
+ "lead": {
+  "name": "Aarav Shah"
+ },
+ "project": {
+  "name": "Skyline Residences",
+  "location": "Baner, Pune",
+  "rera_number": "P52100047113"
+ },
+ "unit": {
+  "tower": "A",
+  "number": "704",
+  "floor": 7,
+  "configuration": "2 BHK",
+  "carpet_sqft": 812
+ },
+ "prepared_by": "Neha Deshpande",
+ "lines": [
+  {
+   "label": "Unit price",
+   "amount": 98.5
+  },
+  {
+   "label": "Discount (1.5%)",
+   "amount": -1.48
+  },
+  {
+   "label": "Agreement value",
+   "amount": 97.02
+  },
+  {
+   "label": "GST (5%)",
+   "amount": 4.85
+  },
+  {
+   "label": "Stamp duty (6%)",
+   "amount": 5.82
+  },
+  {
+   "label": "Registration",
+   "amount": 0.3
+  },
+  {
+   "label": "Society and legal charges",
+   "amount": 1.25
+  }
+ ],
+ "total": 109.24,
+ "missing": []
+}

@@ -1,6 +1,6 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { ApiError, api, liveUpdates } from './api.ts';
-import { listenForCaptures, unregisterDevice } from './device.ts';
+import { listenForCaptures, tellAppSignedIn, tellAppSignedOut, unregisterDevice } from './device.ts';
 import { clearOfflineData } from './offline.ts';
 import { ACTION_FEATURE, FEATURE_DEFAULTS, effectiveFeatures, type Action, type FeatureKey, type FeatureSwitches, type Role } from '../../../shared/domain.ts';
 
@@ -26,6 +26,16 @@ interface SessionData {
   features: FeatureSwitches;
   /** Screenshot protection, set by an admin in Settings, Security. */
   screen: { block: boolean; watermark: boolean };
+  /** Whether call sync and recording upload apply to this person (the Android app's call sync screens). */
+  callSync?: CallSyncInfo;
+}
+
+export interface CallSyncInfo {
+  applies: boolean;
+  reason: string;
+  recordings_enabled: boolean;
+  recordings_for_me: boolean;
+  recordings_reason: string;
 }
 
 interface Session extends SessionData {
@@ -54,9 +64,17 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       setState({ ...EMPTY, ...data, loading: false });
       // In the Android app, follow the admin's screenshot switch. The app starts blocked and stays blocked unless told otherwise.
       window.ArchstoneApp?.setScreenProtection?.(data.screen?.block !== false);
-      if (data.user) listenForCaptures();
+      if (data.user) {
+        listenForCaptures();
+        // Android app 1.6+: its own alerts, follow-up reminders and permission screens follow who is signed in.
+        tellAppSignedIn({ id: data.user.id, role: data.user.role, permissions: data.user.permissions, callSync: data.callSync, features: data.features, screen: data.screen });
+      }
     } catch (e) {
-      if (e instanceof ApiError && e.status === 401) setState((s) => ({ ...s, user: null, loading: false }));
+      if (e instanceof ApiError && e.status === 401) {
+        setState((s) => ({ ...s, user: null, loading: false }));
+        // The session ended (expired, or signed out elsewhere): the Android app 1.6+ stops this person's alerts too.
+        tellAppSignedOut();
+      }
       else setState((s) => ({ ...s, loading: false }));
     }
   };
@@ -66,8 +84,15 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const logout = async () => {
-    await unregisterDevice(); // Alerts must not follow a shared phone to the next person.
-    await api.post('/auth/logout');
+    tellAppSignedOut(); // The app's own alerts and reminders stop at once (Android app 1.6+).
+    try {
+      await unregisterDevice(); // Alerts must not follow a shared phone to the next person.
+      await api.post('/auth/logout');
+    } finally {
+      // Once more now the sign-in cookie is gone (or the request failed), so a check the app started meanwhile with the
+      // old cookie cannot bring this person's alerts back.
+      tellAppSignedOut();
+    }
     await clearOfflineData(); // Customer data must not stay on a shared device.
     setState((s) => ({ ...s, user: null }));
   };

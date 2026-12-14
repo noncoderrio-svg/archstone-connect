@@ -1,0 +1,117 @@
+{
+ "numbers": [
+  {
+   "id": 1,
+   "label": "Neha Deshpande",
+   "display_number": "+919890090010",
+   "status": "active",
+   "phone_app": 0,
+   "user_name": "Neha Deshpande",
+   "chats": 18,
+   "waiting": 2,
+   "slow": 0,
+   "longest_wait_since": null,
+   "last_at": null
+  },
+  {
+   "id": 2,
+   "label": "Arjun Mehta",
+   "display_number": "+919890090011",
+   "status": "active",
+   "phone_app": 0,
+   "user_name": "Arjun Mehta",
+   "chats": 11,
+   "waiting": 0,
+   "slow": 0,
+   "longest_wait_since": null,
+   "last_at": null
+  },
+  {
+   "id": 3,
+   "label": "Vikram Joshi",
+   "display_number": "+919890090012",
+   "status": "active",
+   "phone_app": 0,
+   "user_name": "Vikram Joshi",
+   "chats": 24,
+   "waiting": 3,
+   "slow": 0,
+   "longest_wait_since": null,
+   "last_at": null
+  },
+  {
+   "id": 4,
+   "label": "Rahul Pawar",
+   "display_number": "+919890090013",
+   "status": "active",
+   "phone_app": 0,
+   "user_name": "Rahul Pawar",
+   "chats": 9,
+   "waiting": 1,
+   "slow": 0,
+   "longest_wait_since": null,
+   "last_at": null
+  },
+  {
+   "id": 0,
+   "label": "Company number",
+   "display_number": "",
+   "status": "active",
+   "phone_app": 0,
+   "user_name": null,
+   "chats": 6,
+   "waiting": 0,
+   "slow": 0,
+   "longest_wait_since": "2026-12-14 01:30:07",
+   "last_at": "2026-12-14 01:30:07"
+  }
+ ],
+ "slow_minutes": 60,
+ "simulated": true,
+ "tabs": {
+  "all": 2,
+  "awaiting": 2,
+  "slow": 0,
+  "unassigned": 0,
+  "failed": 0
+ },
+ "total": 2,
+ "conversations": [
+  {
+   "lead_id": 6,
+   "num": 0,
+   "total": 1,
+   "received": 1,
+   "name": "Sana Qureshi",
+   "phone": "+919822010005",
+   "stage": "Contacted",
+   "owner_id": 8,
+   "owner_name": "Rahul Pawar",
+   "last_body": "Please share the brochure",
+   "last_direction": "in",
+   "last_status": "received",
+   "last_at": "2026-12-14 01:30:07",
+   "replied_by": null,
+   "waiting_since": "2026-12-14 01:30:07",
+   "number_label": "Company number"
+  },
+  {
+   "lead_id": 1,
+   "num": 0,
+   "total": 1,
+   "received": 1,
+   "name": "Aarav Shah",
+   "phone": "+919822010000",
+   "stage": "Working Deal",
+   "owner_id": 5,
+   "owner_name": "Neha Deshpande",
+   "last_body": "Is the 1 BHK still available?",
+   "last_direction": "in",
+   "last_status": "received",
+   "last_at": "2026-12-14 01:30:07",
+   "replied_by": null,
+   "waiting_since": "2026-12-14 01:30:07",
+   "number_label": "Company number"
+  }
+ ]
+}

@@ -54,9 +54,9 @@ test('without remember me, a login lasts one working day', async () => {
   assert.equal(newest().remember, 0);
 });
 
-test('with remember me, a login lasts 30 days', async () => {
+test('with remember me, a login lasts 60 days', async () => {
   const r = await login(true);
-  assert.equal(r.age, 30 * DAY);
+  assert.equal(r.age, 60 * DAY);
   assert.match(r.set, /HttpOnly/i);
   assert.match(r.set, /SameSite=Strict/i);
   assert.equal((await call('GET', '/api/auth/me', r.cookie)).status, 200);
@@ -68,14 +68,14 @@ test('using the CRM renews it, but not on every request', async () => {
   const hash = newest().token_hash;
   db.run(`UPDATE sessions SET expires_at = datetime('now', '+10 days'), created_at = datetime('now', '-20 days') WHERE token_hash = ?`, hash);
   const used = await call('GET', '/api/auth/me', r.cookie);
-  assert.ok(Math.abs(used.age - 30 * DAY) < 5);
-  assert.ok(db.get('SELECT expires_at FROM sessions WHERE token_hash = ?', hash).expires_at > db.minutesFromNow(29 * 1440));
+  assert.ok(Math.abs(used.age - 60 * DAY) < 5);
+  assert.ok(db.get('SELECT expires_at FROM sessions WHERE token_hash = ?', hash).expires_at > db.minutesFromNow(59 * 1440));
 });
 
-test('after 90 days the password is asked for again, however often it is used', async () => {
+test('after a year the password is asked for again, however often it is used', async () => {
   const r = await login(true);
   const hash = newest().token_hash;
-  db.run(`UPDATE sessions SET expires_at = datetime('now', '+2 days'), created_at = datetime('now', '-88 days') WHERE token_hash = ?`, hash);
+  db.run(`UPDATE sessions SET expires_at = datetime('now', '+2 days'), created_at = datetime('now', '-363 days') WHERE token_hash = ?`, hash);
   const used = await call('GET', '/api/auth/me', r.cookie);
   assert.ok(Math.abs(used.age - 2 * DAY) < 5, 'never past the limit');
   db.run(`UPDATE sessions SET expires_at = datetime('now', '-1 minute') WHERE token_hash = ?`, hash);
@@ -99,7 +99,7 @@ test('changing the password signs out other devices and keeps this one remembere
   const here = await login(true);
   const next = 'An0ther-test-password';
   const changed = await call('POST', '/api/auth/password', here.cookie, { current: PASSWORD, next });
-  assert.equal(changed.age, 30 * DAY);
+  assert.equal(changed.age, 60 * DAY);
   assert.equal((await call('GET', '/api/auth/me', other.cookie)).status, 401);
   assert.equal((await call('GET', '/api/auth/me', changed.cookie)).status, 200);
   await call('POST', '/api/auth/password', changed.cookie, { current: next, next: PASSWORD });

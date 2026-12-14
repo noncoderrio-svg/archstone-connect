@@ -1,0 +1,143 @@
+{
+ "rows": [
+  {
+   "phone_call_id": 101,
+   "id": 101,
+   "number": "+91 98765 43210",
+   "type": "incoming",
+   "status": "answered",
+   "duration_seconds": 214,
+   "started_at": "2026-12-14 05:42:00",
+   "match_status": "unmatched",
+   "recording_status": "waiting",
+   "recording": {
+    "ref": "r101",
+    "play_url": "/api/call-recordings/101/play"
+   },
+   "employee": {
+    "id": 7,
+    "name": "Vikram Joshi"
+   },
+   "device": {
+    "id": 7,
+    "name": "Vikram's phone",
+    "model": "Galaxy A54"
+   },
+   "candidates": [],
+   "same_number_calls": 2,
+   "contact_kind": "",
+   "contact_label": "",
+   "dismissed": false,
+   "number_masked": false
+  },
+  {
+   "phone_call_id": 102,
+   "id": 102,
+   "number": "+91 98220 10002",
+   "type": "outgoing",
+   "status": "answered",
+   "duration_seconds": 95,
+   "started_at": "2026-12-14 05:10:00",
+   "match_status": "ambiguous",
+   "recording_status": "waiting",
+   "recording": {
+    "ref": "r102",
+    "play_url": "/api/call-recordings/102/play"
+   },
+   "employee": {
+    "id": 5,
+    "name": "Neha Deshpande"
+   },
+   "device": {
+    "id": 5,
+    "name": "Neha's phone",
+    "model": "Galaxy A54"
+   },
+   "candidates": [
+    {
+     "id": 3,
+     "name": "Kabir Malhotra",
+     "phone": "+91 98220 10002",
+     "stage": "Contacted",
+     "owner_name": "Vikram Joshi",
+     "project_name": "Skyline Residences"
+    },
+    {
+     "id": 9,
+     "name": "Kabir Malhotra (2)",
+     "phone": "+91 98220 10002",
+     "stage": "Not Contacted",
+     "owner_name": "Rahul Pawar",
+     "project_name": "Harbour Square"
+    }
+   ],
+   "same_number_calls": 0,
+   "contact_kind": "",
+   "contact_label": "",
+   "dismissed": false,
+   "number_masked": false
+  },
+  {
+   "phone_call_id": 103,
+   "id": 103,
+   "number": "+91 90040 55667",
+   "type": "missed",
+   "status": "missed",
+   "duration_seconds": 0,
+   "started_at": "2026-12-14 04:31:00",
+   "match_status": "unmatched",
+   "recording_status": "none",
+   "recording": null,
+   "employee": {
+    "id": 8,
+    "name": "Rahul Pawar"
+   },
+   "device": {
+    "id": 8,
+    "name": "Rahul's phone",
+    "model": "Galaxy A54"
+   },
+   "candidates": [],
+   "same_number_calls": 0,
+   "contact_kind": "",
+   "contact_label": "",
+   "dismissed": false,
+   "number_masked": false
+  },
+  {
+   "phone_call_id": 104,
+   "id": 104,
+   "number": "+91 99230 11880",
+   "type": "outgoing",
+   "status": "not_answered",
+   "duration_seconds": 0,
+   "started_at": "2026-12-14 03:05:00",
+   "match_status": "unmatched",
+   "recording_status": "none",
+   "recording": null,
+   "employee": {
+    "id": 7,
+    "name": "Vikram Joshi"
+   },
+   "device": {
+    "id": 7,
+    "name": "Vikram's phone",
+    "model": "Galaxy A54"
+   },
+   "candidates": [],
+   "same_number_calls": 0,
+   "contact_kind": "partner",
+   "contact_label": "Sai Realty",
+   "dismissed": false,
+   "number_masked": false
+  }
+ ],
+ "total": 4,
+ "page": 1,
+ "page_size": 20,
+ "counts": {
+  "unmatched": 3,
+  "ambiguous": 1,
+  "with_recording": 2
+ }
+}

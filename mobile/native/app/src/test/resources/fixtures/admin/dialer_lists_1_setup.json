@@ -1,0 +1,39 @@
+{
+ "list": {
+  "id": 1,
+  "name": "Skyline expo walk-ins",
+  "kind": "Event",
+  "rolling": false,
+  "paused": false,
+  "batch_size": 50,
+  "refill_below": 10,
+  "refill_size": 25,
+  "idle_hours": 48
+ },
+ "rows": {
+  "assigned": 4,
+  "invalid": 1
+ },
+ "members": [
+  {
+   "id": 7,
+   "name": "Vikram Joshi",
+   "account": "active",
+   "active": true,
+   "total": 2,
+   "untouched": 2,
+   "worked": 0,
+   "last_seen": "2026-12-14 01:30:11"
+  },
+  {
+   "id": 8,
+   "name": "Rahul Pawar",
+   "account": "active",
+   "active": true,
+   "total": 2,
+   "untouched": 2,
+   "worked": 0,
+   "last_seen": "2026-12-14 01:30:11"
+  }
+ ]
+}

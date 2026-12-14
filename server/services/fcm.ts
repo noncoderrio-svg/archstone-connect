@@ -101,6 +101,31 @@ async function accessToken(a: ServiceAccount) {
   return data.access_token;
 }
 
+/**
+ * Which strong alert the Android app (2.0) shows: 'new_lead' rings like an incoming call (full-screen, alarm sound),
+ * 'follow_up' rings like an alarm; anything else is a normal notification. Older apps ignore the field.
+ */
+export function alertClass(kind: string): 'new_lead' | 'follow_up' | 'other' {
+  if (kind === 'new_lead') return 'new_lead';
+  if (kind === 'followup' || kind === 'overdue') return 'follow_up';
+  return 'other';
+}
+
+/** The lead a link opens ("/leads/42" or "/leads/42?tab=calls"), for the app's deep link; '' when the link is not a lead. */
+export function leadIdOf(link: string) {
+  const m = /^\/leads\/(\d+)(?:[/?#]|$)/.exec(link || '');
+  return m ? m[1] : '';
+}
+
+/**
+ * The follow-up a link is about ("/leads/42?task=7"), so the app's push and its own alarm for that task are one alert
+ * (same notification, rung once); '' when the link names no task.
+ */
+export function taskIdOf(link: string) {
+  const m = /[?&]task=(\d+)(?:[&#]|$)/.exec(link || '');
+  return m ? m[1] : '';
+}
+
 /** Returns how many of the user's phones accepted the alert. */
 export async function pushToDevices(userId: number, title: string, body: string, link: string, kind = '') {
   const a = account();
@@ -129,8 +154,13 @@ export async function pushToDevices(userId: number, title: string, body: string,
     const res = await fetch(`https://fcm.googleapis.com/v1/projects/${a.project_id}/messages:send`, {
       method: 'POST',
       headers: { Authorization: `Bearer ${bearer}`, 'Content-Type': 'application/json' },
-      // Data only, so the app builds every alert itself and a tap can open the right screen.
-      body: JSON.stringify({ message: { token, data: { title, body, link, kind, ...soundData }, android: { priority: 'HIGH' } } }),
+      // Data only, so the app builds every alert itself and a tap can open the right screen. HIGH priority wakes a phone
+      // in Doze, so a new lead or a due follow-up rings at once (the app shows it full-screen or as an alarm).
+      body: JSON.stringify({ message: {
+        token,
+        data: { title, body, link, kind, alert: alertClass(kind), lead_id: leadIdOf(link), task_id: taskIdOf(link), sent_ms: String(Date.now()), ...soundData },
+        android: { priority: 'HIGH' },
+      } }),
     });
     if (res.ok) {
       result.sent += 1;

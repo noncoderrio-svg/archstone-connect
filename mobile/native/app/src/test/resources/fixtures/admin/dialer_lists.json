@@ -1,0 +1,17 @@
+{
+ "lists": [
+  {
+   "id": 1,
+   "name": "Skyline expo walk-ins",
+   "created_at": "2026-12-14 01:30:11",
+   "kind": "Event",
+   "rolling": 0,
+   "paused": 0,
+   "project_name": "Skyline Residences",
+   "waiting": 0,
+   "total": 4,
+   "untouched": 4,
+   "interested": 0
+  }
+ ]
+}

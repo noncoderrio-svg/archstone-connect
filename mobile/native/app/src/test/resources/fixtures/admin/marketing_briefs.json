@@ -1,0 +1,60 @@
+{
+ "briefs": [
+  {
+   "id": 2,
+   "project_id": 2,
+   "title": "Harbour Square year-end offer",
+   "goal": "Leads for ready-to-move 2 BHK",
+   "budget_inr": 80000,
+   "days": 14,
+   "notes": "",
+   "status": "draft",
+   "stage": "",
+   "error": "",
+   "created_by": 1,
+   "created_at": "2026-12-14 01:30:07",
+   "project": "Harbour Square"
+  },
+  {
+   "id": 1,
+   "project_id": 1,
+   "title": "Skyline Tower B pre-launch",
+   "goal": "Site visits from Pune families looking for 2 BHK",
+   "budget_inr": 150000,
+   "days": 21,
+   "notes": "Focus on Baner and Wakad.",
+   "status": "planned",
+   "stage": "",
+   "error": "",
+   "created_by": 1,
+   "created_at": "2026-12-14 01:30:07",
+   "project": "Skyline Residences"
+  }
+ ],
+ "projects": [
+  {
+   "id": 2,
+   "name": "Harbour Square",
+   "location": "Powai",
+   "has_rera": 1
+  },
+  {
+   "id": 4,
+   "name": "Lakeside Towers",
+   "location": "Chembur",
+   "has_rera": 1
+  },
+  {
+   "id": 3,
+   "name": "Parkview Heights",
+   "location": "Thane West",
+   "has_rera": 1
+  },
+  {
+   "id": 1,
+   "name": "Skyline Residences",
+   "location": "Andheri East",
+   "has_rera": 1
+  }
+ ]
+}

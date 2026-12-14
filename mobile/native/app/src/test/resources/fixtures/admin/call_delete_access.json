@@ -1,0 +1,40 @@
+{
+ "roles": [
+  {
+   "role": "admin",
+   "label": "Admin",
+   "delete": true,
+   "locked": true
+  },
+  {
+   "role": "site_head",
+   "label": "Site Head",
+   "delete": false,
+   "locked": false
+  },
+  {
+   "role": "sourcing_manager",
+   "label": "Sourcing Manager",
+   "delete": false,
+   "locked": false
+  },
+  {
+   "role": "closing_manager",
+   "label": "Closing Manager",
+   "delete": false,
+   "locked": false
+  },
+  {
+   "role": "payment_followup",
+   "label": "Payment Follow-up",
+   "delete": false,
+   "locked": false
+  },
+  {
+   "role": "telecaller",
+   "label": "Telecaller",
+   "delete": false,
+   "locked": false
+  }
+ ]
+}

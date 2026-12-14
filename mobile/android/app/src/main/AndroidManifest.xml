@@ -53,6 +53,21 @@
             </intent-filter>
         </service>
 
+        <!-- 1.6 shell -->
+        <!-- "Allow Archstone to work fully" after sign-in, and App permissions from My Account. -->
+        <activity
+            android:name=".PermissionsActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:label="App permissions" />
+        <!-- Call recordings set-up and "Test call recording", employees only. Never records; reads the dialer's own files. -->
+        <activity
+            android:name=".RecordingsActivity"
+            android:exported="false"
+            android:theme="@style/AppTheme.NoActionBar"
+            android:label="Call recordings" />
+        <!-- /1.6 shell -->
+
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.fileprovider"
@@ -62,6 +77,36 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/file_paths"></meta-data>
         </provider>
+        <!-- 1.6 alerts: ring screen, notification buttons, follow-up alarms and sync, restart. -->
+        <activity
+            android:name=".AlertActivity"
+            android:exported="false"
+            android:label="@string/alerts_ring_label"
+            android:theme="@style/AlertTheme"
+            android:launchMode="singleTop"
+            android:taskAffinity="com.archstone.connect.alerts"
+            android:excludeFromRecents="true"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true" />
+        <receiver android:name=".AlertActions" android:exported="false" />
+        <receiver android:name=".FollowUpAlarmReceiver" android:exported="false" />
+        <receiver android:name=".FollowUpSync$Receiver" android:exported="false" />
+        <receiver android:name=".AlertBootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+        <!-- Not a protected broadcast: its own receiver, honoured only just after the phone starts, rate-limited. -->
+        <receiver android:name=".AlertQuickBootReceiver" android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+            </intent-filter>
+        </receiver>
+        <!-- end 1.6 alerts -->
     </application>
 
     <!-- Permissions -->
@@ -77,4 +122,26 @@
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-feature android:name="android.hardware.microphone" android:required="false" />
+
+    <!-- 1.6 shell -->
+    <!-- Follow-up reminders ring at the right minute. Android 12 asks in settings; 13+ grants USE_EXACT_ALARM (the app is not on Play). -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32" />
+    <uses-permission android:name="android.permission.USE_EXACT_ALARM" />
+    <!-- A new lead rings like an incoming call, even on the lock screen (Android 14+: the person allows it in settings). -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+    <!-- "Ring on Do Not Disturb", optional: only if the person allows it in settings. -->
+    <uses-permission android:name="android.permission.ACCESS_NOTIFICATION_POLICY" />
+    <!-- Reminders are planned again after a restart (also merged in from call sync; declared here for the alerts). -->
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <uses-permission android:name="android.permission.VIBRATE" />
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+    <!-- "Battery: so reminders and call sync keep working" (Android's own question; also merged in from call sync). -->
+    <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- Photo uploads straight from the camera (the CRM's file pickers). Asked only when the camera is chosen. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-feature android:name="android.hardware.camera" android:required="false" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
+    <uses-feature android:name="android.hardware.location.gps" android:required="false" />
+    <!-- /1.6 shell -->
 </manifest>

@@ -15,6 +15,7 @@ import android.speech.tts.TextToSpeech;
 import android.speech.tts.UtteranceProgressListener;
 import android.view.View;
 import android.view.WindowManager;
+import android.webkit.CookieManager;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebView;
@@ -37,18 +38,23 @@ public class MainActivity extends BridgeActivity {
 
     /** The web app reads the phone's notification token and any tapped alert through this. */
     private final class ArchstoneApp {
+        // Push, Firebase and the tapped alert's link: the company CRM, or the address chosen on the app's start screen
+        // (another company's CRM) only. Never a lead's website or any other page opened inside the app.
         @JavascriptInterface
         public String pushToken() {
+            if (!onHomePage()) return "";
             return ArchstoneMessagingService.savedToken(MainActivity.this);
         }
 
         @JavascriptInterface
         public void configureFirebase(String json) {
+            if (!onHomePage()) return;
             ArchstoneFirebase.configure(MainActivity.this, json);
         }
 
         @JavascriptInterface
         public String takeLink() {
+            if (!onHomePage()) return "";
             String link = pendingLink;
             pendingLink = "";
             return link;
@@ -103,6 +109,8 @@ public class MainActivity extends BridgeActivity {
         /** The admin's screenshot switch (Settings, Security), sent by the web app after sign-in. */
         @JavascriptInterface
         public void setScreenProtection(boolean on) {
+            if (!onHomePage()) return; // another site may never lift the block
+            if (onCrmPage()) AlertsHook.screenRule(MainActivity.this, on);
             runOnUiThread(() -> applyScreenProtection(on));
         }
 
@@ -160,6 +168,110 @@ public class MainActivity extends BridgeActivity {
         public void wakeStop() {
             runOnUiThread(() -> stopWake(true));
         }
+
+        // ---------- App 1.6 ----------
+
+        /** This app's version ("1.6"), so the CRM can say what a phone has. */
+        @JavascriptInterface
+        public String appVersion() {
+            return BuildConfig.VERSION_NAME;
+        }
+
+        /**
+         * App 1.6: the CRM page tells the app someone signed in, with the facts its own screens need
+         * ({id, role, permissions, callSync, features, screen}). The CRM page only. The app then confirms with the CRM itself.
+         */
+        @JavascriptInterface
+        public void signedIn(String json) {
+            if (!onCrmPage()) return;
+            if (json != null && json.length() < 200_000) {
+                SessionInfo hint = AppSession.parse(json);
+                // Kept only when the CRM cannot be asked right now; the CRM's own answer replaces it.
+                if (hint != null && AppSession.get(MainActivity.this) == null) AppSession.save(MainActivity.this, json);
+            }
+            confirmSession(true);
+        }
+
+        /**
+         * App 1.6: whether this phone rings new-lead and follow-up alerts itself (signed in, push on, notifications
+         * and the alert channels allowed). The CRM page then plays no sound of its own for those, so one alert is one sound.
+         */
+        @JavascriptInterface
+        public boolean ringsAlerts() {
+            return onCrmPage() && AlertNotifier.ringsAlerts(MainActivity.this);
+        }
+
+        /** App 1.6: the person signed out. Nothing of theirs may ring or show for the next person on a shared phone. */
+        @JavascriptInterface
+        public void signedOut() {
+            if (!onCrmPage()) return;
+            runOnUiThread(MainActivity.this::onSignedOut);
+        }
+
+        /** App 1.6: the phone permissions for the Account page: {signed_in, all_ok, items: [{id, title, why, granted, optional}]}. */
+        @JavascriptInterface
+        public String permissionsStatus() {
+            if (!onCrmPage()) return "{\"items\":[]}";
+            return Permissions.statusJson(MainActivity.this);
+        }
+
+        /** App 1.6: opens "App permissions". */
+        @JavascriptInterface
+        public void openPermissions() {
+            if (!onCrmPage()) return;
+            runOnUiThread(() -> startActivity(new Intent(MainActivity.this, PermissionsActivity.class)));
+        }
+
+        /** App 1.6: asks one refused permission again (Android's prompt if it will still show, else its settings page). */
+        @JavascriptInterface
+        public void fixPermission(String id) {
+            if (!onCrmPage() || id == null || !id.matches("[a-z._]{1,40}")) return;
+            runOnUiThread(() -> startActivity(new Intent(MainActivity.this, PermissionsActivity.class).putExtra(PermissionsActivity.EXTRA_FIX, id)));
+        }
+
+        /** App 1.6: Call recordings set-up (employees only; the screen itself checks). */
+        @JavascriptInterface
+        public void openRecordings() {
+            if (!onCrmPage() || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+            runOnUiThread(() -> startActivity(new Intent(MainActivity.this, RecordingsActivity.class)));
+        }
+
+        /** App 1.6: "Test call recording" (employees only; the screen itself checks). */
+        @JavascriptInterface
+        public void openRecordingCheck() {
+            if (!onCrmPage() || Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return;
+            runOnUiThread(() -> startActivity(new Intent(MainActivity.this, RecordingsActivity.class).putExtra(RecordingsActivity.EXTRA_CHECK, true)));
+        }
+
+        /** App 1.6: a phone call is ringing or going on, so the assistant's microphone is not used now. */
+        @JavascriptInterface
+        public boolean inCall() {
+            return CallGuard.inCall(MainActivity.this);
+        }
+
+        /**
+         * App 1.6: asks the CRM which app version it offers. The answer comes to window.archstoneUpdate(json):
+         * {installed, latest, newer} or {installed, error}.
+         */
+        @JavascriptInterface
+        public void checkUpdate() {
+            if (!onCrmPage()) return;
+            updates.execute(() -> reportUpdate(fetchUpdate()));
+        }
+
+        /** App 1.6: opens the CRM's app download in the phone's browser, which installs it with Android's own installer. */
+        @JavascriptInterface
+        public void openUpdate() {
+            if (!onCrmPage()) return;
+            runOnUiThread(MainActivity.this::openDownloadPage);
+        }
+
+        /** App 1.6: a file the CRM page made (an export, a contact card), handed over as a data: URL to save and open. */
+        @JavascriptInterface
+        public void saveFile(String dataUrl, String name, String mime) {
+            if (!onCrmPage()) return;
+            Downloads.savePageFile(MainActivity.this, dataUrl, name, mime);
+        }
     }
 
     // ---------- "Hey CRM" wake word (app 1.5) ----------
@@ -182,6 +294,9 @@ public class MainActivity extends BridgeActivity {
     private final Handler wakeHandler = new Handler(Looper.getMainLooper());
     private final Runnable wakeRestart = this::listenForWake;
     private final Runnable wakeStoppedReport = () -> reportWake("stopped", "");
+    /** App 1.6: wake listening is paused for a phone call ("in-call" was told once). */
+    private boolean wakeInCall = false;
+    private static final long IN_CALL_RETRY_MS = 5000;
 
     private void startWake(String lang, boolean ask) {
         wakeHandler.removeCallbacks(wakeStoppedReport);
@@ -208,6 +323,13 @@ public class MainActivity extends BridgeActivity {
         }
         if (!visible) return; // starts in onResume
         if (newLang) destroyWakeRecognizer();
+        // App 1.6: never during a phone call. It starts by itself once the call is over (listenForWake checks again).
+        if (CallGuard.inCall(this)) {
+            destroyWakeRecognizer();
+            if (!wakeInCall) { wakeInCall = true; reportWake("error", "in-call"); }
+            wakeAgain(IN_CALL_RETRY_MS);
+            return;
+        }
         if (wakeRecognizer == null) listenForWake();
     }
 
@@ -251,6 +373,14 @@ public class MainActivity extends BridgeActivity {
             reportWake("denied", "");
             return;
         }
+        // App 1.6: a call is ringing or going on. Let go of the microphone and look again in a few seconds.
+        if (CallGuard.inCall(this)) {
+            destroyWakeRecognizer();
+            if (!wakeInCall) { wakeInCall = true; reportWake("error", "in-call"); }
+            wakeAgain(IN_CALL_RETRY_MS);
+            return;
+        }
+        wakeInCall = false;
         try {
             if (wakeRecognizer == null) wakeRecognizer = createWakeRecognizer();
             wakeRecognizer.startListening(wakeIntent());
@@ -489,6 +619,13 @@ public class MainActivity extends BridgeActivity {
         if (tts != null && ttsReady) tts.stop();
     }
 
+    /** App 1.6: why the assistant's microphone was refused ("error", "in-call"), to window.archstoneMic. */
+    void reportMic(String event, String detail) {
+        String script = "window.archstoneMic && window.archstoneMic(" + JSONObject.quote(event) + "," + JSONObject.quote(detail) + ")";
+        WebView view = getBridge() == null ? null : getBridge().getWebView();
+        if (view != null) view.post(() -> view.evaluateJavascript(script, null));
+    }
+
     private void reportTts(String id, String event) {
         if (id == null) return;
         String script = "window.archstoneTts && window.archstoneTts(" + JSONObject.quote(id) + "," + JSONObject.quote(event) + ")";
@@ -503,8 +640,11 @@ public class MainActivity extends BridgeActivity {
      * Call sync never uses this or the microphone.
      */
     private static final class VoiceChromeClient extends BridgeWebChromeClient {
-        VoiceChromeClient(Bridge bridge) {
+        private final MainActivity activity;
+
+        VoiceChromeClient(MainActivity activity, Bridge bridge) {
             super(bridge);
+            this.activity = activity;
         }
 
         @Override
@@ -512,6 +652,12 @@ public class MainActivity extends BridgeActivity {
             String origin = request.getOrigin() == null ? null : request.getOrigin().toString();
             if (!isCrmOrigin(origin) || !onlyAudio(request.getResources())) {
                 request.deny();
+                return;
+            }
+            // App 1.6: never during a phone call (or a WhatsApp / video call). The page is told why.
+            if (CallGuard.inCall(activity)) {
+                request.deny();
+                activity.reportMic("error", "in-call");
                 return;
             }
             super.onPermissionRequest(request);
@@ -538,11 +684,16 @@ public class MainActivity extends BridgeActivity {
         visible = true;
         // "Hey CRM" was on before the app was hidden (or before the mic prompt): listen again.
         if (wakeWanted && !wakeAsking) wakeAgain(500);
+        // App 1.6: the permissions screen once after sign-in, and the daily update check.
+        maybeOnboard();
+        maybeCheckUpdate();
     }
 
     @Override
     public void onPause() {
         visible = false;
+        // App 1.6: the sign-in cookie is written to disk now, so a swiped-away app stays signed in.
+        flushCookies();
         // No reading aloud in the background: leaving the app stops the answer.
         stopSpeaking();
         // No wake listening in the background either. The page's wish is kept so it comes back on screen.
@@ -556,6 +707,8 @@ public class MainActivity extends BridgeActivity {
 
     @Override
     public void onDestroy() {
+        background.shutdownNow();
+        updates.shutdownNow();
         if (tts != null) { tts.stop(); tts.shutdown(); tts = null; }
         stopWake(false);
         wakeHandler.removeCallbacksAndMessages(null);
@@ -576,6 +729,12 @@ public class MainActivity extends BridgeActivity {
         return isCrm(origin);
     }
 
+    /** The company CRM's address (https, no trailing slash): call sync's DEFAULT_SERVER, never one a page supplies. */
+    static String crmBase() {
+        String base = com.archstone.callsync.BuildConfig.DEFAULT_SERVER;
+        return base.endsWith("/") ? base.substring(0, base.length() - 1) : base;
+    }
+
     private static boolean isCrm(String url) {
         if (url == null) return false;
         android.net.Uri page = android.net.Uri.parse(url);
@@ -585,6 +744,42 @@ public class MainActivity extends BridgeActivity {
 
     private boolean onCrmPage() {
         return isCrm(currentPage);
+    }
+
+    /**
+     * The address the app's own start screen (https://localhost) opened: the first web page after a local page. A lead's
+     * website or a link opened from the CRM never follows a local page, so it never becomes this.
+     */
+    private volatile String homeOrigin = null;
+    private volatile boolean expectHome = true;
+
+    private static String originOf(String url) {
+        if (url == null) return null;
+        android.net.Uri u = android.net.Uri.parse(url);
+        String scheme = u.getScheme() == null ? "" : u.getScheme().toLowerCase(java.util.Locale.ROOT);
+        if (!("https".equals(scheme) || "http".equals(scheme)) || u.getHost() == null) return null;
+        return scheme + "://" + u.getHost().toLowerCase(java.util.Locale.ROOT) + (u.getPort() >= 0 ? ":" + u.getPort() : "");
+    }
+
+    private static boolean isLocalStart(String url) {
+        android.net.Uri u = android.net.Uri.parse(url == null ? "" : url);
+        return "localhost".equalsIgnoreCase(u.getHost());
+    }
+
+    private void notePage(String url) {
+        if (isLocalStart(url)) { expectHome = true; return; }
+        String origin = originOf(url);
+        if (expectHome && origin != null) {
+            homeOrigin = origin;
+            expectHome = false;
+        }
+    }
+
+    /** The company CRM, or the company address chosen on the start screen. */
+    private boolean onHomePage() {
+        if (onCrmPage()) return true;
+        String home = homeOrigin;
+        return home != null && home.equals(originOf(currentPage));
     }
 
     /** The separate CRM Call Sync app is still on this phone (it should be uninstalled once the built-in sync is on). */
@@ -618,6 +813,7 @@ public class MainActivity extends BridgeActivity {
     @Override
     public void onStop() {
         watchCaptures(false);
+        flushCookies();
         super.onStop();
     }
 
@@ -662,16 +858,30 @@ public class MainActivity extends BridgeActivity {
         pendingLink = linkFrom(getIntent());
         // Only checks whether the phone has a speech service; nothing listens and no permission is asked here.
         wakeCanListen = SpeechRecognizer.isRecognitionAvailable(this);
+        // App 1.6: keep the CRM's sign-in cookie (it lasts as long as the CRM says) and write it to disk promptly.
+        CookieManager.getInstance().setAcceptCookie(true);
         getBridge().getWebView().addJavascriptInterface(new ArchstoneApp(), "ArchstoneApp");
+        // App 1.6: dialer, SMS, mail, WhatsApp and Maps links open those apps instead of a website inside the CRM.
+        getBridge().setWebViewClient(new ShellWebViewClient(getBridge()));
+        // App 1.6: the CRM's downloads (exports, contact cards, documents) are saved to the phone.
+        getBridge().getWebView().setDownloadListener((url, userAgent, disposition, mime, length) ->
+            Downloads.start(this, getBridge().getWebView(), url, userAgent, disposition, mime, onCrmPage()));
         // Same as Capacitor's, plus the microphone rule above. Nothing is asked here: the prompt waits for a mic tap.
-        getBridge().getWebView().setWebChromeClient(new VoiceChromeClient(getBridge()));
+        getBridge().getWebView().setWebChromeClient(new VoiceChromeClient(this, getBridge()));
         // Which page is showing, so the call sync bridge answers the CRM only.
         getBridge().addWebViewListener(new com.getcapacitor.WebViewListener() {
             @Override
-            public void onPageLoaded(WebView webView) { currentPage = String.valueOf(webView.getUrl()); }
+            public void onPageLoaded(WebView webView) {
+                currentPage = String.valueOf(webView.getUrl());
+                notePage(currentPage);
+                pageLoaded(webView);
+            }
             @Override
             public void onPageStarted(WebView webView) {
                 currentPage = String.valueOf(webView.getUrl());
+                notePage(currentPage);
+                // Sign-out is told by the page itself (signedOut(), also when the CRM answers 401 to /auth/me): the CRM
+                // has no separate sign-in address to watch for.
                 // A new page (reload, sign-out, another address) has no "Hey CRM" switch or pill yet, so nothing may
                 // listen. The new page starts it again itself if the person still has it on.
                 if (wakeWanted || wakeRecognizer != null) stopWake(false);
@@ -680,7 +890,10 @@ public class MainActivity extends BridgeActivity {
         keepContentClearOfSystemBars();
         handleBackButton();
         ArchstoneMessagingService.createChannel(this);
-        askForNotifications();
+        // App 1.6: the alarm-style alert channels, and the follow-up reminders planned on the phone.
+        AlertsHook.appStarted(this);
+        // App 1.6: on the company CRM the permissions screen after sign-in asks for notifications (with the reason).
+        // Another company address set on the start screen is asked as before, once its page has loaded.
         ArchstoneFirebase.start(this);
         ArchstoneFirebase.refreshToken(this);
     }
@@ -728,7 +941,8 @@ public class MainActivity extends BridgeActivity {
 
     private static String linkFrom(Intent intent) {
         String link = intent == null ? null : intent.getStringExtra(ArchstoneMessagingService.EXTRA_LINK);
-        return link == null ? "" : link;
+        // Only paths inside the CRM (the web app checks the same with safeLink).
+        return Links.safeLink(link);
     }
 
     private void askForNotifications() {
@@ -737,5 +951,220 @@ public class MainActivity extends BridgeActivity {
         if (ContextCompat.checkSelfPermission(this, permission) != PackageManager.PERMISSION_GRANTED) {
             ActivityCompat.requestPermissions(this, new String[] { permission }, 1);
         }
+    }
+
+    // ---------- App 1.6: sign-in, permissions, links, cookies, updates ----------
+
+    private final java.util.concurrent.ExecutorService background = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.ExecutorService updates = java.util.concurrent.Executors.newSingleThreadExecutor();
+    private final java.util.concurrent.atomic.AtomicBoolean sessionChecking = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final java.util.concurrent.atomic.AtomicBoolean sessionRecheck = new java.util.concurrent.atomic.AtomicBoolean(false);
+    private final Handler shellHandler = new Handler(Looper.getMainLooper());
+    private boolean askedNotifications = false;
+    private static final long SESSION_FRESH_MS = 10 * 60_000L;
+    private static final long UPDATE_EVERY_MS = 24 * 60 * 60_000L;
+
+    private void pageLoaded(WebView webView) {
+        String url = currentPage;
+        android.net.Uri page = android.net.Uri.parse(url);
+        String scheme = page.getScheme() == null ? "" : page.getScheme();
+        if (onCrmPage()) {
+            webView.evaluateJavascript(Downloads.NAME_WATCH, null);
+            // For a CRM page too old to say signedIn(): ask the CRM who is signed in, once the page has settled.
+            shellHandler.postDelayed(() -> confirmSession(false), 3000);
+        } else if (("https".equals(scheme) || "http".equals(scheme)) && !"localhost".equals(page.getHost()) && !askedNotifications) {
+            // Another company address: no permissions screen there, so notifications are asked as in 1.5.
+            askedNotifications = true;
+            askForNotifications();
+        }
+    }
+
+    /** Asks the CRM who is signed in (with the WebView's cookie), then follows sign-in or sign-out. */
+    private void confirmSession(boolean force) {
+        if (!onCrmPage()) return;
+        SessionInfo before = AppSession.get(this);
+        if (!force && before != null && AppSession.age(this) < SESSION_FRESH_MS) {
+            runOnUiThread(this::maybeOnboard);
+            return;
+        }
+        if (!sessionChecking.compareAndSet(false, true)) {
+            // A sign-in reported while a check runs is never dropped: one more check follows, and the running one's
+            // answer (perhaps from before the sign-in) is not used.
+            if (force) sessionRecheck.set(true);
+            return;
+        }
+        final int beforeId = before == null ? 0 : before.userId;
+        final int generation = AlertHttp.generation(this);
+        try {
+            background.execute(() -> {
+                AppSession.Fetch result = AppSession.refresh(this);
+                runOnUiThread(() -> {
+                    sessionChecking.set(false);
+                    if (sessionRecheck.getAndSet(false)) { confirmSession(true); return; }
+                    if (isFinishing()) return;
+                    // Signed out (or in) on the phone while the CRM was asked: that answer is out of date. A sign-out
+                    // stands, so a session the check saved meanwhile is dropped again.
+                    if (AlertHttp.generation(this) != generation) {
+                        if (AlertHttp.signedOutSeen(this)) AppSession.clear(this);
+                        return;
+                    }
+                    SessionInfo now = AppSession.get(this);
+                    if (result == AppSession.Fetch.SIGNED_IN && now != null) {
+                        // Another person on this phone: the last person's alerts go first.
+                        if (beforeId != 0 && beforeId != now.userId) AlertsHook.signedOut(this);
+                        AlertsHook.signedIn(this, now);
+                        maybeOnboard();
+                    } else if (result == AppSession.Fetch.SIGNED_OUT) {
+                        if (now != null) onSignedOut();
+                    } else if (now != null) {
+                        // Offline: what the phone kept (or the page's own word) is used until the CRM can be asked.
+                        maybeOnboard();
+                    }
+                });
+            });
+        } catch (java.util.concurrent.RejectedExecutionException e) {
+            sessionChecking.set(false);
+            sessionRecheck.set(false);
+        }
+    }
+
+    private void onSignedOut() {
+        AppSession.clear(this);
+        AlertsHook.signedOut(this);
+    }
+
+    /** The permissions screen, once per person on this phone, right after sign-in (and once after updating to 1.6). */
+    private void maybeOnboard() {
+        if (!visible || !onCrmPage()) return;
+        SessionInfo s = AppSession.get(this);
+        if (s == null || s.userId == 0 || Permissions.onboarded(this, s.userId)) return;
+        Permissions.setOnboarded(this, s.userId);
+        startActivity(new Intent(this, PermissionsActivity.class).putExtra(PermissionsActivity.EXTRA_ONBOARDING, true));
+    }
+
+    private void flushCookies() {
+        try {
+            CookieManager.getInstance().flush();
+        } catch (RuntimeException ignored) { }
+    }
+
+    // ---------- Update check (GET /public/app-info) ----------
+
+    /** {installed, latest, newer} or {installed, error}. Network: worker thread. */
+    private String fetchUpdate() {
+        String installed = BuildConfig.VERSION_NAME;
+        java.net.HttpURLConnection conn = null;
+        try {
+            JSONObject out = new JSONObject().put("installed", installed);
+            conn = (java.net.HttpURLConnection) new java.net.URL(crmBase() + "/public/app-info").openConnection();
+            conn.setConnectTimeout(8000);
+            conn.setReadTimeout(8000);
+            conn.setRequestProperty("Accept", "application/json");
+            if (conn.getResponseCode() != 200) return out.put("error", "unavailable").toString();
+            JSONObject info = new JSONObject(AppSession.read(conn.getInputStream(), 64 * 1024));
+            JSONObject android = info.optJSONObject("android");
+            String latest = android == null ? "" : android.optString("version", "");
+            return out.put("latest", latest).put("newer", UpdateCheck.isNewer(latest, installed))
+                .put("notes", android == null ? "" : android.optString("notes", "")).toString();
+        } catch (Exception e) {
+            return "{\"installed\":" + JSONObject.quote(installed) + ",\"error\":\"offline\"}";
+        } finally {
+            if (conn != null) conn.disconnect();
+        }
+    }
+
+    private void reportUpdate(String json) {
+        String script = "window.archstoneUpdate && window.archstoneUpdate(" + JSONObject.quote(json) + ")";
+        WebView view = getBridge() == null ? null : getBridge().getWebView();
+        if (view != null) view.post(() -> view.evaluateJavascript(script, null));
+    }
+
+    /** At most once a day, while the CRM is on screen: a newer app is offered with a plain dialog. */
+    private void maybeCheckUpdate() {
+        if (!onCrmPage()) return;
+        android.content.SharedPreferences prefs = getSharedPreferences("archstone-update", MODE_PRIVATE);
+        long last = prefs.getLong("checked_at", 0);
+        if (System.currentTimeMillis() - last < UPDATE_EVERY_MS) return;
+        prefs.edit().putLong("checked_at", System.currentTimeMillis()).apply();
+        try {
+            updates.execute(() -> {
+                String json = fetchUpdate();
+                try {
+                    JSONObject j = new JSONObject(json);
+                    if (!j.optBoolean("newer", false)) return;
+                    String latest = j.optString("latest");
+                    if (latest.equals(prefs.getString("dismissed", ""))) return;
+                    runOnUiThread(() -> offerUpdate(latest));
+                } catch (Exception ignored) { }
+            });
+        } catch (java.util.concurrent.RejectedExecutionException ignored) { }
+    }
+
+    private void offerUpdate(String latest) {
+        if (isFinishing() || !visible) return;
+        new androidx.appcompat.app.AlertDialog.Builder(this)
+            .setTitle("Update available")
+            .setMessage("Archstone Connect " + latest + " is ready (you have " + BuildConfig.VERSION_NAME + "). Download it now?")
+            .setPositiveButton("Download", (d, w) -> openDownloadPage())
+            .setNegativeButton("Later", (d, w) -> getSharedPreferences("archstone-update", MODE_PRIVATE).edit().putString("dismissed", latest).apply())
+            .show();
+    }
+
+    /** The APK from the company CRM, in the phone's browser; Android's own installer asks before installing. */
+    private void openDownloadPage() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(crmBase() + "/app/download")));
+        } catch (RuntimeException e) {
+            android.widget.Toast.makeText(this, "Open " + crmBase() + "/app in your browser to update.", android.widget.Toast.LENGTH_LONG).show();
+        }
+    }
+
+    // ---------- Links that leave the app ----------
+
+    /** Capacitor's WebView client (local files, plugins, error page) with app links sent to the phone's own apps. */
+    private final class ShellWebViewClient extends com.getcapacitor.BridgeWebViewClient {
+        ShellWebViewClient(Bridge bridge) {
+            super(bridge);
+        }
+
+        @Override
+        public boolean shouldOverrideUrlLoading(WebView view, android.webkit.WebResourceRequest request) {
+            if (request != null && openOutside(request.getUrl())) return true;
+            return super.shouldOverrideUrlLoading(view, request);
+        }
+    }
+
+    /** True when the link was handed to another app (or refused). */
+    private boolean openOutside(android.net.Uri url) {
+        if (url == null || !Links.opensOutside(url.getScheme(), url.getHost(), url.getPath())) return false;
+        try {
+            Intent intent;
+            if ("intent".equalsIgnoreCase(url.getScheme())) {
+                intent = Intent.parseUri(url.toString(), Intent.URI_INTENT_SCHEME);
+                // Only what a browser would do with it: no named component, no hidden selector, no granted files.
+                intent.addCategory(Intent.CATEGORY_BROWSABLE);
+                intent.setComponent(null);
+                intent.setSelector(null);
+                intent.setFlags(intent.getFlags() & ~(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                    | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION | Intent.FLAG_GRANT_PREFIX_URI_PERMISSION));
+                try {
+                    startActivity(intent);
+                } catch (android.content.ActivityNotFoundException e) {
+                    String fallback = intent.getStringExtra("browser_fallback_url");
+                    if (fallback != null && (fallback.startsWith("https://") || fallback.startsWith("http://"))) {
+                        startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(fallback)));
+                    } else {
+                        throw e;
+                    }
+                }
+            } else {
+                startActivity(new Intent(Intent.ACTION_VIEW, url));
+            }
+        } catch (android.content.ActivityNotFoundException e) {
+            android.widget.Toast.makeText(this, "No app on this phone can open that link.", android.widget.Toast.LENGTH_LONG).show();
+        } catch (Exception e) {
+            // A malformed intent: link refused, the CRM page stays.
+        }
+        return true;
     }
 }

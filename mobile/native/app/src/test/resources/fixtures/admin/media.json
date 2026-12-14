@@ -1,0 +1,33 @@
+{
+ "media": [
+  {
+   "id": 1,
+   "title": "Skyline Residences brochure",
+   "kind": "pdf",
+   "filename": "skyline-brochure.pdf",
+   "project_name": "Skyline Residences",
+   "url": "/api/media/1/file"
+  },
+  {
+   "id": 2,
+   "title": "Harbour Square price list (Dec)",
+   "kind": "pdf",
+   "filename": "harbour-prices-dec.pdf",
+   "project_name": "Harbour Square",
+   "url": "/api/media/2/file"
+  },
+  {
+   "id": 3,
+   "title": "Skyline 2 BHK floor plan",
+   "kind": "image",
+   "filename": "skyline-2bhk.jpg",
+   "project_name": "Skyline Residences",
+   "url": "/api/media/3/file"
+  }
+ ],
+ "storage": {
+  "used": 9437184,
+  "limit": 524288000,
+  "max_file": 26214400
+ }
+}

@@ -1,0 +1,107 @@
+{
+ "rules": [
+  {
+   "id": 1,
+   "name": "Meta Skyline form to closing team",
+   "enabled": 1,
+   "priority": 10,
+   "match_source": "Meta Ads",
+   "match_campaign": "Skyline",
+   "match_adset": "",
+   "match_ad": "",
+   "match_form": "Skyline 2BHK",
+   "project_id": 1,
+   "user_ids": [
+    5,
+    6
+   ],
+   "mode": "round_robin",
+   "next_index": 0,
+   "last_used_at": "2026-12-14 05:50:00",
+   "people": [
+    "Neha Deshpande",
+    "Arjun Mehta"
+   ],
+   "assigned": 128
+  },
+  {
+   "id": 2,
+   "name": "99acres to telecallers",
+   "enabled": 1,
+   "priority": 20,
+   "match_source": "99acres",
+   "match_campaign": "",
+   "match_adset": "",
+   "match_ad": "",
+   "match_form": "",
+   "project_id": null,
+   "user_ids": [
+    7,
+    8
+   ],
+   "mode": "workload",
+   "next_index": 0,
+   "last_used_at": "2026-12-14 05:50:00",
+   "people": [
+    "Vikram Joshi",
+    "Rahul Pawar"
+   ],
+   "assigned": 64
+  }
+ ],
+ "campaigns": [
+  {
+   "source": "Meta Ads",
+   "campaign": "Skyline Tower B · Leads",
+   "leads": 201,
+   "visits": 18,
+   "booked": 2,
+   "unassigned": 0,
+   "rule": "Meta Skyline form to closing team",
+   "last_at": "2026-12-14 05:50:00",
+   "people": [
+    {
+     "name": "Neha Deshpande",
+     "leads": 104
+    },
+    {
+     "name": "Arjun Mehta",
+     "leads": 97
+    }
+   ]
+  },
+  {
+   "source": "99acres",
+   "campaign": "Baner 2 BHK listing",
+   "leads": 64,
+   "visits": 5,
+   "booked": 1,
+   "unassigned": 2,
+   "rule": "99acres to telecallers",
+   "last_at": "2026-12-14 04:10:00",
+   "people": [
+    {
+     "name": "Vikram Joshi",
+     "leads": 33
+    },
+    {
+     "name": "Rahul Pawar",
+     "leads": 29
+    }
+   ]
+  }
+ ],
+ "pages": [
+  {
+   "id": 1,
+   "name": "Archstone Homes Pune",
+   "page_id": "104829301122",
+   "leads_pulled": 1240,
+   "last_sync_at": "2026-12-14 06:00:00",
+   "last_error": ""
+  }
+ ],
+ "webhook_url": "https://crm.archstone.in/webhooks/meta-leads",
+ "webhook_ready": true,
+ "unassigned": 2
+}

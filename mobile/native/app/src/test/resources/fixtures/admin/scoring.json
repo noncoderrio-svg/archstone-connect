@@ -1,0 +1,90 @@
+{
+ "rules": {
+  "weights": {
+   "budget": 15,
+   "configuration": 10,
+   "project": 10,
+   "timeline": 15,
+   "trusted_source": 10,
+   "spoke": 10,
+   "replies": 5,
+   "visit_booked": 10,
+   "visited": 25,
+   "negotiation": 15
+  },
+  "replies_max": 15,
+  "hot": 75,
+  "warm": 45,
+  "low_stage_cap": 20
+ },
+ "defaults": {
+  "weights": {
+   "budget": 15,
+   "configuration": 10,
+   "project": 10,
+   "timeline": 15,
+   "trusted_source": 10,
+   "spoke": 10,
+   "replies": 5,
+   "visit_booked": 10,
+   "visited": 25,
+   "negotiation": 15
+  },
+  "replies_max": 15,
+  "hot": 75,
+  "warm": 45,
+  "low_stage_cap": 20
+ },
+ "factors": [
+  {
+   "key": "budget",
+   "label": "Budget shared",
+   "source": "Lead details"
+  },
+  {
+   "key": "configuration",
+   "label": "Configuration known",
+   "source": "Lead details"
+  },
+  {
+   "key": "project",
+   "label": "Project chosen",
+   "source": "Lead details"
+  },
+  {
+   "key": "timeline",
+   "label": "Buying within 3 months",
+   "source": "Lead details"
+  },
+  {
+   "key": "trusted_source",
+   "label": "Referral, walk-in or channel partner",
+   "source": "Lead source"
+  },
+  {
+   "key": "spoke",
+   "label": "Spoke on a call",
+   "source": "Calls"
+  },
+  {
+   "key": "replies",
+   "label": "Replied on WhatsApp (per reply)",
+   "source": "WhatsApp"
+  },
+  {
+   "key": "visit_booked",
+   "label": "Site visit booked",
+   "source": "Site visits"
+  },
+  {
+   "key": "visited",
+   "label": "Visited the site",
+   "source": "Site visits"
+  },
+  {
+   "key": "negotiation",
+   "label": "In negotiation",
+   "source": "Stage"
+  }
+ ]
+}

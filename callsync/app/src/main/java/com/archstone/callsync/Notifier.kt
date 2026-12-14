@@ -21,6 +21,7 @@ object Notifier {
     const val UPLOADS = 3
     const val UPDATE = 4
     const val NOTICE = 5
+    const val FOLDER = 6
 
     fun show(context: Context, id: Int, title: String, text: String) {
         val manager = NotificationManagerCompat.from(context)

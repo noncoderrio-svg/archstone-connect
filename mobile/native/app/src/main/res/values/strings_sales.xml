@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Words on the sales screens (site visits, calendar, bookings, payment follow-up, projects). Kept here so Hindi and
+     Marathi can be added later (values-hi, values-mr) without touching the screens. -->
+<resources>
+    <!-- Site visits -->
+    <string name="sales_visits_title">Site Visits</string>
+    <string name="sales_visits_subtitle">Confirm, check in with the customer\'s code, close with feedback</string>
+    <string name="sales_visits_schedule">Schedule visit</string>
+    <string name="sales_visits_view_pipeline">Pipeline</string>
+    <string name="sales_visits_view_list">List</string>
+    <string name="sales_visits_search">Search customer, project, host or feedback</string>
+    <string name="sales_visits_upcoming">Upcoming and at site</string>
+    <string name="sales_visits_past">Past visits</string>
+    <string name="sales_visits_empty_title">No upcoming visits</string>
+    <string name="sales_visits_empty_line">Schedule one from a lead\'s page or with the button below.</string>
+    <string name="sales_visits_none_match">No visits match</string>
+    <string name="sales_visits_check_in">Check in</string>
+    <string name="sales_visits_confirm">Confirm</string>
+    <string name="sales_visits_reschedule">Reschedule</string>
+    <string name="sales_visits_close">Close</string>
+    <string name="sales_visits_add_calendar">Add to calendar</string>
+    <string name="sales_visits_code_label">6-digit code from the customer</string>
+    <string name="sales_visits_no_code">No code?</string>
+    <string name="sales_visits_use_code">Use code</string>
+    <string name="sales_visits_location_note">Your location is saved with the check-in when the phone allows it. Check-in works without it.</string>
+
+    <!-- Calendar -->
+    <string name="sales_calendar_title">Calendar</string>
+    <string name="sales_calendar_subtitle">Follow-ups and site visits</string>
+    <string name="sales_calendar_today">Today</string>
+    <string name="sales_calendar_search">Search customer or assigned person</string>
+    <string name="sales_calendar_nothing">Nothing on this day</string>
+    <string name="sales_calendar_nothing_line">Follow-ups and site visits you set show up on their day.</string>
+
+    <!-- Bookings -->
+    <string name="sales_bookings_title">Bookings</string>
+    <string name="sales_bookings_subtitle_pay">Payment schedules, receipts and handover</string>
+    <string name="sales_bookings_subtitle">Bookings and handover</string>
+    <string name="sales_bookings_search">Search customer, project or unit</string>
+    <string name="sales_bookings_empty_title">No bookings yet</string>
+    <string name="sales_bookings_empty_line">An approved booking request appears here.</string>
+    <string name="sales_bookings_none_match">No bookings match</string>
+    <string name="sales_bookings_record_payment">Record payment</string>
+    <string name="sales_bookings_save_receipt">Save and create receipt</string>
+
+    <!-- Payments -->
+    <string name="sales_payments_title">Payment follow-up</string>
+    <string name="sales_payments_subtitle">Every active booking on the project, with its payment stages in order</string>
+    <string name="sales_payments_search">Search buyer, flat or phone</string>
+    <string name="sales_payments_no_projects">No projects yet</string>
+    <string name="sales_payments_no_projects_line">Ask an admin to assign you to a project.</string>
+    <string name="sales_payments_follow_up">Follow-up</string>
+    <string name="sales_payments_mark_received">Mark received</string>
+
+    <!-- Projects -->
+    <string name="sales_projects_title">Projects &amp; Units</string>
+    <string name="sales_projects_subtitle">The single source for prices, availability and MahaRERA details</string>
+    <string name="sales_projects_search">Search project or location</string>
+    <string name="sales_projects_none_match">No projects match</string>
+    <string name="sales_projects_units_empty">No units added</string>
+    <string name="sales_projects_units_empty_line">Add towers and floors on the website to track availability here.</string>
+    <string name="sales_projects_find_unit">Find a unit number</string>
+    <string name="sales_projects_book">Book flat</string>
+    <string name="sales_projects_hold">Hold flat</string>
+    <string name="sales_projects_release">Release hold</string>
+    <string name="sales_projects_buyers">Matching buyers</string>
+    <string name="sales_projects_qr">WhatsApp QR</string>
+
+    <!-- Shared -->
+    <string name="sales_clear_filter">Try clearing a filter.</string>
+    <string name="sales_cancel">Cancel</string>
+    <string name="sales_save">Save</string>
+</resources>

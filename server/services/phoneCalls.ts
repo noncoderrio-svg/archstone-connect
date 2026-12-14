@@ -31,6 +31,8 @@ export interface Policy {
   daily_call_target: number;
   daily_talk_minutes_target: number;
   auto_callback_task_on_missed: boolean;
+  /** The admin's "Call recording upload" switch. Off: calls still sync, recording files stay on the phones. */
+  recordings_enabled: boolean;
 }
 
 /** Starts as "CRM calls only", exactly what version 1 did, so deploying changes nothing until an admin chooses. */
@@ -40,6 +42,18 @@ export const POLICY_DEFAULTS: Omit<Policy, 'version'> = {
   record_incoming: true, record_outgoing: true,
   excluded_user_ids: [], allowed_teams: [], allowed_sims: [], excluded_stages: [],
   daily_call_target: 50, daily_talk_minutes_target: 120, auto_callback_task_on_missed: false,
+  recordings_enabled: true,
+};
+
+// ---------- Who call sync is for ----------
+/** Call sync is for employees. Admins (the top role; there is no separate owner or super-admin role) are never synced or recorded. */
+export const CALL_SYNC_EXEMPT_ROLES: readonly string[] = ['admin'];
+export const callSyncExempt = (role: string | null | undefined) => CALL_SYNC_EXEMPT_ROLES.includes(String(role ?? ''));
+export const ADMIN_NOT_TRACKED = 'Call sync is for employees; admins are not tracked.';
+export const RECORDINGS_OFF = 'Recording upload is switched off by an admin.';
+const exemptUserId = (userId: unknown) => {
+  const id = Number(userId);
+  return Number.isInteger(id) && id > 0 && callSyncExempt(get<{ role: string }>('SELECT role FROM users WHERE id = ?', id)?.role);
 };
 
 export const policyVersion = () => getSetting<number>('call_sync_policy_version', 1);
@@ -56,6 +70,8 @@ export const syncPolicy = (): Policy & { screen_block: boolean } => ({
  */
 export function policyAllowsRecording(call: any, policy: Policy = syncPolicy()): string {
   if (!call) return '';
+  if (policy.recordings_enabled === false) return RECORDINGS_OFF;
+  if (exemptUserId(call.user_id)) return ADMIN_NOT_TRACKED;
   if (!policy.record_incoming && call.type === 'incoming') return 'Incoming call recordings are switched off by company policy.';
   if (!policy.record_outgoing && call.type === 'outgoing') return 'Outgoing call recordings are switched off by company policy.';
   if (Array.isArray(policy.excluded_user_ids) && policy.excluded_user_ids.includes(Number(call.user_id))) {
@@ -371,6 +387,8 @@ function ingestOne(device: DeviceRef, call: CallIn, policy: Policy): { row: any 
   const origin = call.origin ?? 'log';
   const answered = (call.type === 'incoming' || call.type === 'outgoing') && duration > 0 ? 1 : 0;
   const userId = employeeFor(device.phone_uid, startedAt, device.user_id);
+  // Admins are never tracked: a call that falls to an admin is not stored at all.
+  if (exemptUserId(userId)) return { row: null, outcome: 'ignored' };
 
   // The same call sent again. A call whose lead was erased keeps its row, with the number scrubbed.
   // Also the same person's call sent by a second app on the same handset (the separate Call Sync app and the one built

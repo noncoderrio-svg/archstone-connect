@@ -388,7 +388,7 @@ function method(java: string, head: string): string {
 }
 
 test('MainActivity: wake listening is for the CRM page, on screen, and asks for the mic only from the wake switch', () => {
-  const java = read(javaPath);
+  const java = read(javaPath).replace(/\r\n/g, '\n');
   assert.match(java, /@JavascriptInterface\s+public boolean wakeAvailable\(\) \{\s+return onCrmPage\(\)/);
   assert.match(method(java, 'public void wakeStart(String lang, boolean ask)'), /if \(!onCrmPage\(\)\) return;/);
   assert.match(java, /@JavascriptInterface\s+public void wakeStop\(\)/);

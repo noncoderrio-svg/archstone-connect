@@ -1,0 +1,52 @@
+{
+ "reports": [
+  {
+   "id": 1,
+   "period": "weekly",
+   "from_day": "2026-12-07",
+   "to_day": "2026-12-14",
+   "data": {
+    "title": "Weekly marketing report",
+    "status": "No advertising spend is recorded for this period.",
+    "performance": [],
+    "problems": [],
+    "opportunities": [],
+    "urgent": [
+     "1 follow-up(s) are overdue."
+    ],
+    "next_priorities": [
+     "Clear the urgent items above.",
+     "Review the suggestions waiting on the Approvals tab.",
+     "Brief the designer on fresh ads for the weakest campaign."
+    ],
+    "totals": {
+     "spend": 0,
+     "leads": 0,
+     "cpl": null,
+     "ctr": null,
+     "qualified": 0,
+     "cost_per_qualified": null
+    },
+    "campaigns": [],
+    "pipeline": {
+     "hot_waiting": 0,
+     "overdue_followups": 1,
+     "unassigned": 0,
+     "awaiting_first_response": 6,
+     "visits_next_7_days": 1,
+     "pending_approvals": 1
+    },
+    "approval_required": [
+     {
+      "kind": "create_paused",
+      "campaign": "Skyline Residences | Skyline Tower B pre-launch",
+      "reason": "The campaign draft is ready. Approving creates it in Meta Ads Manager with everything PAUSED, so nothing is spent."
+     }
+    ],
+    "ai_actions": []
+   },
+   "simulated": false,
+   "created_at": "2026-12-14 01:30:11"
+  }
+ ]
+}

@@ -1,0 +1,134 @@
+{
+ "agents": [
+  {
+   "key": "director",
+   "name": "Marketing Director",
+   "brain": "claude",
+   "job": "Reads the project and your brief, sets the strategy and divides the approved budget.",
+   "uses": "claude",
+   "runs": 14,
+   "last": {
+    "agent": "director",
+    "status": "ok",
+    "provider": "claude",
+    "model": "claude-sonnet-4-5",
+    "simulated": 0,
+    "error": "",
+    "created_at": "2026-12-14 01:30:07"
+   }
+  },
+  {
+   "key": "audience",
+   "name": "Audience Research",
+   "brain": "gemini",
+   "job": "Describes likely buyers and where to find them, within housing ad rules.",
+   "uses": "gemini",
+   "runs": 9,
+   "last": {
+    "agent": "audience",
+    "status": "ok",
+    "provider": "gemini",
+    "model": "gemini-2.5-flash",
+    "simulated": 0,
+    "error": "",
+    "created_at": "2026-12-14 01:30:07"
+   }
+  },
+  {
+   "key": "strategist",
+   "name": "Meta Ads Strategist",
+   "brain": "claude",
+   "job": "Chooses the campaign objective, ad sets, placements and form questions.",
+   "uses": "claude",
+   "runs": 11,
+   "last": {
+    "agent": "strategist",
+    "status": "ok",
+    "provider": "claude",
+    "model": "claude-sonnet-4-5",
+    "simulated": 0,
+    "error": "",
+    "created_at": "2026-12-14 01:30:07"
+   }
+  },
+  {
+   "key": "creative",
+   "name": "Creative",
+   "brain": "claude",
+   "job": "Writes headlines, ad text, hooks, a reel script and a Canva-ready brief.",
+   "uses": "claude",
+   "runs": 22,
+   "last": {
+    "agent": "creative",
+    "status": "ok",
+    "provider": "claude",
+    "model": "claude-sonnet-4-5",
+    "simulated": 0,
+    "error": "",
+    "created_at": "2026-12-14 01:30:07"
+   }
+  },
+  {
+   "key": "builder",
+   "name": "Campaign Builder",
+   "brain": "rules",
+   "job": "Assembles the campaign, runs compliance checks, and creates it in Meta as PAUSED after you approve.",
+   "uses": "rules",
+   "runs": 6,
+   "last": {
+    "agent": "builder",
+    "status": "ok",
+    "provider": "rules",
+    "model": "",
+    "simulated": 0,
+    "error": "",
+    "created_at": "2026-12-14 01:30:07"
+   }
+  },
+  {
+   "key": "analyst",
+   "name": "Performance Analyst",
+   "brain": "gemini",
+   "job": "Reads CPM, CTR, CPC, CPL, spend and lead quality, and names strong and weak campaigns.",
+   "uses": "gemini",
+   "runs": 30,
+   "last": null
+  },
+  {
+   "key": "optimizer",
+   "name": "Optimization",
+   "brain": "claude",
+   "job": "Suggests what to pause, scale or refresh. Each suggestion waits for your approval.",
+   "uses": "claude",
+   "runs": 12,
+   "last": null
+  },
+  {
+   "key": "reporter",
+   "name": "Reporting",
+   "brain": "gemini",
+   "job": "Writes the daily, weekly and monthly reports.",
+   "uses": "gemini",
+   "runs": 4,
+   "last": {
+    "agent": "reporter",
+    "status": "ok",
+    "provider": "gemini",
+    "model": "gemini-2.5-flash",
+    "simulated": 0,
+    "error": "",
+    "created_at": "2026-12-14 01:30:11"
+   }
+  }
+ ],
+ "connections": {
+  "claude": true,
+  "gemini": true,
+  "meta_ads": true,
+  "meta_ads_simulated": false,
+  "meta_leads": true,
+  "n8n": false,
+  "demo": false
+ },
+ "pending": 1
+}

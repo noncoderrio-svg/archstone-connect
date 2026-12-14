@@ -31,6 +31,7 @@ public class ArchstoneMessagingService extends FirebaseMessagingService {
         context.getSharedPreferences(PREFS, MODE_PRIVATE).edit().putString(TOKEN, token).apply();
     }
 
+    @androidx.annotation.RequiresApi(26)
     private static NotificationChannel silent(String id, String name, int importance, boolean vibrate) {
         NotificationChannel channel = new NotificationChannel(id, name, importance);
         channel.setSound(null, null);
@@ -62,6 +63,13 @@ public class ArchstoneMessagingService extends FirebaseMessagingService {
     @Override
     public void onMessageReceived(@NonNull RemoteMessage message) {
         Map<String, String> data = message.getData();
+        // App 1.6: new-lead and follow-up alerts ring on the strong alert channels (full screen, alarm sound, 60 s,
+        // snooze); everything else goes on below exactly as in 1.5. A failure there falls through to the banner.
+        try {
+            if (AlertPush.handle(this, data)) return;
+        } catch (RuntimeException e) {
+            // The plain banner below still shows the alert.
+        }
         createChannel(this);
 
         Intent open = new Intent(this, MainActivity.class);

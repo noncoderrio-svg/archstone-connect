@@ -1,0 +1,49 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The assistant's voice capture (contract section E). Owned by the voice package. -->
+<resources>
+    <!-- Problems while listening -->
+    <string name="voice_in_call">Finish your call first. The assistant can\'t listen during a call.</string>
+    <string name="voice_mic_blocked">Mic blocked — open Settings and allow the microphone for Archstone.</string>
+    <string name="voice_mic_busy">The microphone is busy in another app. Try again in a moment.</string>
+    <string name="voice_too_noisy">Too noisy, try again closer to the phone.</string>
+    <string name="voice_offline">No internet — trying on-phone recognition.</string>
+    <string name="voice_not_caught">Didn\'t catch that. Tap the mic and try again.</string>
+    <string name="voice_no_recognizer">This phone has no speech recognition. Type your question instead.</string>
+    <string name="voice_no_recognizer_offline">No internet, and this phone can\'t recognise speech by itself. Type your question instead.</string>
+    <string name="voice_service_failed">The phone\'s speech service could not start. Type your question instead.</string>
+    <string name="voice_failed">Couldn\'t hear that. Tap the mic and try again, or type instead.</string>
+    <string name="voice_needs_internet">The phone\'s speech service needs the internet. Check your connection or type instead.</string>
+    <string name="voice_lang_missing">This phone can\'t listen in %1$s. Pick another language or type instead.</string>
+    <string name="voice_clip_full">That was the longest question allowed (%1$d s).</string>
+
+    <!-- Listening states -->
+    <string name="voice_listening">Listening…</string>
+    <string name="voice_listening_hint">Listening… ask your question</string>
+    <string name="voice_holding_hint">Speak now — let go to send</string>
+    <string name="voice_answer_hint">Say yes or no…</string>
+    <string name="voice_writing_down">Writing down what you said…</string>
+    <string name="voice_thinking">Thinking…</string>
+    <string name="voice_speaking">Speaking…</string>
+    <string name="voice_stops_in">Stops in %1$d s</string>
+    <string name="voice_swipe_cancel">Slide left to cancel</string>
+    <string name="voice_release_cancel">Let go to cancel</string>
+    <string name="voice_tap_or_hold">Tap to talk · hold to talk</string>
+    <string name="voice_done">Done</string>
+    <string name="voice_cancel">Cancel</string>
+    <string name="voice_open_settings">Open settings</string>
+
+    <!-- Review before a change is sent -->
+    <string name="voice_review_title">Check before sending</string>
+    <string name="voice_review_line">This asks to change something. Fix any word, then send.</string>
+    <string name="voice_review_send">Send</string>
+    <string name="voice_review_again">Say it again</string>
+    <string name="voice_numbers_heard">Numbers heard: %1$s</string>
+
+    <!-- Mic button -->
+    <string name="voice_mic_ask">Ask by voice</string>
+    <string name="voice_mic_stop">Stop</string>
+    <string name="voice_level">Sound level</string>
+    <string name="voice_language">Voice language</string>
+    <string name="voice_engine_phone">On this phone</string>
+    <string name="voice_engine_server">CRM speech</string>
+</resources>

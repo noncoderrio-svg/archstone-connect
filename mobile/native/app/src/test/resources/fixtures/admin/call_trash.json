@@ -1,0 +1,54 @@
+{
+ "items": [
+  {
+   "kind": "recording",
+   "ref": "rec-881",
+   "title": "Recording: Meera Iyer, 4m 12s",
+   "detail": "Outgoing call by Vikram Joshi, 12 Dec",
+   "also": "",
+   "bytes": 3984588,
+   "deleted_at": "2026-12-13 10:15:00",
+   "deleted_by_name": "Asha Patil",
+   "days_left": 29,
+   "purge_on": "2027-01-12"
+  },
+  {
+   "kind": "call",
+   "ref": "call-562",
+   "title": "Call with +91 90040 55667",
+   "detail": "Missed call on Rahul Pawar's phone, 9 Dec",
+   "also": "and its AI summary",
+   "bytes": 0,
+   "deleted_at": "2026-12-10 08:00:00",
+   "deleted_by_name": "Priya Nair",
+   "days_left": 26,
+   "purge_on": "2027-01-09"
+  },
+  {
+   "kind": "phone",
+   "ref": "dev-4",
+   "title": "Phone: Redmi 12 (old)",
+   "detail": "Kavita Iyer, 212 calls",
+   "also": "with 198 recordings",
+   "bytes": 412090368,
+   "deleted_at": "2026-11-30 12:00:00",
+   "deleted_by_name": "Priya Nair",
+   "days_left": 16,
+   "purge_on": "2026-12-30"
+  }
+ ],
+ "total": 3,
+ "bytes": 416074956,
+ "size_text": "396.8 MB",
+ "keep_days": 30,
+ "storage": {
+  "recordings": 0,
+  "bytes": 0,
+  "parked": 0,
+  "parked_bytes": 0,
+  "limit_mb": 0,
+  "disk_free_bytes": 172243709952,
+  "trash": 0,
+  "trash_bytes": 0
+ }
+}

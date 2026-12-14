@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Titles of the manage screens (Performance, Team, Duplicates, Approvals, Partners, Redevelopment, Files, Reports,
+     Calls dashboard, My Account). Kept in their own file so Hindi and Marathi can be added as values-hi / values-mr. -->
+<resources>
+    <string name="manage_performance_team">Agent Performance</string>
+    <string name="manage_performance_mine">My Performance</string>
+    <string name="manage_performance_sub">Follow-ups, calls, visits and bookings</string>
+    <string name="manage_team">Team</string>
+    <string name="manage_team_sub">Each person has a separate login</string>
+    <string name="manage_duplicates">Duplicates</string>
+    <string name="manage_duplicates_sub">Leads that may be the same customer</string>
+    <string name="manage_approvals">Approvals</string>
+    <string name="manage_partners">Channel Partners</string>
+    <string name="manage_partners_sub">Who to contact today, and what partners bring in</string>
+    <string name="manage_redevelopment">Redevelopment</string>
+    <string name="manage_redevelopment_sub">SRA, private, government and BMC land</string>
+    <string name="manage_files">Property Files</string>
+    <string name="manage_files_sub">Brochures, photos, floor plans and videos</string>
+    <string name="manage_reports">Reports</string>
+    <string name="manage_reports_sub">What brings bookings, and where leads drop off</string>
+    <string name="manage_calls">Calls and Recordings</string>
+    <string name="manage_calls_sub">Calls, recordings and phone health from the company phones</string>
+    <string name="manage_account">My Account</string>
+</resources>

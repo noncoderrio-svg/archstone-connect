@@ -1,0 +1,78 @@
+{
+ "days": 30,
+ "by_user_day": [
+  {
+   "day": "2026-12-14",
+   "user_name": "Vikram Joshi",
+   "calls": 38,
+   "cost_usd": 0.52,
+   "llm_cost_usd": 0.41,
+   "stt_cost_usd": 0.11
+  },
+  {
+   "day": "2026-12-14",
+   "user_name": "Neha Deshpande",
+   "calls": 22,
+   "cost_usd": 0.31,
+   "llm_cost_usd": 0.29,
+   "stt_cost_usd": 0.02
+  }
+ ],
+ "by_month": [
+  {
+   "month": "2026-10",
+   "cost_usd": 12.4,
+   "calls": 980,
+   "llm_cost_usd": 10.1,
+   "stt_cost_usd": 2.3
+  },
+  {
+   "month": "2026-11",
+   "cost_usd": 19.8,
+   "calls": 1510,
+   "llm_cost_usd": 15.9,
+   "stt_cost_usd": 3.9
+  },
+  {
+   "month": "2026-12",
+   "cost_usd": 11.2,
+   "calls": 860,
+   "llm_cost_usd": 8.7,
+   "stt_cost_usd": 2.5
+  }
+ ],
+ "by_user_month": [
+  {
+   "month": "2026-12",
+   "user_name": "Vikram Joshi",
+   "calls": 320,
+   "cost_usd": 4.1,
+   "llm_cost_usd": 3.2,
+   "stt_cost_usd": 0.9
+  },
+  {
+   "month": "2026-12",
+   "user_name": "Neha Deshpande",
+   "calls": 260,
+   "cost_usd": 3.3,
+   "llm_cost_usd": 3.0,
+   "stt_cost_usd": 0.3
+  }
+ ],
+ "split": {
+  "stt": {
+   "calls": 402,
+   "cost_usd": 4.9
+  },
+  "llm": {
+   "calls": 1420,
+   "cost_usd": 18.4,
+   "input_tokens": 3120000,
+   "output_tokens": 410000
+  },
+  "tts": {
+   "calls": 20,
+   "cost_usd": 0.34
+  }
+ }
+}

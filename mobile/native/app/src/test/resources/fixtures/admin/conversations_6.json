@@ -1,0 +1,82 @@
+{
+ "lead": {
+  "id": 6,
+  "name": "Sana Qureshi",
+  "phone": "+919822010005",
+  "stage": "Contacted",
+  "owner_name": "Rahul Pawar"
+ },
+ "number": {
+  "label": "Sales line 3",
+  "user_name": "Rahul Pawar"
+ },
+ "messages": [
+  {
+   "id": 1,
+   "direction": "out",
+   "body": "Hello Sana, thank you for your enquiry about Skyline Residences, Baner. I am Rahul from Archstone.",
+   "status": "read",
+   "error": "",
+   "simulated": 0,
+   "created_at": "2026-12-13 09:02:00",
+   "media_url": "",
+   "media_type": "",
+   "source": "",
+   "campaign_id": null,
+   "sender": "Rahul Pawar"
+  },
+  {
+   "id": 2,
+   "direction": "in",
+   "body": "Hi Rahul. What is the price of a 2 BHK?",
+   "status": "received",
+   "error": "",
+   "simulated": 0,
+   "created_at": "2026-12-13 09:15:00",
+   "media_url": "",
+   "media_type": "",
+   "source": "",
+   "campaign_id": null,
+   "sender": null
+  },
+  {
+   "id": 3,
+   "direction": "out",
+   "body": "2 BHK (812 sq ft carpet) starts at ₹98.5 lakh all-in. Site visits are open every day, 10 am to 7 pm.",
+   "status": "delivered",
+   "error": "",
+   "simulated": 0,
+   "created_at": "2026-12-13 09:21:00",
+   "media_url": "",
+   "media_type": "",
+   "source": "",
+   "campaign_id": null,
+   "sender": "Rahul Pawar"
+  },
+  {
+   "id": 4,
+   "direction": "in",
+   "body": "Please share the brochure",
+   "status": "received",
+   "error": "",
+   "simulated": 0,
+   "created_at": "2026-12-14 01:17:23",
+   "media_url": "",
+   "media_type": "",
+   "source": "",
+   "campaign_id": null,
+   "sender": null
+  }
+ ],
+ "total": 4,
+ "limit": 500,
+ "notes": [
+  {
+   "id": 1,
+   "body": "Prefers a call after 6 pm.",
+   "sender": "Rahul Pawar",
+   "created_at": "2026-12-13 09:30:00"
+  }
+ ],
+ "other_numbers": []
+}

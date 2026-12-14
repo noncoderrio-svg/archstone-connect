@@ -1,0 +1,44 @@
+{
+ "settings": {
+  "mode": "manual",
+  "analysis_provider": "auto",
+  "transcribe_model": "",
+  "max_call_minutes": 30,
+  "max_minutes_per_day": 120,
+  "min_call_seconds": 20,
+  "languages": [
+   "en",
+   "hi",
+   "mr"
+  ],
+  "whatsapp_drafts": true,
+  "task_suggestions": true
+ },
+ "status": {
+  "ready": true,
+  "transcription": {
+   "available": true,
+   "provider": "gemini",
+   "model": "gemini-2.5-flash",
+   "reason": ""
+  },
+  "analysis": {
+   "available": true,
+   "provider": "claude",
+   "model": "claude-sonnet-4-5"
+  },
+  "mode": "manual",
+  "simulated": false,
+  "usage_today": {
+   "audio_minutes": 47,
+   "calls": 18,
+   "limit_minutes": 120
+  },
+  "queue": {
+   "queued": 2,
+   "running": 1,
+   "failed": 0
+  },
+  "message": ""
+ }
+}

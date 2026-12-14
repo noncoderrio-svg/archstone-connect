@@ -14,6 +14,7 @@ import { ChevronLeft, ChevronRight, Download, ExternalLink, LoaderCircle, Messag
 import { useCallback, useEffect, useRef, useState, type ReactNode, type TouchEvent as ReactTouchEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, cx, useDialog } from './ui.tsx';
+import { inAndroidApp } from '../lib/device.ts';
 
 export interface ViewerFile {
   /** The authenticated URL that shows the file. Opening it is what the server logs as a view. */
@@ -154,7 +155,8 @@ export function FileViewer({ files, index, onIndex, onClose, onShare }: {
           <div key={file.url} className="fv-stage scroll-thin absolute inset-0 flex items-center justify-center overflow-auto"
             onTouchStart={(e) => setTouchX(e.touches.length === 1 ? e.touches[0].clientX : null)} onTouchEnd={swipeEnd}>
             {kind === 'pdf' && state !== 'failed' && (
-              <iframe title={file.name} src={file.url} onLoad={() => setState('ready')} className={cx('size-full border-0 bg-white', state === 'loading' && 'opacity-0')} />
+              // In the Android app every frame can reach the app's bridge: a file is shown without running its scripts.
+              <iframe title={file.name} src={file.url} sandbox={inAndroidApp() ? 'allow-downloads' : undefined} onLoad={() => setState('ready')} className={cx('size-full border-0 bg-white', state === 'loading' && 'opacity-0')} />
             )}
             {kind === 'image' && state !== 'failed' && (
               <img src={file.url} alt={file.name} draggable={false} onLoad={() => setState('ready')} onError={() => setState('failed')}

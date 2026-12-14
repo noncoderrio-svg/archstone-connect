@@ -1,0 +1,108 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Call recordings and "Test call recording" screens (ui/recordings). English; Hindi and Marathi can be added later as values-hi / values-mr. -->
+<resources>
+    <string name="rec_title">Call recordings</string>
+    <string name="rec_subtitle">Recordings from your phone\'s own recorder</string>
+    <string name="rec_more_entry">Call recordings</string>
+    <string name="rec_more_entry_line">Recorder, folder and a test</string>
+
+    <!-- Status card -->
+    <string name="rec_status_title">Call sync</string>
+    <string name="rec_status_on">Call sync is on</string>
+    <string name="rec_status_off">Call sync is off</string>
+    <string name="rec_status_not_connected">Not connected on this phone</string>
+    <string name="rec_status_on_line">Your calls with customers are saved to the lead; recordings from your phone\'s recorder are uploaded.</string>
+    <string name="rec_status_not_connected_line">Connect this phone once so your calls are saved to the right lead. This app never records calls.</string>
+    <string name="rec_recordings_on">Recording upload is on</string>
+    <string name="rec_recordings_off_admin">Recording upload is off (admin)</string>
+    <string name="rec_device">This phone</string>
+    <string name="rec_last_sync">Last sync</string>
+    <string name="rec_last_upload">Last recording uploaded</string>
+    <string name="rec_uploaded_count">Uploaded</string>
+    <string name="rec_waiting_count">Waiting</string>
+    <string name="rec_never">Never</string>
+    <string name="rec_connect">Connect call sync</string>
+    <string name="rec_never_records">This app never records audio. It only uploads the files your phone\'s own call recorder saves.</string>
+
+    <!-- Recorder guide -->
+    <string name="rec_guide_title">Your phone\'s call recorder</string>
+    <string name="rec_guide_hint">%1$s phone</string>
+    <string name="rec_guide_how">Switch on automatic recording</string>
+    <string name="rec_guide_where">Where it saves</string>
+    <string name="rec_open_phone_settings">Open Phone settings</string>
+    <string name="rec_open_autostart">Open Autostart</string>
+    <string name="rec_other_brands">Other phone brands</string>
+    <string name="rec_hide_other_brands">Hide other brands</string>
+    <string name="rec_could_not_open">This phone has no such settings page. Open the Phone app and look in its settings.</string>
+
+    <!-- Folder card -->
+    <string name="rec_folder_title">Recordings folder</string>
+    <string name="rec_folder_hint_auto">Found automatically</string>
+    <string name="rec_folder_hint_manual">Chosen by you</string>
+    <string name="rec_folder_hint_none">Not set yet</string>
+    <string name="rec_found_prefix">Found: %1$s</string>
+    <string name="rec_folder_files">%1$d recordings</string>
+    <string name="rec_folder_newest">newest %1$s</string>
+    <string name="rec_folder_matches">Matches your calls (%1$d)</string>
+    <string name="rec_folder_no_matches">No call matched yet</string>
+    <string name="rec_folder_unreadable">Cannot be read now</string>
+    <string name="rec_not_sure">Not sure which folder. Pick the one your Phone app saves to:</string>
+    <string name="rec_candidate_line">%1$d files · %2$d call-like · %3$d match calls</string>
+    <string name="rec_use_this">Use this</string>
+    <string name="rec_not_found">No recordings folder found</string>
+    <string name="rec_not_found_line">Make one recorded call, then tap Find again. Or choose the folder yourself.</string>
+    <string name="rec_find_again">Find again</string>
+    <string name="rec_finding">Searching your phone for call recordings…</string>
+    <string name="rec_choose_folder">Choose folder</string>
+    <string name="rec_add_folder">Add another folder</string>
+    <string name="rec_remove_folder">Remove</string>
+    <string name="rec_reset_auto">Reset to automatic</string>
+    <string name="rec_reset_confirm_title">Reset to automatic?</string>
+    <string name="rec_reset_confirm_text">Your chosen folders are forgotten and the app searches for the recordings folder by itself.</string>
+    <string name="rec_manual_wins">Chosen folders are always used instead of the found one.</string>
+    <string name="rec_allow_audio">Allow audio files so the app can find recordings automatically.</string>
+    <string name="rec_allow">Allow</string>
+    <string name="rec_folder_denied">Android did not allow this folder. Pick another.</string>
+    <string name="rec_folder_removed">Folder removed</string>
+    <string name="rec_folder_kept">Folder kept</string>
+
+    <!-- Picked folder sheet -->
+    <string name="rec_picked_title">Folder chosen</string>
+    <string name="rec_use_folder">Use this folder</string>
+    <string name="rec_pick_another">Pick another</string>
+    <string name="rec_picked_empty">No audio files from the last 30 days in this folder. Is this where your Phone app saves recordings?</string>
+
+    <!-- Test call recording -->
+    <string name="rec_test">Test call recording</string>
+    <string name="rec_test_subtitle">Checks each step and shows how to fix it</string>
+    <string name="rec_test_running">Checking… %1$d of %2$d</string>
+    <string name="rec_test_all_good">All good. Your recordings will upload.</string>
+    <string name="rec_test_problems">%1$d to fix</string>
+    <string name="rec_test_warnings">%1$d to look at</string>
+    <string name="rec_test_upload_switch">Upload the latest recording as a test</string>
+    <string name="rec_test_upload_line">A real upload through the normal path. A file the CRM already has is not sent again.</string>
+    <string name="rec_run_again">Run the check again</string>
+    <string name="rec_run">Run the check</string>
+    <string name="rec_send_report">Send report to admin</string>
+    <string name="rec_report_sent">Report sent to your admin.</string>
+    <string name="rec_report_compatible">Report sent. The CRM says this phone works fully.</string>
+    <string name="rec_report_partial">Report sent. The CRM says this phone works partly.</string>
+    <string name="rec_report_not_compatible">Report sent. The CRM says this phone does not work yet.</string>
+    <string name="rec_report_failed">The report could not be sent: %1$s</string>
+    <string name="rec_state_ok">OK</string>
+    <string name="rec_state_fail">Fix</string>
+    <string name="rec_state_warn">Check</string>
+    <string name="rec_state_info">Info</string>
+    <string name="rec_state_skipped">Skipped</string>
+    <string name="rec_state_waiting">Waiting</string>
+    <string name="rec_state_running">Checking</string>
+
+    <!-- Admins -->
+    <string name="rec_admin_title">Not for admins</string>
+    <string name="rec_admin_line">Call sync is for employees; admins are not tracked.</string>
+
+    <!-- Onboarding / permissions -->
+    <string name="rec_onboard_title">Call sync and recordings</string>
+    <string name="rec_onboard_line">For your calls with customers. This app never records; it uploads what your phone\'s recorder saves.</string>
+    <string name="rec_open_setup">Set up recordings</string>
+</resources>

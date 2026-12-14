@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The Archstone mark, from web/public/mark.svg. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="64dp"
+    android:height="64dp"
+    android:viewportWidth="512"
+    android:viewportHeight="512">
+    <path android:fillColor="#1B1F27" android:pathData="M112,0H400A112,112 0,0 1,512 112V400A112,112 0,0 1,400 512H112A112,112 0,0 1,0 400V112A112,112 0,0 1,112 0Z" />
+    <group android:pivotX="79.5" android:pivotY="67.25" android:scaleX="2.7" android:scaleY="2.7" android:translateX="176.5" android:translateY="194.75">
+        <path android:fillColor="#FFFFFF" android:pathData="M22,112.5L66,22H93L137,112.5H117.4L79.5,33.8L41.6,112.5Z" />
+        <path android:fillColor="#E86920" android:pathData="M79.5,79L97,112.5H62Z" />
+    </group>
+</vector>

@@ -118,7 +118,7 @@ class Uploader(private val context: Context, private val api: Api, private val q
 
     /** The file cannot be opened: either it is gone from the phone (nothing to do), or a permission was removed (try again later). */
     private fun unreadable(row: Upload, size: Long): String {
-        val allowed = finder.canReadAudio() || finder.canReadFolder(store.folderUri)
+        val allowed = finder.canReadAudio() || finder.canReadAnyFolder(store.manualFolders)
         if (size == Finder.UNREADABLE || !allowed) {
             queue.setRetry(row.key, "This file cannot be read right now. Check the app's permissions.")
             return "retry"

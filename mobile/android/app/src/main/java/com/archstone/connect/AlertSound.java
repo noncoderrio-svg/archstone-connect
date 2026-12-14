@@ -55,6 +55,7 @@ final class AlertSound {
             if (choice == null || choice.isEmpty()) choice = fallbackFor(data.get("kind"));
             if ("none".equals(choice)) return;
             if (MainActivity.visible) return; // the CRM page on screen plays its own sound
+            if (System.currentTimeMillis() - AlertNotifier.lastRingAt < AlertNotifier.RING_MS) return; // a strong alert is ringing (1.6)
             if (!allowedNow(context)) return;
             synchronized (AlertSound.class) {
                 long now = System.currentTimeMillis();

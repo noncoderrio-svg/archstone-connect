@@ -1,0 +1,29 @@
+{
+ "rows": [
+  {
+   "id": 17,
+   "tool": "reassign_leads",
+   "risk": "high",
+   "status": "pending",
+   "summary": "Move 3 Skyline leads from Rahul Pawar to Vikram Joshi",
+   "created_at": "2026-12-14 06:00:00",
+   "requester_name": "Asha Patil",
+   "record_count": 3,
+   "expires_at": "2026-12-15 06:00:00"
+  },
+  {
+   "id": 16,
+   "tool": "add_followup",
+   "risk": "normal",
+   "status": "done",
+   "summary": "Call back Kabir Malhotra tomorrow at 11 am",
+   "created_at": "2026-12-13 10:00:00",
+   "requester_name": "Vikram Joshi",
+   "record_count": 1,
+   "decided_by_name": "Vikram Joshi",
+   "decided_via": "voice",
+   "outcome": "Follow-up added"
+  }
+ ],
+ "total": 2
+}

@@ -1,0 +1,25 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strong alerts (new leads, follow-up reminders): channels, notification buttons and the ring screen. App 1.6. -->
+<resources>
+    <string name="alerts_ring_label">Archstone alert</string>
+    <string name="alerts_channel_lead">New lead — urgent</string>
+    <string name="alerts_channel_lead_about">Rings like an incoming call when a new lead is given to you.</string>
+    <string name="alerts_channel_follow_up">Follow-up due</string>
+    <string name="alerts_channel_follow_up_about">Rings before and when a follow-up is due.</string>
+    <string name="alerts_channel_quiet">Alerts during quiet hours</string>
+    <string name="alerts_channel_quiet_about">New leads and follow-ups that arrive during quiet hours, or late, without sound.</string>
+    <string name="alerts_unlock_for_details">Unlock to see the details.</string>
+    <string name="alerts_call_now">Call now</string>
+    <string name="alerts_snooze">Snooze %1$d min</string>
+    <string name="alerts_open">Open</string>
+    <string name="alerts_stop">Stop ringing</string>
+    <string name="alerts_stop_seconds">Stop ringing (%1$ds)</string>
+    <string name="alerts_pill_lead">NEW LEAD</string>
+    <string name="alerts_pill_follow_up">FOLLOW-UP DUE</string>
+    <string name="alerts_pill_soon">FOLLOW-UP SOON</string>
+    <string name="alerts_new_lead">New lead</string>
+    <string name="alerts_follow_up_due">Follow-up due</string>
+    <string name="alerts_due">Due %1$s</string>
+    <string name="alerts_hot">Hot lead</string>
+    <string name="alerts_test_note">This is a test alert.</string>
+</resources>

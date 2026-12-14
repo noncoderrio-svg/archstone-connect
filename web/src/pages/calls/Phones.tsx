@@ -19,6 +19,7 @@ interface Device {
   last_failures: { filename: string; error: string; attempts: number }[]; last_error: string; free_storage_mb: number | null; last_call_sync_at: string | null;
   compat_status: string; compat_checked_at: string | null; notice_ack_at: string | null; calls_today: number; uploads_today: number; policy_current: boolean;
   assigned_at: string | null; released_at: string | null;
+  recording_folders?: { paths: string[]; method: 'auto' | 'manual'; last_new_file_at: string | null; reported_at: string; stale: boolean } | null;
   health_status?: string; troubleshooting?: string[]; selected_sim?: string; sim_slots?: string[]; private_numbers_count?: number; call_state?: string;
 }
 interface Scenario { result: string; note: string; evidence: string }
@@ -265,7 +266,18 @@ function DeviceDetail({ id, manage, onClose }: { id: number; manage: boolean; on
             <Fact label="App version">{d.app_version || '—'}{d.app_version_code ? ` (code ${d.app_version_code})` : ''}</Fact>
             <Fact label="Phone app (dialer)">{d.dialer_label || d.dialer_package || 'Not reported yet'}</Fact>
             <Fact label="Recordings come from">{SOURCE_WORDS[d.recording_source] ?? d.recording_source}</Fact>
-            <Fact label="Recordings folder">{d.recording_folder || '—'}</Fact>
+            <Fact label={d.recording_folders && d.recording_folders.paths.length > 1 ? 'Recordings folders' : 'Recordings folder'}>
+              {d.recording_folders?.paths.length ? d.recording_folders.paths.join(', ') : d.recording_folder || '—'}
+            </Fact>
+            {d.recording_folders && (
+              <Fact label="How the folder was set">{d.recording_folders.method === 'manual' ? 'Chosen by the employee' : 'Found automatically by the app'}</Fact>
+            )}
+            {d.recording_folders && (
+              <Fact label="Newest recording file">
+                {d.recording_folders.last_new_file_at ? ago(d.recording_folders.last_new_file_at) : 'None found yet'}
+                {d.recording_folders.stale && <span className="block text-[12px] text-amber-800 dark:text-amber-300">No new recordings for 2 days. Is the phone's call recorder on?</span>}
+              </Fact>
+            )}
             <Fact label="SIM cards synced">{!d.selected_sim || d.selected_sim === 'all' ? 'All SIMs' : `Only SIM ${d.selected_sim}`}{d.sim_slots?.length ? ` (seen: ${d.sim_slots.join(', ')})` : ''}</Fact>
             <Fact label="Private numbers on phone">{(d.private_numbers_count ?? 0) > 0 ? `${d.private_numbers_count} excluded on device` : 'None excluded'}</Fact>
             <Fact label="Free space on the phone">{d.free_storage_mb == null ? 'Not reported yet' : `${d.free_storage_mb.toLocaleString('en-IN')} MB`}</Fact>

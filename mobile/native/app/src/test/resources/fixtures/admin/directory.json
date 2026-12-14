@@ -1,0 +1,75 @@
+{
+ "users": [
+  {
+   "id": 1,
+   "name": "Priya Nair",
+   "role": "admin"
+  },
+  {
+   "id": 5,
+   "name": "Neha Deshpande",
+   "role": "closing_manager"
+  },
+  {
+   "id": 6,
+   "name": "Arjun Mehta",
+   "role": "closing_manager"
+  },
+  {
+   "id": 4,
+   "name": "Kavita Iyer",
+   "role": "payment_followup"
+  },
+  {
+   "id": 3,
+   "name": "Rohan Kulkarni",
+   "role": "site_head"
+  },
+  {
+   "id": 2,
+   "name": "Asha Patil",
+   "role": "sourcing_manager"
+  },
+  {
+   "id": 7,
+   "name": "Vikram Joshi",
+   "role": "telecaller"
+  },
+  {
+   "id": 8,
+   "name": "Rahul Pawar",
+   "role": "telecaller"
+  }
+ ],
+ "team_ids": null,
+ "canReassign": true,
+ "customStages": [
+  "Loan Processing"
+ ],
+ "labels": [
+  {
+   "name": "Hot Buyer",
+   "color": "red"
+  },
+  {
+   "name": "Investor",
+   "color": "violet"
+  },
+  {
+   "name": "NRI",
+   "color": "teal"
+  },
+  {
+   "name": "Site Visit Pending",
+   "color": "amber"
+  },
+  {
+   "name": "Loan Needed",
+   "color": "green"
+  },
+  {
+   "name": "Broker",
+   "color": "slate"
+  }
+ ]
+}

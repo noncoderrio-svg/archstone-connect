@@ -1,0 +1,30 @@
+{
+ "rows": [
+  {
+   "id": 501,
+   "tool": "search_leads",
+   "kind": "lookup",
+   "status": "done",
+   "created_at": "2026-12-14 03:31:00",
+   "user_name": "Vikram Joshi",
+   "args": "{\"temperature\":\"Hot\",\"limit\":10}",
+   "result_rows": 7,
+   "duration_ms": 82,
+   "conversation_id": 88
+  },
+  {
+   "id": 500,
+   "tool": "add_note",
+   "kind": "change",
+   "status": "failed",
+   "created_at": "2026-12-14 02:11:00",
+   "user_name": "Neha Deshpande",
+   "args": "{\"lead_id\":4,\"text\":\"Asked for 2 BHK price\"}",
+   "result_rows": 0,
+   "duration_ms": 140,
+   "error": "Needs the employee's Yes first.",
+   "conversation_id": 87
+  }
+ ],
+ "total": 2
+}

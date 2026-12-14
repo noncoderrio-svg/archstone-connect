@@ -1,0 +1,87 @@
+{
+ "date": "2026-12-14",
+ "today": "2026-12-14",
+ "people": [
+  {
+   "id": 5,
+   "name": "Neha Deshpande",
+   "role": "closing_manager",
+   "team": "",
+   "weekly_off": [
+    3
+   ],
+   "shift_start": "10:00",
+   "shift_end": "19:00",
+   "absent_reason": null,
+   "state": "on"
+  },
+  {
+   "id": 6,
+   "name": "Arjun Mehta",
+   "role": "closing_manager",
+   "team": "",
+   "weekly_off": [],
+   "shift_start": "",
+   "shift_end": "",
+   "absent_reason": null,
+   "state": "on"
+  },
+  {
+   "id": 4,
+   "name": "Kavita Iyer",
+   "role": "payment_followup",
+   "team": "",
+   "weekly_off": [],
+   "shift_start": "",
+   "shift_end": "",
+   "absent_reason": null,
+   "state": "on"
+  },
+  {
+   "id": 3,
+   "name": "Rohan Kulkarni",
+   "role": "site_head",
+   "team": "",
+   "weekly_off": [],
+   "shift_start": "",
+   "shift_end": "",
+   "absent_reason": null,
+   "state": "on"
+  },
+  {
+   "id": 2,
+   "name": "Asha Patil",
+   "role": "sourcing_manager",
+   "team": "",
+   "weekly_off": [],
+   "shift_start": "",
+   "shift_end": "",
+   "absent_reason": null,
+   "state": "on"
+  },
+  {
+   "id": 7,
+   "name": "Vikram Joshi",
+   "role": "telecaller",
+   "team": "",
+   "weekly_off": [
+    2
+   ],
+   "shift_start": "09:30",
+   "shift_end": "18:30",
+   "absent_reason": null,
+   "state": "off_shift"
+  },
+  {
+   "id": 8,
+   "name": "Rahul Pawar",
+   "role": "telecaller",
+   "team": "",
+   "weekly_off": [],
+   "shift_start": "",
+   "shift_end": "",
+   "absent_reason": "Sick leave",
+   "state": "absent"
+  }
+ ]
+}

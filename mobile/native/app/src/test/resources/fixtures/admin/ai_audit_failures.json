@@ -1,0 +1,21 @@
+{
+ "rows": [
+  {
+   "id": 12,
+   "kind": "tool",
+   "created_at": "2026-12-14 02:11:00",
+   "what": "add_note on Meera Iyer",
+   "user_name": "Neha Deshpande",
+   "error": "Needs the employee's Yes first."
+  },
+  {
+   "id": 11,
+   "kind": "provider",
+   "created_at": "2026-12-13 09:00:00",
+   "what": "Gemini answer",
+   "user_name": "Rahul Pawar",
+   "error": "The AI service took too long (timeout after 30 s)."
+  }
+ ],
+ "total": 2
+}

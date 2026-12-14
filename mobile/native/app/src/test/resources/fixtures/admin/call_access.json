@@ -1,0 +1,69 @@
+{
+ "roles": [
+  {
+   "role": "admin",
+   "label": "Admin",
+   "listen": true,
+   "download": true,
+   "manage": true,
+   "monitor": true,
+   "locked": true
+  },
+  {
+   "role": "site_head",
+   "label": "Site Head",
+   "listen": false,
+   "download": false,
+   "manage": false,
+   "monitor": true,
+   "locked": false
+  },
+  {
+   "role": "sourcing_manager",
+   "label": "Sourcing Manager",
+   "listen": false,
+   "download": false,
+   "manage": false,
+   "monitor": true,
+   "locked": false
+  },
+  {
+   "role": "closing_manager",
+   "label": "Closing Manager",
+   "listen": false,
+   "download": false,
+   "manage": false,
+   "monitor": true,
+   "locked": false
+  },
+  {
+   "role": "payment_followup",
+   "label": "Payment Follow-up",
+   "listen": false,
+   "download": false,
+   "manage": false,
+   "monitor": false,
+   "locked": false
+  },
+  {
+   "role": "telecaller",
+   "label": "Telecaller",
+   "listen": false,
+   "download": false,
+   "manage": false,
+   "monitor": false,
+   "locked": false
+  }
+ ],
+ "people": [
+  {
+   "id": 11,
+   "name": "Neha Deshpande",
+   "role": "closing_manager",
+   "listen": true,
+   "download": false,
+   "manage": false,
+   "monitor": true
+  }
+ ]
+}

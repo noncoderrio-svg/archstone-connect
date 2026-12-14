@@ -1,0 +1,41 @@
+{
+ "settings": {
+  "enabled": false,
+  "dataset_id": "",
+  "test_event_code": "",
+  "target": "Qualified",
+  "privacy_confirmed": false,
+  "mapping": {
+   "Contacted": "Contacted",
+   "Qualified": "Qualified",
+   "Site Visit Scheduled": "Site Visit Scheduled",
+   "Site Visit Done": "Site Visit Done",
+   "Working Deal": "Working Deal",
+   "Booked": "Converted",
+   "Unqualified": "Disqualified",
+   "Lost": "Disqualified"
+  },
+  "has_token": false
+ },
+ "stats": {
+  "leads_30_days": 0,
+  "coverage": null,
+  "target_rate": null,
+  "sent": 0,
+  "pending": 0,
+  "failed": 0,
+  "expired": 0,
+  "last_error": "",
+  "last_sent_at": null
+ },
+ "funnel": [
+  "Contacted",
+  "Qualified",
+  "Site Visit Scheduled",
+  "Site Visit Done",
+  "Working Deal",
+  "Booked",
+  "Unqualified",
+  "Lost"
+ ]
+}

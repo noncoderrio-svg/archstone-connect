@@ -1,0 +1,200 @@
+{
+ "days": 30,
+ "totals": {
+  "calls": 1842,
+  "cost_usd": 23.64,
+  "input_tokens": 3120000,
+  "output_tokens": 410000,
+  "cache_read_tokens": 1980000,
+  "conversations": 416
+ },
+ "by_day": [
+  {
+   "day": "2026-12-01",
+   "calls": 43,
+   "cost_usd": 0.45
+  },
+  {
+   "day": "2026-12-02",
+   "calls": 46,
+   "cost_usd": 0.5
+  },
+  {
+   "day": "2026-12-03",
+   "calls": 49,
+   "cost_usd": 0.85
+  },
+  {
+   "day": "2026-12-04",
+   "calls": 52,
+   "cost_usd": 0.6
+  },
+  {
+   "day": "2026-12-05",
+   "calls": 55,
+   "cost_usd": 0.65
+  },
+  {
+   "day": "2026-12-06",
+   "calls": 58,
+   "cost_usd": 1.0
+  },
+  {
+   "day": "2026-12-07",
+   "calls": 61,
+   "cost_usd": 0.75
+  },
+  {
+   "day": "2026-12-08",
+   "calls": 64,
+   "cost_usd": 0.8
+  },
+  {
+   "day": "2026-12-09",
+   "calls": 67,
+   "cost_usd": 1.15
+  },
+  {
+   "day": "2026-12-10",
+   "calls": 70,
+   "cost_usd": 0.9
+  },
+  {
+   "day": "2026-12-11",
+   "calls": 73,
+   "cost_usd": 0.95
+  },
+  {
+   "day": "2026-12-12",
+   "calls": 76,
+   "cost_usd": 1.3
+  },
+  {
+   "day": "2026-12-13",
+   "calls": 79,
+   "cost_usd": 1.05
+  },
+  {
+   "day": "2026-12-14",
+   "calls": 82,
+   "cost_usd": 1.1
+  }
+ ],
+ "by_user": [
+  {
+   "name": "Vikram Joshi",
+   "role": "telecaller",
+   "calls": 612,
+   "cost_usd": 7.1
+  },
+  {
+   "name": "Neha Deshpande",
+   "role": "closing_manager",
+   "calls": 488,
+   "cost_usd": 6.4
+  },
+  {
+   "name": "Asha Patil",
+   "role": "sourcing_manager",
+   "calls": 301,
+   "cost_usd": 4.2
+  },
+  {
+   "name": "Priya Nair",
+   "role": "admin",
+   "calls": 190,
+   "cost_usd": 3.1
+  }
+ ],
+ "by_purpose": [
+  {
+   "purpose": "converse",
+   "calls": 1210,
+   "cost_usd": 15.2
+  },
+  {
+   "purpose": "voice_stt",
+   "calls": 402,
+   "cost_usd": 4.9
+  },
+  {
+   "purpose": "cmd:1",
+   "calls": 230,
+   "cost_usd": 3.54
+  }
+ ],
+ "by_model": [
+  {
+   "model": "claude-sonnet-4-5",
+   "provider": "claude",
+   "calls": 1320,
+   "cost_usd": 18.1
+  },
+  {
+   "model": "gemini-2.5-flash",
+   "provider": "gemini",
+   "calls": 522,
+   "cost_usd": 5.54
+  }
+ ],
+ "tools": [
+  {
+   "tool": "search_leads",
+   "calls": 612,
+   "proposed": 0,
+   "done": 612,
+   "failed": 3,
+   "denied": 0,
+   "avg_ms": 84
+  },
+  {
+   "tool": "get_followups",
+   "calls": 430,
+   "proposed": 0,
+   "done": 430,
+   "failed": 0,
+   "denied": 0,
+   "avg_ms": 61
+  },
+  {
+   "tool": "add_note",
+   "calls": 58,
+   "proposed": 58,
+   "done": 51,
+   "failed": 1,
+   "denied": 6,
+   "avg_ms": 140
+  }
+ ],
+ "actions": {
+  "proposed": 74,
+  "done": 61,
+  "failed": 2,
+  "cancelled": 4,
+  "expired": 3,
+  "stale": 0,
+  "superseded": 1,
+  "rejected": 3,
+  "pending": 0,
+  "awaiting_approval": 1,
+  "running": 0
+ },
+ "recent_tool_calls": [
+  {
+   "tool": "search_leads",
+   "status": "done",
+   "args": "{\"stage\":\"Site Visit Scheduled\"}",
+   "user_name": "Neha Deshpande",
+   "created_at": "2026-12-14 06:05:00",
+   "error": null
+  },
+  {
+   "tool": "add_note",
+   "status": "failed",
+   "args": "{\"lead_id\":3}",
+   "user_name": "Vikram Joshi",
+   "created_at": "2026-12-14 05:40:00",
+   "error": "This lead belongs to another team."
+  }
+ ]
+}

@@ -1,0 +1,675 @@
+{
+ "settings": {
+  "sla_minutes": 15,
+  "hold_hours": 24,
+  "discount_limit_percent": 2,
+  "business_hours": {
+   "start": 10,
+   "end": 19
+  },
+  "mask_phone_roles": [
+   "telecaller"
+  ],
+  "record_calls": true,
+  "recording_retention_days": 365,
+  "payment_plan": [
+   {
+    "label": "Booking amount",
+    "percent": 10
+   },
+   {
+    "label": "On agreement",
+    "percent": 20
+   },
+   {
+    "label": "Plinth",
+    "percent": 15
+   },
+   {
+    "label": "Slabs (5 stages)",
+    "percent": 40
+   },
+   {
+    "label": "Possession",
+    "percent": 15
+   }
+  ],
+  "routing_mode": "round_robin",
+  "inactive_alert_days": 3,
+  "auto_reassign_days": 0,
+  "drip_wait_days": 3,
+  "wa_daily_limit": 1000,
+  "wa_cost_per_message": 0.88,
+  "report_schedule": {
+   "daily": true,
+   "weekly": true,
+   "hour": 8,
+   "email": true,
+   "whatsapp": true
+  },
+  "custom_stages": [
+   "Loan Processing"
+  ],
+  "enforce_call_updates": true,
+  "alert_rules": {
+   "reminder_minutes": 15,
+   "overdue_repeat_minutes": 60,
+   "overdue_max_alerts": 3,
+   "escalate_after_minutes": 120,
+   "quiet_enabled": true,
+   "quiet_start": 21,
+   "quiet_end": 8,
+   "morning_summary": true,
+   "summary_hour": 9,
+   "whatsapp_new_lead": true,
+   "whatsapp_followup": true,
+   "whatsapp_overdue": true,
+   "spoken_enabled": false,
+   "spoken_roles": [],
+   "spoken_blocked_users": [],
+   "spoken_min_priority": "normal",
+   "spoken_respect_duty": true
+  }
+ },
+ "automations": [
+  {
+   "key": "after_hours",
+   "name": "After-hours reply",
+   "description": "Acknowledges new chats and messages outside business hours.",
+   "enabled": 0,
+   "template_id": null,
+   "template_name": null,
+   "template_status": null
+  },
+  {
+   "key": "follow_up",
+   "name": "Follow-up drip",
+   "description": "Up to two nudges to leads who stopped responding. Needs marketing consent and a MahaRERA number.",
+   "enabled": 0,
+   "template_id": null,
+   "template_name": null,
+   "template_status": null
+  },
+  {
+   "key": "welcome",
+   "name": "Instant welcome",
+   "description": "Sent the moment a new lead arrives and has opted in.",
+   "enabled": 1,
+   "template_id": 1,
+   "template_name": "welcome_enquiry",
+   "template_status": "approved"
+  },
+  {
+   "key": "payment_reminder",
+   "name": "Payment reminder",
+   "description": "Sent 3 days before a booking milestone is due.",
+   "enabled": 1,
+   "template_id": 5,
+   "template_name": "payment_reminder",
+   "template_status": "approved"
+  },
+  {
+   "key": "post_visit",
+   "name": "Post-visit feedback",
+   "description": "Thanks the customer and asks for feedback after a completed site visit.",
+   "enabled": 1,
+   "template_id": 7,
+   "template_name": "post_visit_feedback",
+   "template_status": "approved"
+  },
+  {
+   "key": "visit_confirm",
+   "name": "Site visit confirmation",
+   "description": "Sends the time and check-in code when a visit is booked.",
+   "enabled": 1,
+   "template_id": 2,
+   "template_name": "visit_confirmation",
+   "template_status": "approved"
+  },
+  {
+   "key": "visit_reminder",
+   "name": "Site visit reminder",
+   "description": "Sent up to 24 hours before a scheduled visit.",
+   "enabled": 1,
+   "template_id": 3,
+   "template_name": "visit_reminder",
+   "template_status": "approved"
+  },
+  {
+   "key": "chatbot",
+   "name": "WhatsApp chatbot",
+   "description": "Greets new WhatsApp contacts, collects project, size, timeline and budget, then hands over to your team.",
+   "enabled": 0,
+   "template_id": null,
+   "template_name": null,
+   "template_status": null
+  }
+ ],
+ "integrations": [
+  {
+   "key": "whatsapp",
+   "name": "WhatsApp Cloud API",
+   "connected": false,
+   "detail": "Messages stay simulated until this is connected",
+   "address": "",
+   "address_label": "Address",
+   "fields": [
+    {
+     "key": "wa_token",
+     "label": "Access token",
+     "secret": true,
+     "generate": false,
+     "hint": "A permanent System User token. Numbers with no token of their own use this one.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    },
+    {
+     "key": "wa_phone_id",
+     "label": "Phone number ID",
+     "secret": false,
+     "generate": false,
+     "value": ""
+    },
+    {
+     "key": "wa_business_id",
+     "label": "WhatsApp Business account ID",
+     "secret": false,
+     "generate": false,
+     "value": ""
+    },
+    {
+     "key": "wa_display",
+     "label": "Your WhatsApp number",
+     "secret": false,
+     "generate": false,
+     "hint": "With country code. Used for hoarding QR codes.",
+     "placeholder": "919876543210",
+     "value": ""
+    },
+    {
+     "key": "meta_app_id",
+     "label": "Meta app ID",
+     "secret": false,
+     "generate": false,
+     "hint": "Needed to submit templates with an image, document or video.",
+     "value": ""
+    },
+    {
+     "key": "meta_version",
+     "label": "Meta API version",
+     "secret": false,
+     "generate": false,
+     "value": "v21.0"
+    }
+   ]
+  },
+  {
+   "key": "webhook",
+   "name": "WhatsApp replies webhook",
+   "connected": false,
+   "detail": "https://crm.archstone.in/webhooks/whatsapp",
+   "address": "https://crm.archstone.in/webhooks/whatsapp",
+   "address_label": "Address",
+   "fields": [
+    {
+     "key": "wa_verify",
+     "label": "Verify token",
+     "secret": true,
+     "generate": true,
+     "hint": "Enter the same token in Meta when you add the webhook address.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    },
+    {
+     "key": "meta_secret",
+     "label": "Meta app secret",
+     "secret": true,
+     "generate": false,
+     "hint": "Used to confirm that replies and leads really came from Meta.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    }
+   ]
+  },
+  {
+   "key": "website",
+   "name": "Website enquiry form",
+   "connected": false,
+   "detail": "https://crm.archstone.in/webhooks/website",
+   "address": "https://crm.archstone.in/webhooks/website",
+   "address_label": "Address",
+   "fields": [
+    {
+     "key": "website_key",
+     "label": "Website API key",
+     "secret": true,
+     "generate": true,
+     "hint": "Your website sends this in the X-Api-Key header, from its server.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    }
+   ]
+  },
+  {
+   "key": "meta",
+   "name": "Meta Lead Ads",
+   "connected": false,
+   "detail": "https://crm.archstone.in/webhooks/meta-leads",
+   "address": "https://crm.archstone.in/webhooks/meta-leads",
+   "address_label": "Address",
+   "fields": [
+    {
+     "key": "meta_page_token",
+     "label": "Page access token",
+     "secret": true,
+     "generate": false,
+     "hint": "Only for a page not added in Lead Routing. Pages added there have their own token.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    },
+    {
+     "key": "meta_secret",
+     "label": "Meta app secret",
+     "secret": true,
+     "generate": false,
+     "hint": "Used to confirm that replies and leads really came from Meta.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    }
+   ]
+  },
+  {
+   "key": "portal",
+   "name": "Property portals",
+   "connected": false,
+   "detail": "https://crm.archstone.in/webhooks/portal/99acres",
+   "address": "https://crm.archstone.in/webhooks/portal/99acres",
+   "address_label": "Address",
+   "fields": [
+    {
+     "key": "portal_key",
+     "label": "Portal API key",
+     "secret": true,
+     "generate": true,
+     "hint": "Portals send this in the X-Api-Key header. The address can end in 99acres, magicbricks or housing.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    }
+   ]
+  },
+  {
+   "key": "telephony",
+   "name": "Exotel click-to-call",
+   "connected": false,
+   "detail": "Calls stay simulated until this is connected",
+   "address": "",
+   "address_label": "Address",
+   "fields": [
+    {
+     "key": "exotel_sid",
+     "label": "Account SID",
+     "secret": false,
+     "generate": false,
+     "value": ""
+    },
+    {
+     "key": "exotel_key",
+     "label": "API key",
+     "secret": true,
+     "generate": false,
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    },
+    {
+     "key": "exotel_token",
+     "label": "API token",
+     "secret": true,
+     "generate": false,
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    },
+    {
+     "key": "exotel_host",
+     "label": "API server",
+     "secret": false,
+     "generate": false,
+     "value": "api.exotel.com"
+    },
+    {
+     "key": "exotel_caller",
+     "label": "Office number (caller ID)",
+     "secret": false,
+     "generate": false,
+     "value": ""
+    },
+    {
+     "key": "exotel_webhook",
+     "label": "Call update token",
+     "secret": true,
+     "generate": true,
+     "hint": "Part of the private address Exotel uses to report finished calls.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    }
+   ]
+  },
+  {
+   "key": "google",
+   "name": "Google Calendar, Contacts and Drive",
+   "connected": false,
+   "detail": "Redirect URL: https://crm.archstone.in/api/google/callback",
+   "address": "https://crm.archstone.in/api/google/callback",
+   "address_label": "Redirect URL",
+   "fields": [
+    {
+     "key": "google_id",
+     "label": "Client ID",
+     "secret": false,
+     "generate": false,
+     "value": ""
+    },
+    {
+     "key": "google_secret",
+     "label": "Client secret",
+     "secret": true,
+     "generate": false,
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    }
+   ]
+  },
+  {
+   "key": "gemini",
+   "name": "Gemini AI",
+   "connected": false,
+   "detail": "Add a key to turn on AI drafts",
+   "address": "",
+   "address_label": "Address",
+   "fields": [
+    {
+     "key": "gemini_key",
+     "label": "API key",
+     "secret": true,
+     "generate": false,
+     "hint": "From Google AI Studio.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    },
+    {
+     "key": "gemini_model",
+     "label": "Model",
+     "secret": false,
+     "generate": false,
+     "hint": "Leave empty to use gemini-3.8-flash.",
+     "value": "gemini-3.8-flash"
+    }
+   ]
+  },
+  {
+   "key": "claude",
+   "name": "Claude AI",
+   "connected": false,
+   "detail": "Optional second brain for the AI marketing team",
+   "address": "",
+   "address_label": "Address",
+   "fields": [
+    {
+     "key": "claude_key",
+     "label": "API key",
+     "secret": true,
+     "generate": false,
+     "hint": "From console.anthropic.com. Choose which AI to use at the top of this page.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    },
+    {
+     "key": "claude_model",
+     "label": "Model",
+     "secret": false,
+     "generate": false,
+     "hint": "Leave empty to use claude-opus-5-5.",
+     "value": "claude-opus-5-5"
+    }
+   ]
+  },
+  {
+   "key": "meta_ads",
+   "name": "Meta Ads Manager",
+   "connected": false,
+   "detail": "Campaigns and results stay simulated until this is connected",
+   "address": "",
+   "address_label": "Address",
+   "fields": [
+    {
+     "key": "ads_token",
+     "label": "System User access token",
+     "secret": true,
+     "generate": false,
+     "hint": "From Meta Business Settings, System Users. It needs ads_read and ads_management on your ad account.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    },
+    {
+     "key": "ads_account",
+     "label": "Ad account ID",
+     "secret": false,
+     "generate": false,
+     "hint": "The number after act_ in Ads Manager.",
+     "value": ""
+    },
+    {
+     "key": "ads_page",
+     "label": "Facebook Page ID",
+     "secret": false,
+     "generate": false,
+     "hint": "The page your ads run from.",
+     "value": ""
+    },
+    {
+     "key": "ads_instagram",
+     "label": "Instagram account ID",
+     "secret": false,
+     "generate": false,
+     "hint": "Optional. Needed for ads that show your Instagram handle.",
+     "value": ""
+    }
+   ]
+  },
+  {
+   "key": "automation",
+   "name": "n8n automation",
+   "connected": false,
+   "detail": "https://crm.archstone.in/webhooks/automation/marketing",
+   "address": "https://crm.archstone.in/webhooks/automation/marketing",
+   "address_label": "Address",
+   "fields": [
+    {
+     "key": "automation_key",
+     "label": "Automation key",
+     "secret": true,
+     "generate": true,
+     "hint": "n8n sends this in the X-Api-Key header.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    },
+    {
+     "key": "automation_events",
+     "label": "n8n events address",
+     "secret": false,
+     "generate": false,
+     "hint": "Optional. The CRM posts marketing reports and approval requests here.",
+     "value": ""
+    }
+   ]
+  },
+  {
+   "key": "email",
+   "name": "Email (SMTP)",
+   "connected": false,
+   "detail": "Add mail settings to send reports and alerts",
+   "address": "",
+   "address_label": "Address",
+   "fields": [
+    {
+     "key": "smtp_host",
+     "label": "Mail server",
+     "secret": false,
+     "generate": false,
+     "placeholder": "smtp.gmail.com",
+     "value": ""
+    },
+    {
+     "key": "smtp_port",
+     "label": "Port",
+     "secret": false,
+     "generate": false,
+     "value": "587"
+    },
+    {
+     "key": "smtp_user",
+     "label": "Username",
+     "secret": false,
+     "generate": false,
+     "value": ""
+    },
+    {
+     "key": "smtp_pass",
+     "label": "Password",
+     "secret": true,
+     "generate": false,
+     "hint": "For Gmail, use an app password.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    },
+    {
+     "key": "smtp_from",
+     "label": "Send from",
+     "secret": false,
+     "generate": false,
+     "placeholder": "Archstone <crm@yourcompany.com>",
+     "value": ""
+    }
+   ]
+  },
+  {
+   "key": "google_ads",
+   "name": "Google Ads lead forms",
+   "connected": false,
+   "detail": "https://crm.archstone.in/webhooks/google-ads",
+   "address": "https://crm.archstone.in/webhooks/google-ads",
+   "address_label": "Address",
+   "fields": [
+    {
+     "key": "google_ads_key",
+     "label": "Webhook key",
+     "secret": true,
+     "generate": true,
+     "hint": "Enter the same key in your Google Ads lead form.",
+     "is_set": false,
+     "removable": false,
+     "on_server": false
+    }
+   ]
+  }
+ ],
+ "firebase": {
+  "connected": false,
+  "project": "",
+  "phones": [
+   {
+    "name": "Priya Nair",
+    "phones": 0,
+    "web_apps": 0
+   },
+   {
+    "name": "Neha Deshpande",
+    "phones": 0,
+    "web_apps": 0
+   },
+   {
+    "name": "Arjun Mehta",
+    "phones": 0,
+    "web_apps": 0
+   },
+   {
+    "name": "Kavita Iyer",
+    "phones": 0,
+    "web_apps": 0
+   },
+   {
+    "name": "Rohan Kulkarni",
+    "phones": 0,
+    "web_apps": 0
+   },
+   {
+    "name": "Asha Patil",
+    "phones": 0,
+    "web_apps": 0
+   },
+   {
+    "name": "Vikram Joshi",
+    "phones": 0,
+    "web_apps": 0
+   },
+   {
+    "name": "Rahul Pawar",
+    "phones": 0,
+    "web_apps": 0
+   }
+  ],
+  "last": null,
+  "quiet": {
+   "now": true,
+   "start": 21,
+   "end": 8
+  },
+  "app_connected": false,
+  "app_project": ""
+ },
+ "wa_quality": null,
+ "backup_last": "14 Dec 2026, 2:00 am",
+ "backup_download_last": "",
+ "is_admin": true,
+ "report_runs": [
+  {
+   "id": 3,
+   "user_name": "Priya Nair",
+   "period": "daily",
+   "channel": "email",
+   "status": "sent",
+   "created_at": "2026-12-14 02:30:00"
+  },
+  {
+   "id": 2,
+   "user_name": "Priya Nair",
+   "period": "daily",
+   "channel": "whatsapp",
+   "status": "sent",
+   "created_at": "2026-12-14 02:30:00"
+  },
+  {
+   "id": 1,
+   "user_name": "Rohan Kulkarni",
+   "period": "weekly",
+   "channel": "email",
+   "status": "failed",
+   "created_at": "2026-12-08 02:30:00"
+  }
+ ]
+}

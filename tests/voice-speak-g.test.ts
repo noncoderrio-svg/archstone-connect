@@ -199,7 +199,7 @@ test('a device that lists no voices and stays silent holds up only the first ans
 });
 
 test('the app reads aloud for the CRM only, stops when left, and still never records', () => {
-  const java = readFileSync('mobile/android/app/src/main/java/com/archstone/connect/MainActivity.java', 'utf8');
+  const java = readFileSync('mobile/android/app/src/main/java/com/archstone/connect/MainActivity.java', 'utf8').replace(/\r\n/g, '\n');
   const at = java.indexOf('public void ttsSpeak(');
   assert.ok(at > 0);
   assert.match(java.slice(at, at + 300), /if \(!onCrmPage\(\)/);

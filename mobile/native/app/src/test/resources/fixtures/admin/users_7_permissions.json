@@ -1,0 +1,14 @@
+{
+ "data_scope": "",
+ "effective": [
+  "lead.create",
+  "whatsapp.send",
+  "campaign.create",
+  "call.office",
+  "ai.use",
+  "bulletin.view",
+  "unit.hold",
+  "kyc.view"
+ ],
+ "overrides": []
+}

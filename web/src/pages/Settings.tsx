@@ -1179,6 +1179,8 @@ function CallSyncSettings({ onSaved }: { onSaved: () => void }) {
       daily_call_target: Number(f.daily_call_target ?? 50),
       daily_talk_minutes_target: Number(f.daily_talk_minutes_target ?? 120),
       retention_days: Number(f.retention_days), offline_minutes: Number(f.offline_minutes),
+      // Only an admin may turn "Call recording upload"; for anyone else it is left out, so the server keeps it as it is.
+      ...(data.can_switch_recordings ? { recordings_enabled: f.recordings_enabled !== false } : {}),
     };
     const done = await run(() => api.put('/call-settings', body), 'Call settings saved');
     setConfirming(null);
@@ -1188,6 +1190,7 @@ function CallSyncSettings({ onSaved }: { onSaved: () => void }) {
     const lines: string[] = [];
     const days = Number(f.retention_days);
     if (f.scope === 'all' && data.policy.scope !== 'all') lines.push('Every call on the company phones will be listed in the CRM, and its recording uploaded when the phone makes one. This includes calls that were not started from the CRM. Employees see a notice about this in the phone app.');
+    if (data.can_switch_recordings && f.recordings_enabled === false && data.policy.recordings_enabled !== false) lines.push('Call recordings will no longer be uploaded from the company phones. Calls are still synced and listed. Recordings already in the CRM are kept.');
     if (days > 0 && (data.retention_days === 0 || days < data.retention_days)) lines.push(`Recordings older than ${days} ${days === 1 ? 'day' : 'days'} will be deleted in the next nightly clean-up. Deleted recordings cannot be brought back.`);
     if (lines.length) setConfirming(lines); else void save();
   };
@@ -1211,6 +1214,20 @@ function CallSyncSettings({ onSaved }: { onSaved: () => void }) {
             <p className="mt-0.5 text-ink">{data.notice}</p>
           </div>
           <p className="text-xs text-muted">Call sync never records calls itself and never uses the microphone. It never deletes anything from the phone. The phone's own dialer makes the recording.</p>
+        </section>
+
+        <section className="space-y-2">
+          <h2 className="text-[15px] font-semibold">Call recording upload</h2>
+          <label className="flex items-start gap-2 text-sm">
+            <input type="checkbox" className="mt-1 accent-[var(--brand)]" disabled={!data.can_switch_recordings}
+              checked={f.recordings_enabled !== false} onChange={(e) => setF({ ...f, recordings_enabled: e.target.checked })} />
+            <span>
+              <span className="font-medium text-ink">Upload call recordings from company phones</span>
+              <span className="block text-xs text-muted">When off, calls still sync and are listed, but recording files stay on the phones. Employees see "Recording upload is off (admin)" in the app.</span>
+            </span>
+          </label>
+          {!data.can_switch_recordings && <p className="text-xs text-muted">Only an admin can switch this on or off.</p>}
+          <p className="text-xs text-muted">Call sync is for employees only. Admins are never synced or recorded, and their phones cannot sign in to call sync.</p>
         </section>
 
         <section className="space-y-3">

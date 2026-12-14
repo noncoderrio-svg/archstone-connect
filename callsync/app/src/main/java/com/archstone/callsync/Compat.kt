@@ -188,6 +188,7 @@ object Compat {
             .put("notes", test.notes.take(2000))
         test.detectionDelaySeconds?.let { body.put("detection_delay_seconds", it.coerceIn(0, 86400)) }
         test.testSha256?.takeIf { it.length == 64 }?.let { body.put("test_sha256", it) }
+        info.folders()?.let { body.put("folders", it) }
         return body
     }
 

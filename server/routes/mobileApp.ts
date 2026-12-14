@@ -13,6 +13,7 @@ import { config } from '../config.ts';
 import { getSetting, nowIso, setSetting } from '../db.ts';
 import { audit } from '../services/core.ts';
 import { dataDir } from '../services/secrets.ts';
+import { ADMIN_NOT_TRACKED, callSyncExempt } from '../services/phoneCalls.ts';
 import { featureOn } from '../services/workplace.ts';
 import { PAIR_MINUTES, issuePairCode } from './callSync.ts';
 
@@ -55,6 +56,7 @@ export function publicAppInfo() {
  */
 mobileApp.post('/mobile-app/call-sync-code', (req, res) => {
   if (!featureOn('calls')) throw new HttpError(403, 'Call sync is switched off in Settings, Features.');
+  if (callSyncExempt(req.user.role)) throw new HttpError(403, ADMIN_NOT_TRACKED);
   const code = issuePairCode(req.user.id);
   audit(req, 'callsync.pair_code', 'user', req.user.id, '');
   res.json({ code, server: config.appUrl, minutes: PAIR_MINUTES });

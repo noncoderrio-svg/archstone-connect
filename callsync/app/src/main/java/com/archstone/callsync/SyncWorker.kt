@@ -131,18 +131,33 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 notes.append("Calls: the Call logs permission is not allowed, so no calls can be sent.\n")
             }
 
-            // 3. Recordings the phone's own dialer saved, that this app is allowed to read.
-            val files = finder.recordings(windowStart, store.folderUri)
+            // 3. Recordings the phone's own dialer saved, that this app is allowed to read: the audio library, every chosen folder,
+            // and the folder the search found (chosen folders always win over it). See RecordingSetup.
+            val setup = RecordingSetup(context)
+            val plan = setup.plan()
+            val files = finder.recordings(windowStart, plan.pickerFolders, plan.libraryFolders)
             var added = 0; var unpaired = 0; var stillSaving = 0; var policySkipped = 0
             if (privateFiltered > 0) notes.append("Private SIM or private number calls kept on the phone: $privateFiltered.\n")
+            // Pair files with calls all at once, best pairs first: one file per call, never one file for two calls.
+            // Files already in the queue keep their calls: those calls get no second file.
+            // ALL answered calls take part, private ones included: a recording made during a private-SIM or
+            // private-number call must pair with that call (and then stay on the phone below), never fall to a
+            // neighbouring customer call on time alone.
+            val paired: Map<String, CallEntry> = if (finder.canReadCalls()) {
+                val facts = files.filter { it.size > 0 && !queue.known(it.key) }.map { FileFacts(it.key, it.name, it.modifiedMs, it.durationMs, it.folder) }
+                val taken = rawRead.calls.filter { it.answered && queue.hasCall(it.startMs) }.map { it.startMs }.toSet()
+                RecordingMatcher.match(facts, rawRead.calls, taken).matches.associate { it.file.id to it.call }
+            } else emptyMap()
             for (rec in files) {
                 if (queue.known(rec.key)) continue
                 if (rec.size <= 0 || rec.modifiedMs > now - 15_000) { stillSaving++; continue }
+                if (!policy.recordingsEnabled) { policySkipped++; continue }
                 val fileDigits = Finder.digitsOf(rec.name)
                 if (store.isPrivate(fileDigits)) { policySkipped++; continue }
-                val call = if (finder.canReadCalls()) Finder.matchCall(rec, read.calls) else null
+                val call = paired[rec.key]
                 if (finder.canReadCalls() && call == null) { unpaired++; continue } // not a call recording, or its call is not in the list yet
-                if (call != null && (!policy.allowsRecording(call.type) || !store.allowsSim(call.simId) || store.isPrivate(call.number))) {
+                // A private call's file (personal SIM, or a number marked private on this phone) is never queued.
+                if (call != null && (!policy.allowsRecording(call.type) || !RecordingPrivacy.allowed(call, store::allowsSim, store::isPrivate))) {
                     policySkipped++
                     continue
                 }
@@ -151,14 +166,21 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
                 queue.addFound(full, Finder.startOf(full), call)
                 added++
             }
+            if (!policy.recordingsEnabled) notes.append("Recording upload is off (admin). Calls still sync.\n")
             val usable = files.filter { queue.known(it.key) }
             val newest = usable.maxByOrNull { it.modifiedMs }
             store.recordingSource = newest?.source ?: "none"
             store.recordingFolder = newest?.folder ?: ""
             store.recordingsSeen = usable.size
             store.answeredSeen = read.calls.count { it.answered }
+            files.maxOfOrNull { it.modifiedMs }?.let { if (it > store.newestRecordingMs) store.newestRecordingMs = it }
+            // Once a day, and after a phone or app update: is the recordings folder still there, and still getting new files?
+            try {
+                val health = setup.dailyCheckIfDue(read.calls, files)
+                if (health.state == FolderState.STALE || health.state == FolderState.MISSING) notes.append("${health.message}\n")
+            } catch (e: Exception) { /* the check must never stop a sync */ }
             when {
-                !finder.canReadAudio() && !finder.canReadFolder(store.folderUri) ->
+                !finder.canReadAudio() && !finder.canReadAnyFolder(store.manualFolders) ->
                     notes.append("Recordings: not allowed. Allow Music and audio, or choose the recordings folder.\n")
                 else -> {
                     notes.append("Recording files that belong to a call: ${usable.size}. New this time: $added.\n")
@@ -198,7 +220,7 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             // Not on a phone the set-up test already showed has no readable recordings: there is nothing to wait for.
             val last = read.calls.lastOrNull { it.answered }
             val hopeless = usable.isEmpty() && (store.compatStatus == "partial" || store.compatStatus == "not_compatible")
-            if (last != null && !hopeless && now - last.endMs < 10 * 60_000 && !queue.hasCall(last.startMs) && (finder.canReadAudio() || finder.canReadFolder(store.folderUri))) {
+            if (last != null && !hopeless && now - last.endMs < 10 * 60_000 && !queue.hasCall(last.startMs) && (finder.canReadAudio() || finder.canReadAnyFolder(store.manualFolders))) {
                 if (store.followUpCallMs != last.startMs) { store.followUpCallMs = last.startMs; store.followUpCount = 0 }
                 if (store.followUpCount < 3) {
                     store.followUpCount = store.followUpCount + 1

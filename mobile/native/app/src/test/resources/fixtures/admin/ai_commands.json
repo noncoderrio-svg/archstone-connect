@@ -1,0 +1,423 @@
+{
+ "commands": [
+  {
+   "id": 1,
+   "name": "Good morning CRM",
+   "status": "draft",
+   "version": 1,
+   "published_version": null,
+   "tested_version": null,
+   "draft": {
+    "name": "Good morning CRM",
+    "triggers": [
+     "good morning crm"
+    ],
+    "description": "Overdue follow-ups, hot leads and today's visits, read aloud.",
+    "instructions": "",
+    "roles": [
+     "telecaller",
+     "closing_manager"
+    ],
+    "steps": [
+     {
+      "kind": "lookup",
+      "tool": "get_followups",
+      "args": {
+       "view": "overdue"
+      },
+      "label": "Overdue follow-ups"
+     },
+     {
+      "kind": "lookup",
+      "tool": "get_hot_leads",
+      "args": {},
+      "label": "Hot leads"
+     },
+     {
+      "kind": "ai",
+      "instructions": "Give a short plan for the morning: who to call first and why.",
+      "tools": []
+     }
+    ],
+    "output": "spoken",
+    "approval": "employee",
+    "model": "main",
+    "max_tool_calls": 5,
+    "max_changes": 0,
+    "max_minutes": 5
+   },
+   "published": null,
+   "updated_at": "2026-12-14 01:30:11",
+   "over_limit": false
+  },
+  {
+   "id": 2,
+   "name": "Weekly team review",
+   "status": "live",
+   "version": 1,
+   "published_version": 1,
+   "tested_version": 1,
+   "draft": {
+    "name": "Weekly team review",
+    "triggers": [
+     "team review"
+    ],
+    "description": "Calls, visits and bookings per person this week.",
+    "instructions": "",
+    "roles": [
+     "admin",
+     "site_head"
+    ],
+    "steps": [
+     {
+      "kind": "ai",
+      "instructions": "Compare each person's calls, visits and bookings this week and name who needs help.",
+      "tools": [
+       "search_leads"
+      ]
+     }
+    ],
+    "output": "report",
+    "approval": "employee",
+    "model": "main",
+    "max_tool_calls": 6,
+    "max_changes": 0,
+    "max_minutes": 5
+   },
+   "published": {
+    "name": "Weekly team review",
+    "triggers": [
+     "team review"
+    ],
+    "description": "Calls, visits and bookings per person this week.",
+    "instructions": "",
+    "roles": [
+     "admin",
+     "site_head"
+    ],
+    "steps": [
+     {
+      "kind": "ai",
+      "instructions": "Compare each person's calls, visits and bookings this week and name who needs help.",
+      "tools": [
+       "search_leads"
+      ]
+     }
+    ],
+    "output": "report",
+    "approval": "employee",
+    "model": "main",
+    "max_tool_calls": 6,
+    "max_changes": 0,
+    "max_minutes": 5
+   },
+   "updated_at": "2026-12-14 01:30:11",
+   "over_limit": false
+  }
+ ],
+ "tools": [
+  {
+   "name": "search_leads",
+   "label": "Search leads",
+   "description": "Find leads the user may see. Filters are optional and combine. Returns a total and up to `limit` leads (id, name, stage, temperature, score, source, project, owner, next follow-up). No phone numbers.",
+   "kind": "read",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "get_lead_details",
+   "label": "Lead details",
+   "description": "One lead the user may see: stage, temperature, budget, project, owner, open follow-ups, site visits and whether it is protected from reassignment. No phone numbers.",
+   "kind": "read",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "get_lead_history",
+   "label": "Lead history",
+   "description": "Recent activity on one lead the user may see (calls, notes, stage changes, messages), newest first.",
+   "kind": "read",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "get_hot_leads",
+   "label": "Hot leads",
+   "description": "Open Hot leads the user may see, highest score first, with owner and next follow-up.",
+   "kind": "read",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "get_followups",
+   "label": "Follow-ups",
+   "description": "Open follow-up tasks: overdue, due today, or upcoming. Managers see their team; others see their own. Returns counts for all three and the list for the chosen view.",
+   "kind": "read",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "get_site_visits",
+   "label": "Site visits",
+   "description": "Site visits on leads the user may see, between two India dates (default: today). Returns a count by status and the visits.",
+   "kind": "read",
+   "permission": null,
+   "feature": "visits",
+   "fixed_roles": null
+  },
+  {
+   "name": "get_bookings",
+   "label": "Bookings",
+   "description": "Recent bookings on leads the user may see: buyer, flat, project, amount in lakhs, status, money collected. Optional from/to: India dates the booking was made (inclusive).",
+   "kind": "read",
+   "permission": null,
+   "feature": "bookings",
+   "fixed_roles": [
+    "admin",
+    "site_head",
+    "sourcing_manager",
+    "closing_manager",
+    "payment_followup"
+   ]
+  },
+  {
+   "name": "list_projects",
+   "label": "Projects and inventory",
+   "description": "Projects with their id, location, type, configurations, starting price in lakhs, RERA number and flat counts by status (Available, Held, Booked, Sold). Use the id in other tools.",
+   "kind": "read",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "list_call_lists",
+   "label": "Calling lists",
+   "description": "Calling lists (CP and old-database campaigns) with how many numbers are waiting, untouched and interested, counted on leads the user may see.",
+   "kind": "read",
+   "permission": null,
+   "feature": "dialer",
+   "fixed_roles": null
+  },
+  {
+   "name": "report_summary",
+   "label": "Report summary",
+   "description": "The sales report for the last N days, limited to what the user may see: totals, leads by stage, and the top 10 by source, project and person. Same numbers as the Reports page.",
+   "kind": "read",
+   "permission": "reports.view",
+   "feature": "reports",
+   "fixed_roles": null
+  },
+  {
+   "name": "get_team_performance",
+   "label": "Team performance",
+   "description": "Calls, follow-ups done on time, site visits and bookings per person, for people the user may see (their team; just themselves for non-managers). Default: last 30 days.",
+   "kind": "read",
+   "permission": null,
+   "feature": "performance",
+   "fixed_roles": null
+  },
+  {
+   "name": "get_my_targets",
+   "label": "My targets",
+   "description": "The user's own monthly targets and progress.",
+   "kind": "read",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "list_staff",
+   "label": "Staff list",
+   "description": "Active staff the user works with: themselves, their managers and their team (an admin sees everyone). Optional role and part of a name. Returns id, name, role and how they relate to the user. No phone numbers or emails.",
+   "kind": "read",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "crm_daily_update",
+   "label": "CRM daily update",
+   "description": "The CRM update for one India day or a period (default: today): new leads by source, calls made, connected calls, talk time, site visits scheduled and done, bookings and their value, overdue follow-ups, leads not called within 1 hour, and a per-person summary. People with the reports permission see their team; everyone else sees only their own work. Phone numbers are masked.",
+   "kind": "read",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "campaign_results",
+   "label": "Campaign results",
+   "description": "CRM results of the leads that came in during an India date period (default last 30 days), grouped by source and the exact campaign / ad set / ad names stored on the leads (choose `level`): leads, contacted, qualified, site visits, bookings and value, average minutes to first call. Includes stored Meta campaign ids where known, to match with the Meta Ads connector by name or id.",
+   "kind": "read",
+   "permission": "reports.view",
+   "feature": "reports",
+   "fixed_roles": null
+  },
+  {
+   "name": "campaign_cost",
+   "label": "Campaign cost",
+   "description": "Cost per lead, per qualified lead, per site visit and per booking, by source and by campaign, for an India date period (default last 30 days), using only the ad spend the CRM has stored (typed-in spend, and synced Meta insights). Says plainly where spend is missing so the Meta Ads or Google Ads connector figures can be used instead. Spend is visible to admins only.",
+   "kind": "read",
+   "permission": "reports.view",
+   "feature": "reports",
+   "fixed_roles": null
+  },
+  {
+   "name": "funnel",
+   "label": "Sales funnel",
+   "description": "The stage funnel of leads that came in during an India date period (default last 30 days): how many reached contacted, qualified, site visit scheduled, site visit done and booked, % of leads and step-to-step conversion, plus lost / unqualified, overall and split by source, project, owner or campaign.",
+   "kind": "read",
+   "permission": "reports.view",
+   "feature": "reports",
+   "fixed_roles": null
+  },
+  {
+   "name": "telecaller_scorecard",
+   "label": "Telecaller scorecard",
+   "description": "Per person, for an India date period (default: last 30 days): leads owned now, calls made, connect rate, talk time, average minutes from a lead arriving to its first call, follow-ups overdue now, site visits done, bookings and leads marked lost. Same people as the Performance page: managers see their team, everyone else only themselves.",
+   "kind": "read",
+   "permission": null,
+   "feature": "performance",
+   "fixed_roles": null
+  },
+  {
+   "name": "speed_to_lead",
+   "label": "Speed to lead",
+   "description": "How fast new leads (India date period, default last 30 days) got their first call: counts by time band, median and average minutes, by source, and the open leads still waiting more than `waiting_minutes` with no call at all (newest first, phone masked).",
+   "kind": "read",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "paid_leads_not_called",
+   "label": "Paid leads not called",
+   "description": "Open leads from paid sources (Meta Ads, Google Ads, 99acres, MagicBricks, Housing.com) that came in during the period (default: last 7 days), are older than `hours`, and have had no call and no work by anyone (note, message, stage change, visit, follow-up). Count by source and owner, and the list, oldest first, phone masked.",
+   "kind": "read",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "lost_reasons",
+   "label": "Lost reasons",
+   "description": "Why leads were lost in an India date period (default last 30 days): leads moved to Lost or Unqualified in the period, counted by lost reason and by source; and the last call result (disposition) of leads worked in the period, by source.",
+   "kind": "read",
+   "permission": "reports.view",
+   "feature": "reports",
+   "fixed_roles": null
+  },
+  {
+   "name": "period_compare",
+   "label": "Compare with the period before",
+   "description": "An India date period (default last 30 days) against the same number of days just before it: leads, contacted, qualified, site visits done, bookings and value, calls made and stored ad spend (admins only), with the change, and the biggest changes by source, campaign and person.",
+   "kind": "read",
+   "permission": "reports.view",
+   "feature": "reports",
+   "fixed_roles": null
+  },
+  {
+   "name": "duplicates_overview",
+   "label": "Duplicates overview",
+   "description": "Possible duplicate leads among the leads the user may see, by the same rule as the Duplicates page: number of groups and leads, groups by reason (same email, same full name, similar name, same number history), customers who enquired more than once, and leads called by two or more people in the last 7 days. No phone numbers or emails.",
+   "kind": "read",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "inventory_vs_demand",
+   "label": "Inventory against demand",
+   "description": "Per project: flats by status (Available, Held, Booked, Sold, Not for sale) against demand in an India date period (default last 30 days): leads that came in, hot leads, site visits done, bookings and value, leads per available flat, and by configuration (e.g. 2 BHK) available flats against leads asking for it.",
+   "kind": "read",
+   "permission": null,
+   "feature": "projects",
+   "fixed_roles": null
+  },
+  {
+   "name": "create_followup",
+   "label": "Create a follow-up",
+   "description": "Propose a follow-up task on one lead. Nothing changes until the employee presses Yes on the card. due_at is India time.",
+   "kind": "write",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "update_lead_temperature",
+   "label": "Change a lead's temperature",
+   "description": "Propose marking one lead Hot, Warm or Cold, or \"automatic\" to let its score decide again. Nothing changes until the employee presses Yes on the card.",
+   "kind": "write",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "update_lead_stage",
+   "label": "Move a lead to another stage",
+   "description": "Propose moving one lead to another stage. Lost needs lost_reason. Booked and \"Site Visit Scheduled\" are not done here (bookings need an approved request; visits are booked on the lead page). Nothing changes until the employee presses Yes on the card.",
+   "kind": "write",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "assign_leads",
+   "label": "Reassign leads",
+   "description": "Propose moving leads to one person (same rules as the Leads screen, including your team limit and protected leads). The employee types any reason needed on the card. Nothing changes until they press Yes.",
+   "kind": "write",
+   "permission": "lead.reassign",
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "distribute_unassigned",
+   "label": "Share out unassigned leads",
+   "description": "Propose sharing unassigned leads out to telecallers in turn (the same rule as new leads), within your team limit. Optional project, a limit (default 100), or exact lead_ids. Nothing changes until the employee presses Yes on the card.",
+   "kind": "write",
+   "permission": "lead.reassign",
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "distribute_call_list_batch",
+   "label": "Give out calling-list numbers",
+   "description": "Propose giving a number of waiting numbers from one calling list to some people, shared equally, oldest first. Nothing changes until the employee presses Yes on the card.",
+   "kind": "write",
+   "permission": "lead.reassign",
+   "feature": "dialer",
+   "fixed_roles": null
+  },
+  {
+   "name": "message_staff",
+   "label": "Message your manager or team",
+   "description": "Propose a short note (2 to 300 characters, no phone numbers or emails) to your manager (to: \"manager\") or to people in your team (to: \"people\" with user_ids). It is added to their notifications. Optional lead_id adds a link when everyone can see that lead. Nothing is sent until the employee presses Yes on the card.",
+   "kind": "write",
+   "permission": null,
+   "feature": null,
+   "fixed_roles": null
+  },
+  {
+   "name": "send_my_report",
+   "label": "Send me my report now",
+   "description": "Propose sending the employee their own daily or weekly report now (in the app, and by email or WhatsApp when the report schedule says so). Nothing is sent until the employee presses Yes on the card.",
+   "kind": "write",
+   "permission": "settings.manage",
+   "feature": "reports",
+   "fixed_roles": null
+  },
+  {
+   "name": "send_report",
+   "label": "Send the report to your manager or team",
+   "description": "Propose sending the daily or weekly report now to your manager (to: \"manager\") or to people in your team (to: \"people\" with user_ids, at most 10). Each person gets the report for what they can see. Nothing is sent until the employee presses Yes on the card.",
+   "kind": "write",
+   "permission": "reports.view",
+   "feature": "reports",
+   "fixed_roles": null
+  }
+ ]
+}

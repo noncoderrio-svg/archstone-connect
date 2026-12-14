@@ -12,7 +12,7 @@ import { SoundHint } from './SoundHint.tsx';
 import { api, connectLiveUpdates, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { initials, isToday, timeAgo } from '../lib/format.ts';
-import { inAndroidApp, keepDeviceRegistered, safeLink, takeNotificationLink } from '../lib/device.ts';
+import { appRingsAlert, inAndroidApp, keepDeviceRegistered, safeLink, takeNotificationLink } from '../lib/device.ts';
 import { enableWebPush, webPushMissing } from '../lib/install.ts';
 import { useConnection } from '../lib/offline.ts';
 import { COLOR_THEMES, useColorTheme } from '../lib/theme.ts';
@@ -570,7 +570,8 @@ function Notifications() {
     const arrived = data.notifications.filter((n: any) => n.id > seen.current!);
     const fresh = arrived.filter((n: any) => POPUP_KINDS.includes(n.kind));
     seen.current = newest;
-    alertSounds(arrived.map((n: any) => n.sound)); // New alerts only, never the old ones loading on page open. The player picks the most important and limits the pace.
+    // The Android app 1.6+ rings new leads and due follow-ups itself (alarm sound, ring screen): no second sound here.
+    alertSounds(arrived.filter((n: any) => !appRingsAlert(n.kind)).map((n: any) => n.sound)); // New alerts only, never the old ones loading on page open. The player picks the most important and limits the pace.
     speakAlerts(arrived, data.spoken); // A short fixed sentence, only when the server says this person may hear it now.
     if (!fresh.length) return;
     setLive((l) => [...fresh, ...l].slice(0, 3));

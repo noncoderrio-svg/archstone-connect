@@ -196,7 +196,8 @@ export function sendFollowUpReminders() {
   );
   for (const t of due) {
     run('UPDATE tasks SET reminded = 1 WHERE id = ?', t.id);
-    alertUser(t.owner_id, 'followup', `Follow-up due: ${t.type}`, t.name, `/leads/${t.lead_id}`, {
+    // The task id rides on the link so the phone treats this push and its own alarm for the task as one alert.
+    alertUser(t.owner_id, 'followup', `Follow-up due: ${t.type}`, t.name, `/leads/${t.lead_id}?task=${t.id}`, {
       template: 'staff_followup', vars: { task: t.type, lead: t.name, time: formatIst(t.due_at) },
     });
   }
@@ -232,7 +233,8 @@ export function sendOverdueAlerts() {
     const repeat = t.overdue_alerts < rules.overdue_max_alerts && (!t.last_overdue_at || t.last_overdue_at <= repeatBefore);
     if (repeat) {
       run('UPDATE tasks SET overdue_alerts = overdue_alerts + 1, last_overdue_at = ? WHERE id = ?', nowIso(), t.id);
-      alertUser(t.owner_id, 'overdue', `Follow-up overdue: ${t.type}`, t.name, '/followups', {
+      // The lead and the task, so each overdue follow-up is its own alert on the phone (not one replacing the next).
+      alertUser(t.owner_id, 'overdue', `Follow-up overdue: ${t.type}`, t.name, `/leads/${t.lead_id}?task=${t.id}`, {
         template: 'staff_overdue', vars: { task: t.type, lead: t.name, time: formatIst(t.due_at) },
       });
     }

@@ -96,7 +96,20 @@ class DeviceInfo(private val context: Context) {
 
     fun canReadCalls() = finder.canReadCalls()
     fun canReadAudio() = finder.canReadAudio()
-    fun canReadFolder() = finder.canReadFolder(store.folderUri)
+    fun canReadFolder() = finder.canReadAnyFolder(store.manualFolders)
+
+    /** Where recordings were last found, and the folders in use with how they were set (auto or manual) and the newest file's time. Path text only. */
+    fun folderReport(): String {
+        val inUse = try { RecordingSetup(context).reportText() } catch (e: Exception) { "" }
+        return listOf(store.recordingFolder, inUse.takeIf { it.isNotBlank() }?.let { "in use: $it" }).filter { !it.isNullOrBlank() }.joinToString(" | ")
+    }
+
+    /** The folders in use as the server's structured `folders` report (web Calls > Phones), or null when none is set. */
+    fun folders(): org.json.JSONObject? = try {
+        RecordingSetup(context).plan().report(store.newestRecordingMs)?.toJson()
+    } catch (e: Exception) {
+        null
+    }
 
     fun notificationsAllowed(): Boolean {
         if (Build.VERSION.SDK_INT >= 33 &&
@@ -129,7 +142,7 @@ class DeviceInfo(private val context: Context) {
             .put("dialer_label", dialerLabel())
             .put("permissions", permissions())
             .put("recording_source", store.recordingSource.takeIf { it in listOf("mediastore", "folder", "none") } ?: "none")
-            .put("recording_folder", store.recordingFolder.take(200))
+            .put("recording_folder", folderReport().take(200))
             .put("queue", JSONObject().put("calls", store.pendingCalls).put("pending", queue.pendingCount()).put("failed", queue.failedCount()))
             .put("last_error", store.lastError.take(200))
             .put("last_call_sync_ms", store.lastCallSyncMs)
@@ -144,6 +157,8 @@ class DeviceInfo(private val context: Context) {
             failures.put(item)
         }
         body.put("failures", failures)
+        // Which folders, found or chosen, and the newest file's time: the admin's view and its 2-day "recorder off?" warning.
+        folders()?.let { body.put("folders", it) }
         body.put("selected_sim", store.selectedSim)
         body.put("sim_slots", org.json.JSONArray(store.seenSims.toList()))
         body.put("private_numbers_count", store.privateNumbers.size)

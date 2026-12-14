@@ -27,7 +27,7 @@ import {
   clearFcmAccount, clearFcmClient, fcmClient, fcmProject, fcmReady, lastPhoneSend, parseGoogleServices, phonesByPerson, saveFcmAccount, saveFcmClient,
 } from '../services/fcm.ts';
 import { pushToUser } from '../services/push.ts';
-import { istDayStart, signOutPhones, storedTime } from '../services/phoneCalls.ts';
+import { ADMIN_NOT_TRACKED, RECORDINGS_OFF, callSyncExempt, istDayStart, monitoringNotice, signOutPhones, storedTime, syncPolicy } from '../services/phoneCalls.ts';
 import { assertManager, teamOf } from '../services/hierarchy.ts';
 import { topTelecallers } from '../services/targets.ts';
 import { clauseSql, enquiriesSql, leadFilters } from '../services/filters.ts';
@@ -111,8 +111,31 @@ admin.get('/auth/me', (req, res) => {
     mustSetupTwoFactor: adminNeedsTwoFactor(req.user),
     features: features(),
     screen: screenProtection(),
+    callSync: callSyncFor(req.user),
   });
 });
+
+/**
+ * Whether call sync and recording upload apply to this person, so the Android app shows or hides its call-sync set-up.
+ * Admins are never synced or recorded. A person on the policy's excluded list still has calls synced, but no recordings.
+ */
+export function callSyncFor(user: { id: number; role: string }) {
+  const policy = syncPolicy();
+  const exempt = callSyncExempt(user.role);
+  const on = featureOn('calls');
+  const applies = on && !exempt;
+  const excluded = Array.isArray(policy.excluded_user_ids) && policy.excluded_user_ids.includes(user.id);
+  return {
+    applies,
+    reason: exempt ? ADMIN_NOT_TRACKED : !on ? 'Call sync is switched off in Settings, Features.' : '',
+    scope: policy.scope,
+    recordings_enabled: policy.recordings_enabled !== false,
+    recordings_for_me: applies && policy.recordings_enabled !== false && !excluded,
+    recordings_reason: !applies ? '' : policy.recordings_enabled === false ? RECORDINGS_OFF : excluded ? 'You are excluded from call recording by company policy.' : '',
+    notice: applies ? monitoringNotice(policy.scope) : '',
+    policy_version: policy.version,
+  };
+}
 
 // ---------- Security: screenshot protection (admin switches) ----------
 admin.get('/security/screen', (req, res) => {

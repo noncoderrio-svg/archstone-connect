@@ -1,0 +1,107 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The app flow: bottom bar, Home by role, search, the + sheet, the tour, large text, updates, sign-in extras.
+     English (India). Hindi / Marathi later go in values-hi / values-mr with the same names. -->
+<resources>
+    <!-- Common -->
+    <string name="flow_back">Back</string>
+    <string name="flow_cancel">Cancel</string>
+    <string name="flow_try_again">Try again</string>
+    <string name="flow_see_all">See all</string>
+
+    <!-- Bottom bar -->
+    <string name="flow_tab_home">Home</string>
+    <string name="flow_tab_leads">Leads</string>
+    <string name="flow_tab_calls">Calls</string>
+    <string name="flow_tab_followups">Follow-ups</string>
+    <string name="flow_tab_team">Team</string>
+    <string name="flow_tab_visits">Visits</string>
+    <string name="flow_tab_bookings">Bookings</string>
+    <string name="flow_tab_payments">Payments</string>
+    <string name="flow_tab_more">More</string>
+
+    <!-- Home -->
+    <string name="flow_home_my_day">Here is your day.</string>
+    <string name="flow_home_calls_to_make">Calls to make</string>
+    <string name="flow_home_start_calling">Start calling</string>
+    <string name="flow_home_target_title">This month vs target</string>
+    <string name="flow_home_target_calls">Calls</string>
+    <string name="flow_home_target_visits">Site visits</string>
+    <string name="flow_home_target_bookings">Bookings</string>
+    <string name="flow_home_streak">%1$d days in a row with calls. Keep it going.</string>
+    <string name="flow_home_team">Your team today</string>
+    <string name="flow_home_calls_today">%1$d calls today</string>
+    <string name="flow_home_no_calls">No calls yet today</string>
+    <string name="flow_home_month_line">%1$d visits · %2$d booked this month</string>
+    <string name="flow_home_approvals">%1$d waiting for approval</string>
+    <string name="flow_home_several_callers">%1$d leads with several callers</string>
+    <string name="flow_home_duplicates">%1$d possible duplicates</string>
+
+    <!-- Search -->
+    <string name="flow_search">Search</string>
+    <string name="flow_search_hint">Name, phone, lead ID or screen</string>
+    <string name="flow_search_empty_title">Find anything</string>
+    <string name="flow_search_empty_line">Type a customer\'s name, phone number or lead ID, or the name of a screen.</string>
+    <string name="flow_search_screens">Screens</string>
+    <string name="flow_search_leads">Leads</string>
+    <string name="flow_search_leads_more">Leads (first %1$d of %2$d)</string>
+    <string name="flow_search_none_title">Nothing found</string>
+    <string name="flow_search_none_line">No lead or screen matches \"%1$s\". Check the spelling or try the phone number.</string>
+
+    <!-- Quick actions (+) -->
+    <string name="flow_quick_title">Quick actions</string>
+    <string name="flow_quick_add_lead">Add lead</string>
+    <string name="flow_quick_log_call">Log call</string>
+    <string name="flow_quick_follow_up">Add follow-up</string>
+    <string name="flow_quick_book_visit">Book visit</string>
+    <string name="flow_quick_ask_ai">Ask AI</string>
+    <string name="flow_add_lead_line">Saved as a manual lead. If the number is already in the CRM, you go to that lead.</string>
+    <string name="flow_add_lead_name">Name</string>
+    <string name="flow_add_lead_phone">Phone number</string>
+    <string name="flow_add_lead_note">Note (optional)</string>
+    <string name="flow_add_lead_save">Add lead</string>
+    <string name="flow_add_lead_exists">This number is already in the CRM. Opening that lead.</string>
+    <string name="flow_pick_lead_line">Choose the lead.</string>
+    <string name="flow_pick_lead_none">No leads found.</string>
+
+    <!-- First-run tour -->
+    <string name="flow_tour_1_title">Your day in one place</string>
+    <string name="flow_tour_1_line">Home shows the calls to make, follow-ups that are due and the newest and hottest leads. Pull down to refresh.</string>
+    <string name="flow_tour_2_title">Search and + from anywhere</string>
+    <string name="flow_tour_2_line">Tap the magnifier to find any lead by name, phone or ID. Tap + to add a lead, log a call, add a follow-up or book a visit.</string>
+    <string name="flow_tour_3_title">Calls save themselves</string>
+    <string name="flow_tour_3_line">Call from the app and the call is saved to the lead; you just pick how it went. Ask the AI anything with the mic.</string>
+    <string name="flow_tour_skip">Skip</string>
+    <string name="flow_tour_next">Next</string>
+    <string name="flow_tour_start">Get started</string>
+    <string name="flow_tour_step">Card %1$d of %2$d</string>
+    <string name="flow_tour_again">Show the tour again</string>
+    <string name="flow_tour_again_line">The three cards from the first start.</string>
+
+    <!-- Display -->
+    <string name="flow_display_title">Display &amp; text size</string>
+    <string name="flow_large_text">Large text</string>
+    <string name="flow_large_text_line">Makes all text in the app bigger, on top of your phone\'s own text size.</string>
+    <string name="flow_large_text_sample">Rohan Mehta · 3 BHK · Archstone Greens. This is how text looks now.</string>
+
+    <!-- Update -->
+    <string name="flow_update_title">App update</string>
+    <string name="flow_update_checking">Checking for a new version…</string>
+    <string name="flow_update_latest">You have the latest version</string>
+    <string name="flow_update_installed">Installed: %1$s</string>
+    <string name="flow_update_new">Version %1$s is ready</string>
+    <string name="flow_update_new_line">Download it here; Android then asks you to install it. You stay signed in.</string>
+    <string name="flow_update_download">Download %1$s</string>
+    <string name="flow_update_downloading">Downloading %1$s</string>
+    <string name="flow_update_ready">Install version %1$s</string>
+    <string name="flow_update_ready_line">Android will ask you to confirm. The app restarts in the new version.</string>
+    <string name="flow_update_install">Install now</string>
+    <string name="flow_update_allow">Allow installing</string>
+    <string name="flow_update_allow_line">Android needs your OK once: switch on \"Allow from this source\" for Archstone Connect, then come back.</string>
+    <string name="flow_update_failed">The update didn\'t finish</string>
+    <string name="flow_update_check_again">Check again</string>
+
+    <!-- Sign in -->
+    <string name="flow_signin_stay">You stay signed in on this phone. Sign out any time from More.</string>
+    <string name="flow_signin_saved">Use a saved password</string>
+    <string name="flow_page_unavailable">That page is not open to your account.</string>
+</resources>

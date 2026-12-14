@@ -1,0 +1,57 @@
+{
+ "days": 30,
+ "from": "2026-11-14",
+ "to": "2026-12-14",
+ "simulated": false,
+ "synced_at": "2026-12-14 05:30:00",
+ "totals": {
+  "spend": 86450,
+  "leads": 312,
+  "cpl": 277,
+  "ctr": 1.8,
+  "qualified": 94,
+  "cost_per_qualified": 920
+ },
+ "campaigns": [
+  {
+   "campaign": "Skyline Tower B · Leads",
+   "spend": 52300,
+   "leads": 201,
+   "cpl": 260,
+   "ctr": 2.1,
+   "cpc": 14,
+   "cpm": 210,
+   "cost_per_qualified": 830,
+   "cost_per_booking": 26150,
+   "crm": {
+    "qualified": 61,
+    "visits": 18,
+    "booked": 2
+   }
+  },
+  {
+   "campaign": "Harbour Square · Ready to move",
+   "spend": 34150,
+   "leads": 111,
+   "cpl": 308,
+   "ctr": 1.4,
+   "cpc": 19,
+   "cpm": 240,
+   "cost_per_qualified": 1035,
+   "cost_per_booking": null,
+   "crm": {
+    "qualified": 33,
+    "visits": 7,
+    "booked": 0
+   }
+  }
+ ],
+ "pipeline": {
+  "hot_waiting": 6,
+  "overdue_followups": 14,
+  "unassigned": 2,
+  "awaiting_first_response": 3,
+  "visits_next_7_days": 11,
+  "pending_approvals": 1
+ }
+}

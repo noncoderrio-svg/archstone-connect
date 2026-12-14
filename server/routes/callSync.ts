@@ -6,11 +6,12 @@ import express, { Router, type NextFunction, type Request, type Response } from 
 import { z } from 'zod';
 import type { Action } from '../../shared/domain.ts';
 import { HttpError, adminNeedsTwoFactor, assertNotLocked, clearFailures, recordFailure, requirePermission, userById, verifyPassword } from '../auth.ts';
-import { all, get, getSetting, minutesFromNow, nowIso, run, tx } from '../db.ts';
+import { all, get, getSetting, minutesFromNow, nowIso, run, setSetting, tx } from '../db.ts';
 import { audit, broadcast, notify, phoneMasked, visibleLead, workableLead } from '../services/core.ts';
 import { managerChain } from '../services/hierarchy.ts';
 import {
-  callScopeSql, inCallScope, ingestCalls, istDayStart, lastCallMs, monitoringNotice, policyAllowsRecording, policyVersion, resolveCallForRecording, storedTime, syncPolicy,
+  ADMIN_NOT_TRACKED, RECORDINGS_OFF, callScopeSql, callSyncExempt, inCallScope, ingestCalls, istDayStart, lastCallMs, monitoringNotice, policyAllowsRecording, policyVersion,
+  resolveCallForRecording, storedTime, syncPolicy,
   type CallIn, type DeviceRef, type Policy,
 } from '../services/phoneCalls.ts';
 import { trashParked, trashRecording } from '../services/callTrash.ts';
@@ -125,6 +126,11 @@ callSync.post('/login', async (req, res) => {
     userId = row.id;
   }
   const user = userById(userId)!;
+  // Call sync is for employees. Checked only after the password, so nothing about the account leaks to a stranger.
+  if (callSyncExempt(user.role)) {
+    audit(null, 'callsync.login_refused', 'user', user.id, 'admins are not tracked');
+    throw new HttpError(403, ADMIN_NOT_TRACKED);
+  }
   if (user.must_change_password) throw new HttpError(403, 'Set a new password on the CRM website first, then sign in here.');
   if (adminNeedsTwoFactor(user)) throw new HttpError(403, 'Set up two-factor login on the CRM website first.');
 
@@ -181,6 +187,11 @@ function deviceAuth(req: DeviceRequest, _res: Response, next: NextFunction) {
   if (!device) throw new HttpError(401, 'This phone is signed out. Please sign in again.');
   const user = userById(device.user_id);
   if (!user) throw new HttpError(401, 'This account is not active.');
+  // A phone signed in before this rule, or a person made admin since: signed out, and nothing more is taken from it.
+  if (callSyncExempt(user.role)) {
+    run(`UPDATE call_devices SET status = 'signed_out', released_at = ? WHERE id = ?`, nowIso(), device.id);
+    throw new HttpError(401, ADMIN_NOT_TRACKED);
+  }
   req.user = user;
   req.device = { id: device.id, user_id: device.user_id, phone_uid: device.phone_uid || device.device_key, row: device };
   // "Last seen" is what the admin's online check reads. Written at most once a minute.
@@ -278,7 +289,46 @@ const heartbeat = z.object({
   sim_slots: z.array(cut(40)).max(4).optional(),
   private_numbers_count: z.number().int().min(0).max(10000).optional(),
   call_state: z.enum(['idle', 'ringing', 'offhook']).optional(),
+  folders: z.lazy(() => folderReport).optional(),
 });
+
+// ---------- The recordings folders a phone uses ----------
+// Kept in one JSON setting (no table or column): the folder paths as text, whether the app found them itself or the
+// employee chose them, and when the newest recording file appeared there. Shown on Calls, Phones.
+const FOLDER_SETTING = 'call_device_folders';
+const MAX_FOLDER_ENTRIES = 2000;
+/** No new recording file for this long while calls still happen: the phone's own recorder may be off. */
+export const STALE_FOLDER_DAYS = 2;
+export interface FolderInfo { paths: string[]; method: 'auto' | 'manual'; last_new_file_at: string | null; reported_at: string }
+const folderReport = z.object({
+  paths: z.array(cut(200)).max(4).default([]),
+  method: z.enum(['auto', 'manual']),
+  last_new_file_ms: z.number().nullish(),
+});
+type FolderReport = z.infer<typeof folderReport>;
+
+function saveFolders(deviceId: number, f: FolderReport) {
+  const map = getSetting<Record<string, FolderInfo>>(FOLDER_SETTING, {});
+  const ms = f.last_new_file_ms;
+  // A file time from a wrong clock (before 2000 or in the future) is not shown as "new".
+  const last = typeof ms === 'number' && Number.isFinite(ms) && ms > 946684800000 && ms <= Date.now() + 86_400_000 ? storedTime(ms) : null;
+  map[String(deviceId)] = { paths: f.paths.filter(Boolean), method: f.method, last_new_file_at: last, reported_at: nowIso() };
+  const keys = Object.keys(map);
+  if (keys.length > MAX_FOLDER_ENTRIES) {
+    keys.sort((a, b) => map[a].reported_at.localeCompare(map[b].reported_at));
+    for (const k of keys.slice(0, keys.length - MAX_FOLDER_ENTRIES)) delete map[k];
+  }
+  setSetting(FOLDER_SETTING, map);
+}
+
+/** What the phone last said about its recordings folders, or null if it never said. */
+export function foldersOf(deviceId: number, numbersHidden = false) {
+  const f = getSetting<Record<string, FolderInfo>>(FOLDER_SETTING, {})[String(deviceId)];
+  if (!f) return null;
+  const stale = !f.last_new_file_at || f.last_new_file_at < minutesFromNow(-STALE_FOLDER_DAYS * 1440);
+  return { ...f, paths: f.paths.map((p) => (numbersHidden ? hideDigits(p) : p)), stale };
+}
+const folderText = (f: FolderReport) => f.paths.filter(Boolean).join(' | ').slice(0, 200);
 
 /** The phone reports its health. Stored as the phone said it; nothing here changes what the phone may do. */
 callSync.post('/heartbeat', (req: DeviceRequest, res) => {
@@ -308,7 +358,9 @@ callSync.post('/heartbeat', (req: DeviceRequest, res) => {
   }
   put('permissions', b.permissions ? JSON.stringify(b.permissions) : undefined);
   put('recording_source', b.recording_source);
-  put('recording_folder', b.recording_folder);
+  // Phones that report their folders (app 2.0) fill the same "Recordings folder" line, every folder in one.
+  put('recording_folder', b.folders ? folderText(b.folders) : b.recording_folder);
+  if (b.folders) saveFolders(d.id, b.folders);
   put('queue_calls', b.queue?.calls);
   put('queue_pending', b.queue?.pending);
   put('queue_failed', b.queue?.failed);
@@ -455,6 +507,7 @@ callSync.post('/recordings/check', (req: DeviceRequest, res) => {
   const tooLarge = v2 && m.size !== undefined && m.size > policy.max_upload_mb * MB;
   const full = v2 && m.size !== undefined && !seen && storageFull(m.size);
   if (m.test) {
+    if (policy.recordings_enabled === false) return answer('not_needed', RECORDINGS_OFF);
     if (tooLarge) return answer('too_large', `This recording is over the ${policy.max_upload_mb} MB limit.`);
     if (full) return answer('storage_full', 'The CRM storage is full. It will be tried again later.');
     return answer('wanted', 'Test recording.');
@@ -522,6 +575,7 @@ callSync.post('/recordings', express.raw({ type: () => true, limit: MAX_RECORDIN
   const since = istDayStart();
 
   if (isTest) {
+    if (syncPolicy().recordings_enabled === false) throw new HttpError(422, RECORDINGS_OFF);
     if (!seen && testUploadsToday(d.id, since) >= MAX_TEST_UPLOADS_PER_DAY) throw new HttpError(429, 'This phone has sent too many test recordings today. Try again tomorrow.');
     const saved = parkRecording({ data, phone_call_id: null, user_id: req.user.id, device_id: d.id, purpose: 'test', filename: m.filename, duration_seconds: m.duration_seconds ?? null, recorded_at: recordedAt });
     return reply(saved.duplicate ? 200 : 201, saved.id, saved.duplicate, saved.parked, null);
@@ -595,6 +649,7 @@ const compatBody = z.object({
   test_sha256: sha.optional(),
   checks: z.array(z.object({ key: cut(40), ok: z.boolean(), detail: cut(300).default('') })).max(30).default([]),
   notes: cut(2000).default(''),
+  folders: folderReport.optional(),
 });
 
 /**
@@ -637,14 +692,21 @@ callSync.post('/compat', (req: DeviceRequest, res) => {
     reasons.push('No call list has reached the CRM from this phone in the last hour.');
   }
   if (b.claimed_status && b.claimed_status !== status) reasons.push('The phone reported a different result. The CRM goes by what actually arrived.');
+  // The folders the test used, as one more line of the report (same JSON list, no new column).
+  const checks = b.folders ? [...b.checks.slice(0, 29), {
+    key: 'recordings_folder', ok: b.folders.paths.some(Boolean),
+    detail: `${b.folders.method === 'manual' ? 'Chosen by hand' : 'Found automatically'}: ${b.folders.paths.filter(Boolean).join(', ') || 'none'}${
+      b.folders.last_new_file_ms ? ` · newest file ${storedTime(b.folders.last_new_file_ms)} UTC` : ''}`.slice(0, 300),
+  }] : b.checks;
+  if (b.folders) saveFolders(d.id, b.folders);
 
   const { id } = run(
     `INSERT INTO call_device_reports(device_id, user_id, manufacturer, model, android_version, sdk_int, app_version, dialer_package, dialer_label, status, claimed_status,
        recording_source, recording_folder, recording_format, detection_delay_seconds, upload_result, test_parked_id, checks, notes)
      VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     d.id, req.user.id, b.manufacturer, b.model, b.android_version, b.sdk_int, b.app_version, b.dialer_package, b.dialer_label, status, b.claimed_status ?? '',
-    b.recording_source, b.recording_folder, b.recording_format, b.detection_delay_seconds ?? null, b.upload_result, test?.parked ? test.id : null,
-    JSON.stringify(b.checks), b.notes,
+    b.recording_source, b.folders ? folderText(b.folders) || b.recording_folder : b.recording_folder, b.recording_format, b.detection_delay_seconds ?? null,
+    b.upload_result, test?.parked ? test.id : null, JSON.stringify(checks), b.notes,
   );
   run('UPDATE call_devices SET compat_status = ?, compat_checked_at = ? WHERE id = ?', status, nowIso(), d.id);
   audit(null, 'callsync.compat', 'call_device', d.id, `${status}${b.claimed_status && b.claimed_status !== status ? ` (phone said ${b.claimed_status})` : ''}`);
@@ -947,7 +1009,8 @@ export function deviceView(d: any, numbersHidden = false) {
     sdk_int: d.sdk_int, app_version_code: d.app_version_code, dialer_package: d.dialer_package, dialer_label: d.dialer_label,
     battery_percent: d.battery_percent, charging: Boolean(d.charging), network: d.network,
     permissions,
-    recording_source: d.recording_source, recording_folder: d.recording_folder,
+    recording_source: d.recording_source, recording_folder: numbersHidden ? hideDigits(d.recording_folder) : d.recording_folder,
+    recording_folders: foldersOf(d.id, numbersHidden),
     queue_calls: d.queue_calls, queue_pending: d.queue_pending, queue_failed: d.queue_failed,
     last_failures: parseJson<{ filename: string; error: string; attempts: number }[]>(d.last_failures, [])
       .map((f) => ({ filename: numbersHidden ? hideDigits(f.filename) : f.filename, error: numbersHidden ? hideDigits(f.error) : f.error, attempts: f.attempts })),

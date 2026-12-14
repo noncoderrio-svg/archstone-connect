@@ -1,0 +1,186 @@
+{
+ "devices": [
+  {
+   "id": 1,
+   "user_id": 7,
+   "user_name": "Vikram Joshi",
+   "name": "Vikram work phone",
+   "model": "SM-A546E",
+   "manufacturer": "samsung",
+   "status": "active",
+   "online": true,
+   "battery_percent": 82,
+   "charging": false,
+   "network": "wifi",
+   "free_storage_mb": 18400,
+   "queue_pending": 0,
+   "queue_failed": 0,
+   "queue_calls": 0,
+   "calls_today": 34,
+   "uploads_today": 30,
+   "app_version": "3.2.0",
+   "app_version_code": 32,
+   "android_version": "14",
+   "sdk_int": 34,
+   "last_seen_at": "2026-12-14 06:20:00",
+   "last_call_sync_at": "2026-12-14 06:20:00",
+   "last_upload_at": "2026-12-14 06:20:00",
+   "health_status": "ok",
+   "compat_status": "works",
+   "compat_checked_at": "2026-12-01 06:00:00",
+   "policy_current": true,
+   "selected_sim": "1",
+   "sim_slots": [
+    "SIM 1 · Jio",
+    "SIM 2 · Airtel"
+   ],
+   "dialer_label": "Samsung Phone",
+   "dialer_package": "com.samsung.android.dialer",
+   "recording_source": "mediastore",
+   "recording_folder": "Recordings/Call",
+   "recording_folders": {
+    "paths": [
+     "Recordings/Call"
+    ],
+    "method": "auto",
+    "stale": false,
+    "last_new_file_at": "2026-12-14 06:20:00"
+   },
+   "permissions": {
+    "call_log_permission": true,
+    "audio_permission": true,
+    "notifications": true,
+    "battery": true
+   },
+   "private_numbers_count": 2,
+   "notice_ack_at": "2026-12-01 06:00:00",
+   "last_error": "",
+   "last_failures": [],
+   "troubleshooting": []
+  },
+  {
+   "id": 2,
+   "user_id": 5,
+   "user_name": "Neha Deshpande",
+   "name": "Neha work phone",
+   "model": "Redmi Note 13",
+   "manufacturer": "xiaomi",
+   "status": "active",
+   "online": true,
+   "battery_percent": 64,
+   "charging": true,
+   "network": "wifi",
+   "free_storage_mb": 18400,
+   "queue_pending": 2,
+   "queue_failed": 0,
+   "queue_calls": 2,
+   "calls_today": 21,
+   "uploads_today": 19,
+   "app_version": "3.2.0",
+   "app_version_code": 32,
+   "android_version": "14",
+   "sdk_int": 34,
+   "last_seen_at": "2026-12-14 06:12:00",
+   "last_call_sync_at": "2026-12-14 06:12:00",
+   "last_upload_at": "2026-12-14 06:12:00",
+   "health_status": "ok",
+   "compat_status": "works",
+   "compat_checked_at": "2026-12-01 06:00:00",
+   "policy_current": true,
+   "selected_sim": "1",
+   "sim_slots": [
+    "SIM 1 · Jio",
+    "SIM 2 · Airtel"
+   ],
+   "dialer_label": "Samsung Phone",
+   "dialer_package": "com.samsung.android.dialer",
+   "recording_source": "mediastore",
+   "recording_folder": "Recordings/Call",
+   "recording_folders": {
+    "paths": [
+     "Recordings/Call"
+    ],
+    "method": "auto",
+    "stale": false,
+    "last_new_file_at": "2026-12-14 06:12:00"
+   },
+   "permissions": {
+    "call_log_permission": true,
+    "audio_permission": true,
+    "notifications": true,
+    "battery": true
+   },
+   "private_numbers_count": 2,
+   "notice_ack_at": "2026-12-01 06:00:00",
+   "last_error": "",
+   "last_failures": [],
+   "troubleshooting": []
+  },
+  {
+   "id": 3,
+   "user_id": 8,
+   "user_name": "Rahul Pawar",
+   "name": "Rahul work phone",
+   "model": "CPH2591",
+   "manufacturer": "oppo",
+   "status": "active",
+   "online": false,
+   "battery_percent": 15,
+   "charging": false,
+   "network": "mobile",
+   "free_storage_mb": 18400,
+   "queue_pending": 3,
+   "queue_failed": 1,
+   "queue_calls": 3,
+   "calls_today": 9,
+   "uploads_today": 4,
+   "app_version": "3.2.0",
+   "app_version_code": 32,
+   "android_version": "14",
+   "sdk_int": 34,
+   "last_seen_at": "2026-12-14 02:40:00",
+   "last_call_sync_at": "2026-12-14 02:40:00",
+   "last_upload_at": "2026-12-14 02:40:00",
+   "health_status": "warning",
+   "compat_status": "works",
+   "compat_checked_at": "2026-12-01 06:00:00",
+   "policy_current": true,
+   "selected_sim": "1",
+   "sim_slots": [
+    "SIM 1 · Jio",
+    "SIM 2 · Airtel"
+   ],
+   "dialer_label": "Samsung Phone",
+   "dialer_package": "com.samsung.android.dialer",
+   "recording_source": "mediastore",
+   "recording_folder": "Recordings/Call",
+   "recording_folders": {
+    "paths": [
+     "Recordings/Call"
+    ],
+    "method": "auto",
+    "stale": false,
+    "last_new_file_at": "2026-12-14 02:40:00"
+   },
+   "permissions": {
+    "call_log_permission": true,
+    "audio_permission": true,
+    "notifications": true,
+    "battery": false
+   },
+   "private_numbers_count": 2,
+   "notice_ack_at": "2026-12-01 06:00:00",
+   "last_error": "Upload failed: no internet",
+   "last_failures": [
+    {
+     "filename": "Call_+919876500011_20261214.m4a",
+     "attempts": 3,
+     "error": "No internet"
+    }
+   ],
+   "troubleshooting": []
+  }
+ ],
+ "storage_bytes": 2361393152,
+ "recordings": 1284
+}

@@ -1,0 +1,18 @@
+{
+ "people": [
+  {
+   "id": 7,
+   "name": "Vikram Joshi",
+   "role": "telecaller",
+   "total": 2,
+   "uncalled": 2
+  },
+  {
+   "id": 8,
+   "name": "Rahul Pawar",
+   "role": "telecaller",
+   "total": 2,
+   "uncalled": 2
+  }
+ ]
+}

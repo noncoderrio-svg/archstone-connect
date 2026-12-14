@@ -1,0 +1,33 @@
+{
+ "can_approve": true,
+ "actions": [
+  {
+   "id": 4,
+   "kind": "create_paused",
+   "status": "pending",
+   "campaign": "Skyline Tower B pre-launch · Leads",
+   "source": "builder",
+   "reason": "Create the approved plan in Meta as PAUSED.",
+   "created_at": "2026-12-14 05:00:00",
+   "payload": {
+    "data": "3 ad sets, Pune west, 25-55",
+    "expected": "180 to 240 leads in 21 days",
+    "risk": "Low: created paused, nothing spends",
+    "cost": "₹1,50,000 over 21 days once switched on"
+   }
+  },
+  {
+   "id": 3,
+   "kind": "budget",
+   "status": "done",
+   "campaign": "Harbour Square year-end offer",
+   "source": "optimizer",
+   "reason": "Move ₹5,000 to the best ad set",
+   "result": "Budget changed in Meta",
+   "reviewer": "Priya Nair",
+   "reviewed_at": "2026-12-13 07:30:00",
+   "created_at": "2026-12-13 06:00:00",
+   "payload": {}
+  }
+ ]
+}

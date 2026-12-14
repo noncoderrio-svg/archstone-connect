@@ -1,0 +1,14 @@
+{
+ "apk": {
+  "version": "2.0",
+  "size": 18874368,
+  "uploaded_at": "2026-12-12 09:15:00",
+  "uploaded_by": "Priya Nair",
+  "notes": "Native app, faster calling"
+ },
+ "links": {
+  "ios_url": "https://testflight.apple.com/join/ArchCRM"
+ },
+ "download_page": "https://crm.archstone.in/app",
+ "max_size": 83886080
+}

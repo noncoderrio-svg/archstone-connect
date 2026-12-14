@@ -1,0 +1,104 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Hot leads, My work queue, Campaign leads and the WhatsApp inbox. Same words as the web pages, ready for Hindi / Marathi. -->
+<resources>
+    <!-- Hot leads (web HotLeads.tsx) -->
+    <string name="hot_title">Hot leads</string>
+    <string name="hot_subtitle">Every hot lead, by what it needs next. Not called and At risk need someone now.</string>
+    <string name="hot_everyone">Everyone</string>
+    <string name="hot_all_projects">All projects</string>
+    <string name="hot_owner">Owner</string>
+    <string name="hot_project">Project</string>
+    <string name="hot_empty_title">No hot leads right now</string>
+    <string name="hot_empty_line">Leads turn hot as they share a budget, take calls, reply and book visits. You can also set a lead hot yourself from its page.</string>
+    <string name="hot_column_none">None</string>
+    <string name="hot_set_by_person">Set hot by a person</string>
+    <string name="hot_kept_earlier">Kept from the earlier scoring</string>
+
+    <!-- My work queue (web WorkQueue.tsx) -->
+    <string name="work_queue_title">My work queue</string>
+    <string name="work_queue_subtitle">Your leads in order of what matters. Fresh enquiries always come first, even while you call a campaign list.</string>
+    <string name="work_queue_next_best">Next best lead</string>
+    <string name="work_queue_calls_today">Calls today</string>
+    <string name="work_queue_fresh_waiting">Fresh leads waiting</string>
+    <string name="work_queue_followups_due">Follow-ups due</string>
+    <string name="work_queue_hot">Hot leads</string>
+    <string name="work_queue_overdue">%1$d overdue</string>
+    <string name="work_queue_error">Your work queue could not be loaded. %1$s</string>
+    <string name="work_queue_empty_title">Nothing here</string>
+    <string name="work_queue_empty_fresh">No fresh enquiries are waiting for you.</string>
+    <string name="work_queue_empty_other">This tab is clear.</string>
+    <string name="work_queue_followup_at">follow-up %1$s</string>
+
+    <!-- Campaign leads (web Leads.tsx, campaign mode) -->
+    <string name="campaign_title">Campaign leads</string>
+    <string name="campaign_search">Search name, phone, email or #id</string>
+    <string name="campaign_start_calling">Start calling</string>
+    <string name="campaign_paused">Paused</string>
+    <string name="campaign_list_counts">%1$d numbers · %2$d untouched · %3$d interested</string>
+    <string name="campaign_from_list">From campaign: %1$s</string>
+    <string name="campaign_empty_title">No campaign numbers yet</string>
+    <string name="campaign_empty_line">Numbers from CP lists and old databases show here once a calling list is shared out.</string>
+    <string name="campaign_empty_filtered_title">No number matches</string>
+    <string name="campaign_empty_filtered_line">Try another stage, call result or list, or clear the filters.</string>
+    <string name="campaign_clear">Clear filters</string>
+    <string name="campaign_all_shown">That\'s all %1$d numbers.</string>
+
+    <!-- WhatsApp inbox (web Inbox.tsx) -->
+    <string name="inbox_title">WhatsApp Inbox</string>
+    <string name="inbox_chat">Chat</string>
+    <string name="inbox_demo">Demo</string>
+    <string name="inbox_all_inboxes">All inboxes</string>
+    <string name="inbox_choose_inbox">Choose an inbox</string>
+    <string name="inbox_your_number">Your number: %1$s</string>
+    <string name="inbox_search">Search</string>
+    <string name="inbox_more_filters">More filters</string>
+    <string name="inbox_any">Any</string>
+    <string name="inbox_unassigned">Unassigned</string>
+    <string name="inbox_f_label">Label</string>
+    <string name="inbox_f_date">Last message</string>
+    <string name="inbox_f_owner">Assigned to</string>
+    <string name="inbox_f_project">Project</string>
+    <string name="inbox_f_stage">Stage</string>
+    <string name="inbox_f_score">Score</string>
+    <string name="inbox_done">Done</string>
+    <string name="inbox_reset">Reset</string>
+    <string name="inbox_empty_title">No conversations</string>
+    <string name="inbox_empty_line">Replies from customers will appear here.</string>
+    <string name="inbox_open_lead">Open lead</string>
+    <string name="inbox_labels">Labels</string>
+    <string name="inbox_no_labels">No labels yet. An admin adds them in Settings.</string>
+    <string name="inbox_assign">Assign conversation</string>
+    <string name="inbox_assign_title">Assign conversation</string>
+    <string name="inbox_protected_title">Move protected leads?</string>
+    <string name="inbox_reason">Reason</string>
+    <string name="inbox_move_with_reason">Move with this reason</string>
+    <string name="inbox_window_open">Window open</string>
+    <string name="inbox_window_closed">Window closed</string>
+    <string name="inbox_window_rule">WhatsApp allows free text only within 24 hours of the customer\'s last message.</string>
+    <string name="inbox_no_messages">No messages yet</string>
+    <string name="inbox_no_messages_line">Every message stays linked to its lead.</string>
+    <string name="inbox_note_line">Internal note · %1$s · %2$s</string>
+    <string name="inbox_open_photo">Open photo</string>
+    <string name="inbox_open_attachment">Open attachment</string>
+    <string name="inbox_type_reply">Type a reply</string>
+    <string name="inbox_send">Send</string>
+    <string name="inbox_cancel">Cancel</string>
+    <string name="inbox_save">Save</string>
+    <string name="inbox_send_template">Send template</string>
+    <string name="inbox_template">Template</string>
+    <string name="inbox_no_templates">No approved templates yet.</string>
+    <string name="inbox_file">File</string>
+    <string name="inbox_send_file">Send file</string>
+    <string name="inbox_search_files">Search files</string>
+    <string name="inbox_kind_photos">Photos</string>
+    <string name="inbox_kind_pdfs">PDFs</string>
+    <string name="inbox_kind_videos">Videos</string>
+    <string name="inbox_no_files">No files here.</string>
+    <string name="inbox_note">Note</string>
+    <string name="inbox_note_hint">Internal note, never sent to the customer</string>
+    <string name="inbox_add">Add</string>
+    <string name="inbox_draft_reply">Draft reply</string>
+    <string name="inbox_drafting">Drafting…</string>
+    <string name="inbox_simulate">Simulate</string>
+    <string name="inbox_simulate_hint">Demo: type as the customer</string>
+</resources>

@@ -877,10 +877,11 @@ const settingsBody = z.object({
   daily_call_target: z.number().int().min(0).max(1000),
   daily_talk_minutes_target: z.number().int().min(0).max(1440),
   auto_callback_task_on_missed: z.boolean(),
+  recordings_enabled: z.boolean(),
 }).partial();
 const POLICY_KEYS = Object.keys(POLICY_DEFAULTS) as (keyof typeof POLICY_DEFAULTS)[];
 
-callMonitor.get('/call-settings', requirePermission('settings.manage'), (_req, res) => {
+callMonitor.get('/call-settings', requirePermission('settings.manage'), (req, res) => {
   const policy = syncPolicy();
   res.json({
     policy, notice: monitoringNotice(policy.scope), retention_days: getSetting('recording_retention_days', 0), offline_minutes: offlineMinutes(),
@@ -890,6 +891,8 @@ callMonitor.get('/call-settings', requirePermission('settings.manage'), (_req, r
       on_old_policy: get<{ n: number }>(`SELECT COUNT(*) n FROM call_devices WHERE status = 'active' AND deleted_at IS NULL AND policy_version_seen < ?`, policy.version)!.n,
     },
     max_upload_mb_limit: MAX_UPLOAD_MB_LIMIT,
+    // Only an admin turns "Call recording upload" on or off; admins themselves are never synced or recorded.
+    can_switch_recordings: req.user.role === 'admin',
   });
 });
 
@@ -897,6 +900,9 @@ callMonitor.put('/call-settings', requirePermission('settings.manage'), (req, re
   const b = settingsBody.parse(req.body);
   if (b.upload_hours && b.upload_hours.start >= b.upload_hours.end) throw new HttpError(400, 'The upload hours must end after they start.');
   const before = syncPolicy();
+  // "Call recording upload" is the admin's own switch: someone else who may manage settings cannot turn it.
+  const recordingsSwitched = b.recordings_enabled !== undefined && b.recordings_enabled !== before.recordings_enabled;
+  if (recordingsSwitched && req.user.role !== 'admin') throw new HttpError(403, 'Only an admin can switch call recording upload on or off.');
   const changed: string[] = [];
   tx(() => {
     const next: Record<string, unknown> = {};
@@ -914,6 +920,10 @@ callMonitor.put('/call-settings', requirePermission('settings.manage'), (req, re
   if (changed.length) audit(req, 'callsync.settings', 'settings', '', changed.join(', '));
   // Syncing every call on company phones is a big step, so it gets its own line in the audit log.
   if (changed.includes('scope') && b.scope === 'all') audit(req, 'callsync.scope_all', 'settings', '', 'Every call on company phones is now synced');
+  if (recordingsSwitched) {
+    audit(req, b.recordings_enabled ? 'callsync.recordings_on' : 'callsync.recordings_off', 'settings', 'call_sync_policy',
+      b.recordings_enabled ? 'Call recordings from company phones are uploaded again' : 'Call recordings are no longer uploaded; calls still sync');
+  }
   res.json({ ok: true, policy: syncPolicy() });
 });
 

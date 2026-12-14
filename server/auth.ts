@@ -8,8 +8,10 @@ import { all, get, getSetting, minutesFromNow, nowIso, run } from './db.ts';
 const scrypt = promisify(scryptCb) as (pw: string, salt: Buffer, len: number) => Promise<Buffer>;
 const COOKIE = 'archstone_session';
 const SESSION_MINUTES = 60 * 12;
-const REMEMBER_MINUTES = 60 * 24 * 30;
-const REMEMBER_LIMIT_DAYS = 90;
+// Owner's decision (2026-12-14): stay signed in on web and app. A remembered login lasts 60 days from the last use and asks for
+// the password again only once a year (or at once on sign out, password change or a paused account).
+const REMEMBER_MINUTES = 60 * 24 * 60;
+const REMEMBER_LIMIT_DAYS = 365;
 
 export interface SessionUser {
   id: number;

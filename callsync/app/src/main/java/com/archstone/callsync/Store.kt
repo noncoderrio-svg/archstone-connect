@@ -30,6 +30,8 @@ data class Policy(
     val recordOutgoing: Boolean = true,
     /** The admin's screenshot switch (Settings, Security in the CRM). Blocked until the CRM says otherwise. */
     val screenBlock: Boolean = true,
+    /** The admin's "Call recording upload" switch. Off: calls still sync, recordings are not uploaded. On until the CRM says otherwise. */
+    val recordingsEnabled: Boolean = true,
 ) {
     val wifiOnly get() = uploadNetwork == "wifi_only"
     val allCalls get() = scope == "all"
@@ -74,6 +76,7 @@ data class Policy(
                 recordIncoming = j.optBoolean("record_incoming", true),
                 recordOutgoing = j.optBoolean("record_outgoing", true),
                 screenBlock = j.optBoolean("screen_block", true),
+                recordingsEnabled = j.optBoolean("recordings_enabled", true),
             )
         }
     }
@@ -114,10 +117,45 @@ class Store(context: Context) {
     val deviceKey: String
         get() = prefs.getString("device_key", null) ?: UUID.randomUUID().toString().also { put("device_key", it) }
 
-    /** A folder the employee chose with the system folder picker, for phones whose recordings are not in the audio library. */
+    /**
+     * The first folder the employee chose with the system folder picker. Setting it replaces every chosen folder with this one
+     * (the older screens choose one folder); null forgets them all. The newer setup screen keeps several: see manualFolders.
+     */
     var folderUri: String?
-        get() = prefs.getString("folder_uri", null)
-        set(v) { if (v == null) prefs.edit().remove("folder_uri").apply() else put("folder_uri", v) }
+        get() = manualFolders.firstOrNull()
+        set(v) { manualFolders = listOfNotNull(v?.takeIf { it.isNotBlank() }) }
+
+    /** Every folder the employee chose with the system folder picker (for example SIM 1 and SIM 2, or the phone and the SD card). Chosen folders always win over the folder search. */
+    var manualFolders: List<String>
+        get() {
+            val saved = prefs.getString("folder_uris", null)
+            if (saved == null) return listOfNotNull(prefs.getString("folder_uri", null)?.takeIf { it.isNotBlank() }) // before several folders
+            return saved.split('\n').filter { it.isNotBlank() }
+        }
+        set(v) {
+            val list = v.filter { it.isNotBlank() }.distinct()
+            val edit = prefs.edit().putString("folder_uris", list.joinToString("\n"))
+            // The first one is also kept where an older app version on this phone looks for it.
+            if (list.isEmpty()) edit.remove("folder_uri") else edit.putString("folder_uri", list.first())
+            edit.apply()
+        }
+
+    // ---------- The folder search (RecordingSetup) ----------
+    /** The folder the search found, relative to its storage ("Recordings/Call"), and that storage. Empty when none. */
+    var autoFolder: String get() = str("auto_folder"); set(v) = put("auto_folder", v)
+    var autoFolderVolume: String get() = str("auto_folder_volume", FolderPaths.INTERNAL); set(v) = put("auto_folder_volume", v)
+    /** When the search last ran, and on which phone build and app version: a phone or app update makes it run again. */
+    var autoDetectedAt: Long get() = long("auto_detected_at"); set(v) = put("auto_detected_at", v)
+    var detectStamp: String get() = str("detect_stamp"); set(v) = put("detect_stamp", v)
+    /** The last search's best three, as JSON, so the screen shows them without searching again. */
+    var lastDetection: String get() = str("last_detection"); set(v) = put("last_detection", v)
+    /** When the folder in use was set (found or chosen). The "no new recordings" warning waits at least 2 days after it. */
+    var folderSetAt: Long get() = long("folder_set_at"); set(v) = put("folder_set_at", v)
+    /** The daily folder check: when it ran, what it found, and the newest recording it saw. */
+    var folderCheckAt: Long get() = long("folder_check_at"); set(v) = put("folder_check_at", v)
+    var folderState: String get() = str("folder_state", "NO_FOLDER"); set(v) = put("folder_state", v)
+    var folderMessage: String get() = str("folder_message"); set(v) = put("folder_message", v)
+    var newestRecordingMs: Long get() = long("newest_recording_ms"); set(v) = put("newest_recording_ms", v)
 
     // ---------- Dual-SIM selection & On-device private numbers ----------
     /** Which SIM slot is synced: "all" (both SIMs) or a specific 8-char SIM tag so the personal SIM stays private. */

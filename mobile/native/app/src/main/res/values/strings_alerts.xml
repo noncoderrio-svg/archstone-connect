@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Strong alerts (new leads, follow-up reminders): ring screen and Alerts settings. -->
+<resources>
+    <string name="alerts_ring_label">Archstone alert</string>
+    <string name="alerts_channel_lead">New lead — urgent</string>
+    <string name="alerts_channel_follow_up">Follow-up due</string>
+    <string name="alerts_channel_quiet">Alerts during quiet hours</string>
+</resources>

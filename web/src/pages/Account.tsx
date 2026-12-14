@@ -1,4 +1,4 @@
-import { Bell, BellRing, CalendarDays, Check, History, KeyRound, PhoneCall, ShieldCheck, UserRound } from 'lucide-react';
+import { Bell, BellRing, CalendarDays, Check, History, KeyRound, PhoneCall, ShieldCheck, Smartphone, UserRound } from 'lucide-react';
 import { useSearchParams } from 'react-router-dom';
 import { ALERT_KINDS } from '../../../shared/domain.ts';
 import { MySounds } from '../components/SoundSettings.tsx';
@@ -8,8 +8,8 @@ import { ROLE_LABELS } from '../../../shared/domain.ts';
 import { Page } from '../components/Layout.tsx';
 import { type Accent, Badge, Button, Card, ErrorNote, IconChip, Modal, Notice, PageHeader, Ring, Spinner, TextField, useAction, useToast } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
-import { useAuth } from '../lib/auth.tsx';
-import { inAndroidApp, registerDevice } from '../lib/device.ts';
+import { type CallSyncInfo, useAuth } from '../lib/auth.tsx';
+import { inAndroidApp, phonePermissions, registerDevice } from '../lib/device.ts';
 import { enableWebPush, webPushSupported } from '../lib/install.ts';
 import { dateTime } from '../lib/format.ts';
 import { SPOKEN_LABELS, type SpokenKey } from '../../../shared/spokenAlerts.ts';
@@ -234,6 +234,7 @@ function AppPushSection({ ready, devices, reload }: { ready: boolean; devices: n
  */
 function CallSyncSection() {
   const app = window.ArchstoneApp;
+  const { user, callSync } = useAuth();
   const read = () => { try { return JSON.parse(app?.callSyncStatus?.() ?? '{}'); } catch { return {}; } };
   const [status, setStatus] = useState<any>(read);
   const { busy, run } = useAction();
@@ -268,12 +269,69 @@ function CallSyncSection() {
           : 'Turn it on once. You will not need your password again.'}
       </p>
       <Button className="mt-2" variant={on ? 'secondary' : 'primary'} busy={busy} onClick={open}>{on ? 'Open call sync' : status.signed_in ? 'Finish setting up' : 'Turn on call sync'}</Button>
+      <RecordingsControls admin={user?.role === 'admin'} callSync={callSync} />
       {status.separate_app && (
         <p className="mt-2 text-xs text-warn-ink">
           {on ? 'The separate "CRM Call Sync" app is still on this phone. Uninstall it now: this app does its job.'
             : 'The separate "CRM Call Sync" app is on this phone. Turn this on first, then uninstall the separate app.'}
         </p>
       )}
+    </Section>
+  );
+}
+
+/**
+ * Android app 1.6+: call recordings set-up and "Test call recording". Employees only (admins are never synced or recorded),
+ * and only when call sync applies to this person. The app's own screens check the same again.
+ */
+function RecordingsControls({ admin, callSync }: { admin: boolean; callSync?: CallSyncInfo }) {
+  const app = window.ArchstoneApp;
+  if (admin || !callSync?.applies || !app?.openRecordings) return null;
+  if (!callSync.recordings_for_me) {
+    return <p className="mt-2 text-xs text-muted">Recording upload is off.{callSync.recordings_reason ? ` ${callSync.recordings_reason}` : ''}</p>;
+  }
+  return (
+    <div className="mt-2 flex flex-wrap gap-2">
+      <Button variant="secondary" onClick={() => app.openRecordings?.()}>Recordings setup</Button>
+      {app.openRecordingCheck && <Button variant="secondary" onClick={() => app.openRecordingCheck?.()}>Test recordings</Button>}
+    </div>
+  );
+}
+
+/** Android app 1.6+: what this phone allows the app to do (notifications, alarms, battery...), with a fix for each. */
+function PhonePermissionsSection() {
+  const app = window.ArchstoneApp;
+  const [status, setStatus] = useState(phonePermissions);
+  // Back from Android's settings pages: show the new state.
+  useEffect(() => {
+    const again = () => { if (!document.hidden) setStatus(phonePermissions()); };
+    document.addEventListener('visibilitychange', again);
+    return () => document.removeEventListener('visibilitychange', again);
+  }, []);
+  if (!status) return null;
+  const missing = status.items.filter((i) => !i.granted && !i.optional).length;
+  return (
+    <Section id="phone-permissions" tone={missing ? 'warn' : 'ok'} icon={<Smartphone size={20} />} title="Phone permissions"
+      hint="What this phone lets the app do, so alerts ring on time and call sync keeps working. You can change these at any time."
+      status={<Badge tone={missing ? 'amber' : 'green'}>{missing ? `${missing} to allow` : 'All set'}</Badge>}>
+      {status.items.length > 0 && (
+        <ul className="divide-y divide-line text-sm">
+          {status.items.map((item) => (
+            <li key={item.id} className="flex items-center justify-between gap-3 py-2">
+              <div className="min-w-0">
+                <div className="font-medium">{item.title}{item.optional ? <span className="ml-1 text-xs text-muted">(optional)</span> : null}</div>
+                {item.why && <div className="text-xs text-muted">{item.why}</div>}
+              </div>
+              {item.granted
+                ? <Badge tone="green">Allowed</Badge>
+                : item.optional
+                  ? <Button variant="secondary" onClick={() => app?.fixPermission?.(item.id)}>Allow</Button>
+                  : <Button variant="primary" onClick={() => app?.fixPermission?.(item.id)}>Fix</Button>}
+            </li>
+          ))}
+        </ul>
+      )}
+      <Button className="mt-2" variant="secondary" onClick={() => app?.openPermissions?.()}>Check phone permissions</Button>
     </Section>
   );
 }
@@ -327,6 +385,13 @@ export default function Account() {
     toast('Google is connected');
     setParams((p) => { const next = new URLSearchParams(p); next.delete('google'); return next; }, { replace: true });
   }, [params, setParams, toast]);
+
+  // A link to a section (the Android app opens /account#call-sync): scroll there once the page has loaded.
+  useEffect(() => {
+    if (loading || !data || !location.hash) return;
+    const el = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    el?.scrollIntoView({ block: 'start' });
+  }, [loading, data]);
 
   if (loading) return <Spinner />;
   if (error || !data) return <Page><ErrorNote>{error}</ErrorNote></Page>;
@@ -396,6 +461,7 @@ export default function Account() {
           ? <AppPushSection ready={data.app_push_ready} devices={data.app_devices} reload={reload} />
           : <PushSection enabled={data.push_enabled} publicKey={data.push_key} onChange={reload} />}
         <QuietNote quiet={data.quiet} />
+        {window.ArchstoneApp?.openPermissions && <PhonePermissionsSection />}
         {window.ArchstoneApp?.openCallSync && on('calls') && <CallSyncSection />}
 
         <Section id="google" tone="info" icon={<CalendarDays size={20} />} title="Google account" hint="Adds your site visits to Calendar, and lets you save contacts and copy documents to Drive."

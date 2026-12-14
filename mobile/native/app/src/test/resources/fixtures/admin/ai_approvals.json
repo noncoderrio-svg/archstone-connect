@@ -1,0 +1,37 @@
+{
+ "approvals": [
+  {
+   "id": "a-17",
+   "tool": "reassign_leads",
+   "label": "Reassign leads",
+   "summary": "Move 3 Skyline leads from Rahul Pawar to Vikram Joshi",
+   "count": 3,
+   "records": [
+    {
+     "name": "Meera Iyer",
+     "lead_id": 4,
+     "from": "Rahul Pawar",
+     "to": "Vikram Joshi"
+    },
+    {
+     "name": "Imran Shaikh",
+     "lead_id": 5,
+     "from": "Rahul Pawar",
+     "to": "Vikram Joshi"
+    },
+    {
+     "name": "Sana Qureshi",
+     "lead_id": 6,
+     "from": "Rahul Pawar",
+     "to": "Vikram Joshi"
+    }
+   ],
+   "warnings": [
+    "Rahul Pawar is absent today"
+   ],
+   "requester_name": "Asha Patil",
+   "question": "Give Rahul's Skyline leads to Vikram today",
+   "expires_at": "2026-12-15 06:00:00"
+  }
+ ]
+}

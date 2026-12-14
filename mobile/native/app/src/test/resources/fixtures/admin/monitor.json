@@ -1,0 +1,307 @@
+{
+ "staff": [
+  {
+   "id": 1,
+   "name": "Priya Nair",
+   "role": "admin",
+   "last_login_at": "2026-12-14 01:30:07",
+   "display_number": null,
+   "messages": 12,
+   "calls": 3,
+   "actions": 4,
+   "broadcasts": 2,
+   "sessions": 1
+  },
+  {
+   "id": 5,
+   "name": "Neha Deshpande",
+   "role": "closing_manager",
+   "last_login_at": null,
+   "display_number": "+919890090010",
+   "messages": 48,
+   "calls": 21,
+   "actions": 0,
+   "broadcasts": 0,
+   "sessions": 0
+  },
+  {
+   "id": 6,
+   "name": "Arjun Mehta",
+   "role": "closing_manager",
+   "last_login_at": null,
+   "display_number": "+919890090011",
+   "messages": 31,
+   "calls": 18,
+   "actions": 0,
+   "broadcasts": 0,
+   "sessions": 0
+  },
+  {
+   "id": 4,
+   "name": "Kavita Iyer",
+   "role": "payment_followup",
+   "last_login_at": null,
+   "display_number": null,
+   "messages": 0,
+   "calls": 0,
+   "actions": 0,
+   "broadcasts": 0,
+   "sessions": 0
+  },
+  {
+   "id": 3,
+   "name": "Rohan Kulkarni",
+   "role": "site_head",
+   "last_login_at": null,
+   "display_number": null,
+   "messages": 6,
+   "calls": 4,
+   "actions": 0,
+   "broadcasts": 0,
+   "sessions": 0
+  },
+  {
+   "id": 2,
+   "name": "Asha Patil",
+   "role": "sourcing_manager",
+   "last_login_at": null,
+   "display_number": null,
+   "messages": 22,
+   "calls": 9,
+   "actions": 0,
+   "broadcasts": 0,
+   "sessions": 0
+  },
+  {
+   "id": 7,
+   "name": "Vikram Joshi",
+   "role": "telecaller",
+   "last_login_at": null,
+   "display_number": "+919890090012",
+   "messages": 57,
+   "calls": 34,
+   "actions": 0,
+   "broadcasts": 0,
+   "sessions": 0
+  },
+  {
+   "id": 8,
+   "name": "Rahul Pawar",
+   "role": "telecaller",
+   "last_login_at": null,
+   "display_number": "+919890090013",
+   "messages": 40,
+   "calls": 25,
+   "actions": 0,
+   "broadcasts": 0,
+   "sessions": 0
+  }
+ ],
+ "totals": {
+  "sent": 214,
+  "received": 167,
+  "failed": 3,
+  "unanswered": 5
+ },
+ "feed": [
+  {
+   "id": 22,
+   "type": "created",
+   "title": "Lead created from Sheet Upload",
+   "created_at": "2026-12-14 01:30:11",
+   "actor": "Priya Nair",
+   "lead_id": 16,
+   "lead_name": "Sunita Rao"
+  },
+  {
+   "id": 21,
+   "type": "created",
+   "title": "Lead created from Sheet Upload",
+   "created_at": "2026-12-14 01:30:11",
+   "actor": "Priya Nair",
+   "lead_id": 15,
+   "lead_name": "Rahul Mehta"
+  },
+  {
+   "id": 20,
+   "type": "created",
+   "title": "Lead created from Sheet Upload",
+   "created_at": "2026-12-14 01:30:11",
+   "actor": "Priya Nair",
+   "lead_id": 14,
+   "lead_name": "Pooja Kulkarni"
+  },
+  {
+   "id": 19,
+   "type": "created",
+   "title": "Lead created from Sheet Upload",
+   "created_at": "2026-12-14 01:30:11",
+   "actor": "Priya Nair",
+   "lead_id": 13,
+   "lead_name": "Ankit Sharma"
+  },
+  {
+   "id": 18,
+   "type": "stage",
+   "title": "Stage: Contacted",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 6,
+   "lead_name": "Sana Qureshi"
+  },
+  {
+   "id": 17,
+   "type": "stage",
+   "title": "Stage: Contacted",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 5,
+   "lead_name": "Imran Shaikh"
+  },
+  {
+   "id": 16,
+   "type": "stage",
+   "title": "Stage: Site Visit Done",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 4,
+   "lead_name": "Meera Iyer"
+  },
+  {
+   "id": 15,
+   "type": "stage",
+   "title": "Stage: Qualified",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 3,
+   "lead_name": "Kabir Malhotra"
+  },
+  {
+   "id": 14,
+   "type": "stage",
+   "title": "Stage: Site Visit Scheduled",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 2,
+   "lead_name": "Zoya Khan"
+  },
+  {
+   "id": 13,
+   "type": "stage",
+   "title": "Stage: Working Deal",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 1,
+   "lead_name": "Aarav Shah"
+  },
+  {
+   "id": 12,
+   "type": "created",
+   "title": "Lead created from Housing.com",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 12,
+   "lead_name": "Nisha Patel"
+  },
+  {
+   "id": 11,
+   "type": "created",
+   "title": "Lead created from Channel Partner",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 11,
+   "lead_name": "Vikram Patel"
+  },
+  {
+   "id": 10,
+   "type": "created",
+   "title": "Lead created from Website",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 10,
+   "lead_name": "Ayesha Patel"
+  },
+  {
+   "id": 9,
+   "type": "created",
+   "title": "Lead created from MagicBricks",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 9,
+   "lead_name": "Dev Patel"
+  },
+  {
+   "id": 8,
+   "type": "created",
+   "title": "Lead created from Meta Ads",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 8,
+   "lead_name": "Farah Sayed"
+  },
+  {
+   "id": 7,
+   "type": "created",
+   "title": "Lead created from 99acres",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 7,
+   "lead_name": "Rohan Desai"
+  },
+  {
+   "id": 6,
+   "type": "created",
+   "title": "Lead created from WhatsApp",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 6,
+   "lead_name": "Sana Qureshi"
+  },
+  {
+   "id": 5,
+   "type": "created",
+   "title": "Lead created from Walk-in",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 5,
+   "lead_name": "Imran Shaikh"
+  },
+  {
+   "id": 4,
+   "type": "created",
+   "title": "Lead created from Referral",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 4,
+   "lead_name": "Meera Iyer"
+  },
+  {
+   "id": 3,
+   "type": "created",
+   "title": "Lead created from Google Ads",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 3,
+   "lead_name": "Kabir Malhotra"
+  },
+  {
+   "id": 2,
+   "type": "created",
+   "title": "Lead created from Meta Ads",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 2,
+   "lead_name": "Zoya Khan"
+  },
+  {
+   "id": 1,
+   "type": "created",
+   "title": "Lead created from Website",
+   "created_at": "2026-12-14 01:30:07",
+   "actor": null,
+   "lead_id": 1,
+   "lead_name": "Aarav Shah"
+  }
+ ],
+ "pending_broadcasts": []
+}

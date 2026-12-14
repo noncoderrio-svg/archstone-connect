@@ -1,0 +1,38 @@
+{
+ "settings": {
+  "retention_days": 180,
+  "audit_retention_days": 0
+ },
+ "tables": [
+  {
+   "name": "ai_conversations",
+   "rows": 416,
+   "oldest": "2026-09-16 04:00:00"
+  },
+  {
+   "name": "ai_messages",
+   "rows": 2870,
+   "oldest": "2026-09-16 04:00:00"
+  },
+  {
+   "name": "ai_tool_calls",
+   "rows": 74,
+   "oldest": "2026-09-16 04:00:00"
+  },
+  {
+   "name": "ai_usage",
+   "rows": 1842,
+   "oldest": "2026-09-16 04:00:00"
+  },
+  {
+   "name": "ai_pending_actions",
+   "rows": 112,
+   "oldest": "2026-09-16 04:00:00"
+  },
+  {
+   "name": "ai_jobs",
+   "rows": 9,
+   "oldest": "2026-09-16 04:00:00"
+  }
+ ]
+}

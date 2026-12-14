@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { after, test } from 'node:test';
 
 const root = join(import.meta.dirname, '..');
-const read = (p: string) => readFileSync(join(root, p), 'utf8');
+const read = (p: string) => readFileSync(join(root, p), 'utf8').replace(/\r\n/g, '\n');
 const permissions = (xml: string) => [...xml.matchAll(/<uses-permission[^>]*android:name="([^"]+)"/g)].map((m) => m[1]);
 
 function sources(dir: string): string[] {
@@ -20,12 +20,13 @@ function sources(dir: string): string[] {
   return out;
 }
 
-test('the main app asks for the microphone, and nothing else new', () => {
+test('the main app asks for the microphone; camera only for photo uploads (app 1.6)', () => {
   const xml = read('mobile/android/app/src/main/AndroidManifest.xml');
   const p = permissions(xml);
   assert.ok(p.includes('android.permission.RECORD_AUDIO'));
   assert.ok(p.includes('android.permission.MODIFY_AUDIO_SETTINGS'));
-  assert.ok(!p.includes('android.permission.CAMERA'), 'no camera');
+  // App 1.6: the camera is for taking a photo to upload in the CRM, never in the background.
+  assert.ok(!xml.includes('FOREGROUND_SERVICE_CAMERA'), 'no camera in the background');
   assert.ok(!xml.includes('FOREGROUND_SERVICE_MICROPHONE'), 'no recording in the background');
   assert.match(xml, /android\.hardware\.microphone" android:required="false"/);
   assert.match(xml, /Call sync never uses it/);
@@ -45,10 +46,10 @@ test('call sync (built in and the separate app) never asks for the microphone', 
   }
 });
 
-test('version 1.5 (code 6), same debug signing as before', () => {
+test('version 1.6 (code 8), same debug signing as before', () => {
   const gradle = read('mobile/android/app/build.gradle');
-  assert.match(gradle, /versionCode 6\b/);
-  assert.match(gradle, /versionName "1\.5"/);
+  assert.match(gradle, /versionCode 8\b/);
+  assert.match(gradle, /versionName "1\.6"/);
   assert.doesNotMatch(gradle, /signingConfig/);
 });
 
@@ -64,7 +65,7 @@ test('MainActivity: mic for the CRM only, sound only, and tells the web it can d
   assert.match(java, /RESOURCE_AUDIO_CAPTURE/);
   assert.match(java, /static boolean isCrmOrigin\(String origin\)/);
   assert.match(java, /@JavascriptInterface\s+public boolean micVoice\(\) \{\s+return onCrmPage\(\);/);
-  assert.match(java, /setWebChromeClient\(new VoiceChromeClient\(getBridge\(\)\)\)/);
+  assert.match(java, /setWebChromeClient\(new VoiceChromeClient\(this, getBridge\(\)\)\)/);
   // App 1.5: RECORD_AUDIO is asked for only when the person switches "Hey CRM" on, never at app start.
   const create = java.slice(java.indexOf('public void onCreate(Bundle'), java.indexOf('\n    }\n', java.indexOf('public void onCreate(Bundle')));
   assert.ok(create.length > 50, 'onCreate was found');
