@@ -4,6 +4,7 @@ import com.archstone.connect.screens.ScreenshotApp
 import com.archstone.connect.ui.admin.broadcasts.BroadcastsScreen
 import com.archstone.connect.ui.admin.marketing.MarketingScreen
 import com.archstone.connect.ui.admin.routing.LeadRoutingScreen
+import androidx.compose.ui.test.performScrollToNode
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.ParameterizedRobolectricTestRunner
@@ -70,6 +71,9 @@ class GrowthScreensTest(dark: Boolean) : AdminShots(dark) {
 
     @Test fun broadcasts() {
         show { BroadcastsScreen(graph, admin, onBack = {}) }
+        waitFor("Harbour Square offer")
+        // 3.0 type is taller, so the second broadcast sits below the fold of the lazy list: scroll it in.
+        compose.onNode(androidx.compose.ui.test.hasScrollToIndexAction()).performScrollToNode(androidx.compose.ui.test.hasText("Year-end site visit invite"))
         waitFor("Year-end site visit invite")
         shot("broadcasts_01_list")
         tap("New broadcast")

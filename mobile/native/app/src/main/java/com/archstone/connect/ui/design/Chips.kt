@@ -33,6 +33,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.runtime.remember
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.outlined.AcUnit
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
@@ -87,14 +101,57 @@ fun CountPill(count: Int, modifier: Modifier = Modifier, alert: Boolean = false,
 fun StageChip(stage: String, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) =
     Pill(stage, Domain.stageTone(stage), modifier, dot = true, onClick = onClick, trailing = if (onClick != null) Icons.Outlined.ExpandMore else null)
 
+/**
+ * A lead's temperature, icons over words (3.0): Hot is a flickering flame with the lead's heat score (0–100) beside
+ * it, Warm a sun, Cold a snowflake. Screen readers still hear "Hot lead, heat 92".
+ */
 @Composable
-fun TemperatureChip(t: String?, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null) {
+fun TemperatureChip(t: String?, modifier: Modifier = Modifier, onClick: (() -> Unit)? = null, score: Int? = null) {
     if (t.isNullOrEmpty()) {
         if (onClick != null) Pill("Set temperature", Tone.Slate, modifier, onClick = onClick, trailing = Icons.Outlined.ExpandMore)
         return
     }
-    Pill(t, Domain.temperatureTone(t), modifier, icon = if (t == "Hot") Icons.Outlined.LocalFireDepartment else null, onClick = onClick,
-        trailing = if (onClick != null) Icons.Outlined.ExpandMore else null)
+    val trailing = if (onClick != null) Icons.Outlined.ExpandMore else null
+    when (t) {
+        "Hot" -> FireChip(score, modifier, onClick, trailing)
+        "Warm" -> Pill(t, Domain.temperatureTone(t), modifier, icon = Icons.Outlined.WbSunny, onClick = onClick, trailing = trailing)
+        "Cold" -> Pill(t, Domain.temperatureTone(t), modifier, icon = Icons.Outlined.AcUnit, onClick = onClick, trailing = trailing)
+        else -> Pill(t, Domain.temperatureTone(t), modifier, onClick = onClick, trailing = trailing)
+    }
+}
+
+/** The Hot tag: a coral flame that flickers (still when animations are off) and the heat score, if known. */
+@Composable
+private fun FireChip(score: Int?, modifier: Modifier, onClick: (() -> Unit)?, trailing: ImageVector?) {
+    val c = Crm.colors
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val still = remember {
+        runCatching { android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
+    }
+    val flicker = if (still) null else rememberInfiniteTransition(label = "fire")
+    val s = flicker?.animateFloat(1f, 1.14f, infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "fireScale")
+    val r = flicker?.animateFloat(-5f, 5f, infiniteRepeatable(tween(820, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "fireTilt")
+    val heat = score?.coerceIn(0, 100)
+    val said = if (heat != null) "Hot lead, heat $heat" else "Hot lead"
+    Row(
+        modifier.clip(CrmShape.chip).background(c.brand2.copy(alpha = 0.16f))
+            .border(1.dp, c.brand2.copy(alpha = if (onClick != null) 0.55f else 0.25f), CrmShape.chip)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = "Change temperature", onClick = onClick).heightIn(min = 36.dp) else Modifier)
+            .semantics(mergeDescendants = true) { contentDescription = said }
+            .padding(start = 7.dp, end = if (trailing != null) 8.dp else 9.dp, top = 3.dp, bottom = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            Icons.Filled.LocalFireDepartment, null,
+            Modifier.size(15.dp).graphicsLayer {
+                transformOrigin = TransformOrigin(0.5f, 0.9f)
+                scaleX = s?.value ?: 1f; scaleY = s?.value ?: 1f; rotationZ = r?.value ?: 0f
+            },
+            tint = c.brand2,
+        )
+        if (heat != null) { Spacer(Modifier.width(3.dp)); Text(heat.toString(), style = CrmText.badge.copy(fontWeight = FontWeight.ExtraBold), color = c.brand2, maxLines = 1) }
+        if (trailing != null) { Spacer(Modifier.width(2.dp)); Icon(trailing, null, Modifier.size(18.dp), tint = c.brand2) }
+    }
 }
 
 /** Labels (coloured from the CRM directory), then the warning tags (Enquired again, Possible duplicate, Several callers). */

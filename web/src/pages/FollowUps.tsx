@@ -99,7 +99,7 @@ export default function FollowUps() {
         <div className="min-w-48 flex-1">
           <p className="flex flex-wrap items-center gap-1.5">
             <Link to={`/leads/${t.lead_id}`} className="font-semibold text-ink hover:text-brand-ink hover:underline">{t.lead_name}</Link>
-            <TempBadge value={t.temperature} />
+            <TempBadge value={t.temperature} score={t.score} />
             {open ? <Badge tone={DUE_BADGE[due.tone]}>{due.text}</Badge> : <Badge tone="green">Completed</Badge>}
           </p>
           <p className="truncate text-[13px] text-muted">{t.type} · {dateTime(t.completed_at ?? t.due_at)}{t.project_name ? ` · ${t.project_name}` : ''}{manager && t.owner_name ? ` · ${t.owner_name}` : ''}</p>

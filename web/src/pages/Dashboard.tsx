@@ -521,7 +521,7 @@ export default function Dashboard() {
                     <span className="block truncate font-medium text-ink">{l.name}</span>
                     <span className="block truncate text-[13px] text-muted">{l.project_name ?? 'No project'} · {l.source} · {ago(l.created_at)}</span>
                   </span>
-                  <TempBadge value={l.temperature} />
+                  <TempBadge value={l.temperature} score={l.score} />
                   <ArrowRight size={15} className="tile-go hidden text-muted sm:block" aria-hidden="true" />
                 </Link>
               </li>

@@ -70,7 +70,7 @@ export default function WorkQueue() {
                   </div>
                   <div className="flex shrink-0 items-center gap-2">
                     {tab === 'fresh' && <Badge tone="red">{ago(l.created_at)}</Badge>}
-                    <TempBadge value={l.temperature} />
+                    <TempBadge value={l.temperature} score={l.score} />
                   </div>
                 </Link>
               </li>

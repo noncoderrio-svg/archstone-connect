@@ -14,6 +14,9 @@ export const COLOR_THEMES = [
 ] as const;
 export type ColorTheme = (typeof COLOR_THEMES)[number]['key'];
 
+/** Dark is the default, as in the app. Only an explicit choice of light turns it off. */
+const storedDark = () => localStorage.getItem('theme') !== 'light';
+
 const read = (): ColorTheme => {
   const saved = localStorage.getItem('color-theme');
   return COLOR_THEMES.some((t) => t.key === saved) ? (saved as ColorTheme) : 'terracotta';
@@ -27,11 +30,11 @@ const apply = (theme: ColorTheme, dark: boolean) => {
   document.querySelector('meta[name="theme-color"]')?.setAttribute('content', getComputedStyle(root).getPropertyValue('--nav-from').trim() || '#15181e');
 };
 
-apply(read(), localStorage.getItem('theme') === 'dark');
+apply(read(), storedDark());
 
 export function useColorTheme() {
   const [theme, setTheme] = useState<ColorTheme>(read);
-  const [dark, setDark] = useState(() => localStorage.getItem('theme') === 'dark');
+  const [dark, setDark] = useState(() => storedDark());
   useEffect(() => {
     localStorage.setItem('color-theme', theme);
     localStorage.setItem('theme', dark ? 'dark' : 'light');

@@ -37,7 +37,7 @@ function PasswordModal({ value, user, mustChange, onClose }: NewPassword & { onC
       </div>
       <div className="mt-3 flex flex-wrap justify-end gap-2">
         <Button onClick={() => void copy(message, 'Sign-in message copied')}><Copy size={15} />Copy sign-in message</Button>
-        {wa && <a href={wa} target="_blank" rel="noreferrer" className="btn inline-flex h-10 items-center gap-1.5 rounded-xl bg-[#128c4b] px-3.5 text-sm font-medium text-white hover:bg-[#0e7a40]">Send on WhatsApp</a>}
+        {wa && <a href={wa} target="_blank" rel="noreferrer" className="btn inline-flex h-10 items-center gap-1.5 rounded-xl bg-[var(--wa-solid)] px-3.5 text-sm font-medium text-white hover:bg-[#0e7a40]">Send on WhatsApp</a>}
         <Button variant="primary" onClick={onClose}>Done</Button>
       </div>
       {wa && <p className="mt-2 text-right text-xs text-muted">WhatsApp opens with the message ready. Nothing is sent until you press send there.</p>}

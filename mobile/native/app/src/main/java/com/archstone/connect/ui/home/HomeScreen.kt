@@ -132,6 +132,8 @@ data class HomeUi(
     /** Managers: leads with several callers / possible duplicate groups (from the leads list counts). */
     val severalCallers: Int? = null,
     val duplicateGroups: Int? = null,
+    /** Telecaller / sales: today's call leaderboard (GET /leaderboard/today); empty hides the card. */
+    val board: List<com.archstone.connect.ui.shell.TodayRow> = emptyList(),
 )
 
 @OptIn(FlowPreview::class)
@@ -164,6 +166,7 @@ class HomeViewModel(
             }
             val team = async { if (kind == HomeKind.Manager) call { flow.dashboardTeam() }.getOrNull()?.leaderboard else null }
             val progress = async { if (kind != HomeKind.Payments) call { flow.briefProgress() }.getOrNull()?.progress else null }
+            val board = async { if (kind == HomeKind.MyDay) call { flow.leaderboardToday() }.getOrNull()?.rows else null }
             call { graph.client.api.dashboard() }
                 .onSuccess { d -> _ui.update { it.copy(dashboard = d, error = null) } }
                 .onFailure { e ->
@@ -176,6 +179,7 @@ class HomeViewModel(
                     loading = false, refreshing = false, brief = brief.await() ?: it.brief,
                     hot = hotPage?.leads?.take(5) ?: it.hot, fresh = fresh.await()?.leads?.take(5) ?: it.fresh,
                     team = team.await() ?: it.team, progress = progress.await() ?: it.progress,
+                    board = board.await() ?: it.board,
                     severalCallers = hotPage?.severalCallers ?: it.severalCallers, duplicateGroups = hotPage?.duplicateGroups ?: it.duplicateGroups,
                 )
             }
@@ -269,6 +273,10 @@ fun HomeScreen(vm: HomeViewModel, session: Session, summary: FollowupsSummary?, 
                     item { SectionHeader(stringResource(R.string.flow_home_team), count = ui.team.size, action = stringResource(R.string.flow_see_all), onAction = nav.team) }
                     item { TeamStrip(ui.team) }
                 }
+            }
+            if (kind == HomeKind.MyDay && ui.board.any { it.callsToday > 0 }) {
+                item { SectionHeader("Today's calls") }
+                item { TodayBoardCard(ui.board.take(5), session.user.id) }
             }
             ui.brief?.items?.takeIf { it.isNotEmpty() }?.let { items ->
                 item { SectionHeader("Today's plan") }
@@ -537,4 +545,36 @@ private fun QuietLine(text: String) {
 object HomeRules {
     /** Ask AI shows only when the company's AI is on and this person may use it (web nav: feature ai + ai.use). */
     fun askAiShown(aiEnabled: Boolean, canUseAi: Boolean) = aiEnabled && canUseAi
+}
+
+/** Today's calls: the top five callers, you highlighted, a small trophy for first place. Hidden by the caller when empty. */
+@Composable
+private fun TodayBoardCard(rows: List<com.archstone.connect.ui.shell.TodayRow>, meId: Long) {
+    CrmCard(Modifier.padding(horizontal = 16.dp), padding = PaddingValues(vertical = 6.dp, horizontal = 8.dp)) {
+        Column {
+            rows.forEachIndexed { i, r ->
+                val me = r.id == meId
+                Row(
+                    Modifier.fillMaxWidth().heightIn(min = 52.dp)
+                        .clip(com.archstone.connect.ui.design.CrmShape.field)
+                        .background(if (me) Crm.colors.brandSoft else androidx.compose.ui.graphics.Color.Transparent)
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(Modifier.width(28.dp), contentAlignment = Alignment.Center) {
+                        if (i == 0) Icon(com.archstone.connect.ui.design.CrmIcons.Trophy, "First place", tint = Crm.colors.gold, modifier = Modifier.size(22.dp))
+                        else Text("${i + 1}", style = CrmText.label, color = Crm.colors.muted)
+                    }
+                    Spacer(Modifier.width(8.dp))
+                    com.archstone.connect.ui.design.Avatar(r.name, if (me) Tone.Brand else Tone.Slate, 32.dp)
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        if (me) "${r.name} (you)" else r.name, style = CrmText.rowTitle, color = if (me) Crm.colors.brandInk else Crm.colors.ink,
+                        maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
+                    )
+                    Text("${r.callsToday}", style = CrmText.statValue, color = if (me) Crm.colors.brandInk else Crm.colors.ink)
+                }
+            }
+        }
+    }
 }

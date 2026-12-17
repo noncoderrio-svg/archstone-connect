@@ -332,7 +332,7 @@ class ScreenshotTest(private val dark: Boolean) {
     @Test fun more() {
         shell(null)
         waitFor("Priya Nair", substring = true)
-        compose.onAllNodes(hasText("More") and hasClickAction()).onLast().performClick()
+        compose.onAllNodes(hasText("Me") and hasClickAction()).onLast().performClick()
         waitFor("App permissions")
         shot("14_more")
     }

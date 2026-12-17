@@ -4,6 +4,9 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
@@ -334,7 +337,7 @@ fun Shell(
         Column(Modifier.fillMaxSize().padding(bottom = if (onTab) pad.calculateBottomPadding() else androidx.compose.ui.unit.Dp(0f))) {
             if (offline) com.archstone.connect.ui.design.OfflineBanner()
             Box(Modifier.weight(1f)) {
-                NavHost(nav, startDestination = flow.start.route, enterTransition = { fadeIn() }, exitTransition = { fadeOut() }) {
+                NavHost(nav, startDestination = flow.start.route, enterTransition = { fadeIn(tween(220)) + slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 24 } }, exitTransition = { fadeOut(tween(120)) }) {
                     composable("home") {
                         val home: HomeViewModel = viewModel { HomeViewModel(graph, session) }
                         HomeScreen(home, session, summary, HomeNav(

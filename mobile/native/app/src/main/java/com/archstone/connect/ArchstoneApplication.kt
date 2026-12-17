@@ -60,6 +60,8 @@ class AppGraph(private val context: Context, server: String = BuildConfig.CRM_SE
         // Snoozed and settling alerts, and alert notifications with customer names, go too.
         onSignedOut = {
             clearLegacyCookies(); live.stop(); directoryCache = null
+            runCatching { com.archstone.connect.callerid.CallerPrefs.clearCache(context) }
+            android.os.Handler(android.os.Looper.getMainLooper()).post { runCatching { com.archstone.connect.callerid.CallerCard.hide(context) } }
             runCatching { FollowUpSync.stop(context) }
             runCatching { com.archstone.connect.alerts.AlertNotifier.clearAll(context) }
         },

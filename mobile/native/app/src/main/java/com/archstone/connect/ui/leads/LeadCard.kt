@@ -111,7 +111,7 @@ fun LeadCard(
             }
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 StageChip(lead.stage)
-                if (!lead.temperature.isNullOrEmpty()) TemperatureChip(lead.temperature)
+                if (!lead.temperature.isNullOrEmpty()) TemperatureChip(lead.temperature, score = lead.score)
                 lead.lastDisposition?.let { com.archstone.connect.ui.design.Pill(it, Domain.dispositionTone(it)) }
             }
             TagRow(lead.labels, lead.flags, labelColors)

@@ -4,29 +4,31 @@ import androidx.compose.material3.Typography
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.Font
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontVariation
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.sp
 import com.archstone.connect.R
 
-/** The web's sans (Anek Latin 400-700), bundled so it works offline. */
-val AnekLatin = FontFamily(
-    Font(R.font.anek_latin_regular, FontWeight.Normal),
-    Font(R.font.anek_latin_medium, FontWeight.Medium),
-    Font(R.font.anek_latin_semibold, FontWeight.SemiBold),
-    Font(R.font.anek_latin_bold, FontWeight.Bold),
-)
+/*
+ * 3.0 look: Plus Jakarta Sans, the Archstone HRMS app's face (OFL, mobile/native/licenses), one variable font bundled
+ * so it works offline. The old names stay so every screen picks it up: [AnekLatin] is the body face, [Playfair] the
+ * display face (Jakarta ExtraBold, as in HRMS).
+ */
+@OptIn(androidx.compose.ui.text.ExperimentalTextApi::class)
+private fun jw(w: Int) = Font(R.font.jakarta, FontWeight(w), variationSettings = FontVariation.Settings(FontVariation.weight(w)))
 
-/** The web's display face, for big headings only. */
-val Playfair = FontFamily(Font(R.font.playfair_display, FontWeight.SemiBold))
+val Jakarta = FontFamily(jw(400), jw(500), jw(600), jw(700), jw(800))
+val AnekLatin = Jakarta
+val Playfair = FontFamily(jw(800))
 
 private fun s(size: Int, line: Int, weight: FontWeight = FontWeight.Normal, family: FontFamily = AnekLatin, tracking: Double = 0.0) =
     TextStyle(fontFamily = family, fontWeight = weight, fontSize = size.sp, lineHeight = line.sp, letterSpacing = tracking.sp)
 
 val CrmTypography = Typography(
-    displayLarge = s(44, 52, FontWeight.SemiBold, Playfair),
-    displayMedium = s(36, 44, FontWeight.SemiBold, Playfair),
-    displaySmall = s(30, 38, FontWeight.SemiBold, Playfair),
-    headlineLarge = s(28, 36, FontWeight.SemiBold, Playfair),
+    displayLarge = s(44, 52, FontWeight.ExtraBold, Playfair),
+    displayMedium = s(36, 44, FontWeight.ExtraBold, Playfair),
+    displaySmall = s(30, 38, FontWeight.ExtraBold, Playfair),
+    headlineLarge = s(28, 36, FontWeight.ExtraBold, Playfair),
     headlineMedium = s(24, 32, FontWeight.SemiBold),
     headlineSmall = s(21, 28, FontWeight.SemiBold),
     titleLarge = s(20, 26, FontWeight.SemiBold),

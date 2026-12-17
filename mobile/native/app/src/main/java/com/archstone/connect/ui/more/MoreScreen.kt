@@ -161,7 +161,7 @@ fun MoreScreen(
     LazyColumn(Modifier.fillMaxSize(), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 24.dp)) {
         item {
             Column(Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
-                Text("More", style = CrmText.pageTitle, color = c.ink, modifier = Modifier.padding(start = 4.dp))
+                Text("Me", style = CrmText.pageTitle, color = c.ink, modifier = Modifier.padding(start = 4.dp))
                 Spacer(Modifier.height(12.dp))
                 CrmCard(tone = Tone.Brand) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
@@ -198,6 +198,8 @@ fun MoreScreen(
                     Hairline(inset = 68.dp)
                     Row2(Icons.Outlined.TextFields, "Display & text size", "Larger text, replay the tour", onDisplay, t = Tone.Violet)
                 }
+                Hairline(inset = 68.dp)
+                com.archstone.connect.callerid.CallerCardSettings()
                 Hairline(inset = 68.dp)
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

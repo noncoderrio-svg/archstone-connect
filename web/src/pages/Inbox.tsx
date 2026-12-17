@@ -301,7 +301,7 @@ export default function Inbox() {
                     <span className="flex justify-between gap-2"><span className="truncate font-medium text-ink">{c.name}</span><span className="shrink-0 text-xs text-muted">{timeAgo(c.last_message_at)}</span></span>
                     <span className="flex items-center justify-between gap-2">
                       <span className="truncate text-[13px] text-muted">{numbers?.monitor && c.number_label ? `${c.number_label}: ` : c.last_direction === 'out' ? 'You: ' : ''}{c.last_body}</span>
-                      {!!c.unread_count && <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[#128c4b] px-1 text-[11px] font-medium text-white">{c.unread_count}</span>}
+                      {!!c.unread_count && <span className="flex h-5 min-w-5 shrink-0 items-center justify-center rounded-full bg-[var(--wa-solid)] px-1 text-[11px] font-medium text-white">{c.unread_count}</span>}
                     </span>
                     {!!c.labels.length && <span className="mt-0.5 flex flex-wrap gap-1">{c.labels.map((l: string) => <LabelChip key={l} name={l} catalog={catalog} />)}</span>}
                   </span>

@@ -22,6 +22,9 @@ interface FlowApi {
     /** GET /api/dashboard, the parts Home's team strip reads (leaderboard is managers only). */
     @GET("dashboard") suspend fun dashboardTeam(): TeamDashboard
 
+    /** GET /api/leaderboard/today: top callers today (names and counts only), for every role. */
+    @GET("leaderboard/today") suspend fun leaderboardToday(): TodayBoard
+
     /** GET /api/brief, the month's target progress (server/services/reports.ts targetProgress). */
     @GET("brief") suspend fun briefProgress(): BriefProgress
 
@@ -77,3 +80,9 @@ data class TargetProgress(
 
 @Serializable
 data class BriefProgress(val progress: TargetProgress? = null)
+
+@Serializable
+data class TodayRow(val id: Long = 0, val name: String = "", @SerialName("calls_today") val callsToday: Int = 0)
+
+@Serializable
+data class TodayBoard(val rows: List<TodayRow> = emptyList())

@@ -5,27 +5,36 @@
 @import '@fontsource-variable/playfair-display';
 @import 'tailwindcss';
 
+/* Plus Jakarta Sans (OFL), the same face as the Archstone HRMS and the Android app. The old faces stay as fallbacks. */
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  src: url('/fonts/PlusJakartaSans.ttf') format('truetype');
+  font-weight: 200 800;
+  font-style: normal;
+  font-display: swap;
+}
+
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
-  --bg: #f5f4f2;
+  --bg: #f3f2ee;
   --surface: #ffffff;
   --surface-2: #f8f7f5;
   --ink: #1b1f27;
   --body: #3b4049;
-  --muted: #6b7079;
+  --muted: #666b74;
   --line: #e6e3df;
-  --brand: #b9531b;
-  --brand-strong: #a8481a;
+  --brand: #b4561f;
+  --brand-strong: #9a4a1a;
   --brand-soft: #fcebdf;
   --brand-ink: #9a4215;
   --accent: #2f6b8a;
   --accent-soft: #e3eff5;
   --accent-ink: #1f4f68;
   --shadow-card: 0 1px 2px rgb(27 31 39 / 4%), 0 14px 34px -22px rgb(27 31 39 / 24%);
-  --nav-from: #15181e;
-  --nav-to: #1f232b;
-  --nav-glow: rgb(232 105 32 / 38%);
+  --nav-from: #0e1013;
+  --nav-to: #121317;
+  --nav-glow: rgb(240 100 60 / 38%);
   --banner-from: #a8481a;
   --banner-to: #7a3412;
   /* Status, chart and motion tokens. These do not follow the colour theme. */
@@ -34,7 +43,7 @@
   --danger: #dc2626; --danger-soft: #fdeaea; --danger-ink: #991b1b; --danger-solid: #dc2626;
   --nav-ink: #cbd5e1; --nav-muted: #94a3b8; --nav-ring: var(--nav-to);
   --info: var(--accent); --info-soft: var(--accent-soft); --info-ink: var(--accent-ink);
-  --wa: #128c4b; --wa-soft: #dcf3e5;
+  --wa: #128c4b; --wa-solid: #0f7a41; --wa-soft: #dcf3e5;
   --chart-1: var(--brand); --chart-2: #0f9d76; --chart-3: var(--accent); --chart-4: #7c5cd6;
   --shadow-pop: 0 2px 4px rgb(27 31 39 / 6%), 0 22px 44px -20px rgb(27 31 39 / 34%);
   --motion-out: cubic-bezier(0.16, 1, 0.3, 1);
@@ -42,8 +51,8 @@
   --dur-1: 120ms; --dur-2: 180ms; --dur-3: 260ms; --dur-chart: 700ms;
   --tabbar-h: calc(4.75rem + env(safe-area-inset-bottom));
   /* 2026-12 premium layer. --brand-2 is the warmer, lighter partner of the brand (it follows the colour theme). */
-  --brand-2: #e86920;
-  --nav-accent: #f5a25d;
+  --brand-2: #d9542e;
+  --nav-accent: #ff7a55;
   /* Supporting accent tones for icons, chips and charts. Use the -ink tone for text on the -soft tone. */
   --violet: #7c5cd6; --violet-soft: #efeafd; --violet-ink: #5236a8;
   --gold: #d4931f; --gold-soft: #fdf1dc; --gold-ink: #87560c;
@@ -62,30 +71,30 @@
   --ok: #34d399; --ok-soft: #0f2e25; --ok-ink: #a7f3d0;
   --warn: #fbbf24; --warn-soft: #3a2a0b; --warn-ink: #fde68a;
   --danger: #f87171; --danger-soft: #3b1414; --danger-ink: #fecaca;
-  --wa: #128c4b; --wa-soft: #17452f;
+  --wa: #128c4b; --wa-solid: #0f7a41; --wa-soft: #17452f;
   --chart-2: #34d399; --chart-4: #a78bfa;
   --shadow-pop: 0 2px 4px rgb(0 0 0 / 40%), 0 22px 40px -18px rgb(0 0 0 / 85%);
-  --bg: #111317;
-  --surface: #1a1d23;
-  --surface-2: #22262e;
-  --ink: #f1f5f9;
-  --body: #cbd5e1;
-  --muted: #94a3b8;
-  --line: #30343d;
-  --brand: #e86920;
-  --brand-strong: #f08a4b;
-  --brand-soft: #3a2316;
-  --brand-ink: #f5a877;
+  --bg: #0e1013;
+  --surface: #171a1f;
+  --surface-2: #1d2027;
+  --ink: #eceef1;
+  --body: #c8ccd4;
+  --muted: #a3a9b4;
+  --line: #2a2f38;
+  --brand: #f0643c;
+  --brand-strong: #f58463;
+  --brand-soft: #3a2018;
+  --brand-ink: #ff9a7a;
   --accent: #6fb0d0;
   --accent-soft: #16303d;
   --accent-ink: #a9d3e7;
   --shadow-card: 0 1px 2px rgb(0 0 0 / 30%), 0 14px 30px -20px rgb(0 0 0 / 75%);
-  --nav-from: #0c0e11;
-  --nav-to: #15181e;
-  --nav-glow: rgb(232 105 32 / 30%);
+  --nav-from: #0a0b0e;
+  --nav-to: #121317;
+  --nav-glow: rgb(240 100 60 / 30%);
   --banner-from: #9a4215;
   --banner-to: #3a1a09;
-  --brand-2: #f5a25d;
+  --brand-2: #f0643c;
   /* In dark mode the brand is light and carries dark text, so the gradient stays light from end to end. */
   --brand-grad: linear-gradient(135deg, var(--brand-2) 0%, var(--brand) 55%, color-mix(in srgb, var(--brand) 88%, #000) 100%);
   --brand-grad-hover: linear-gradient(135deg, var(--brand) 0%, color-mix(in srgb, var(--brand) 85%, #000) 100%);
@@ -147,6 +156,14 @@
   --nav-from: #140a17; --nav-to: #221026; --nav-glow: rgb(232 121 249 / 22%); --banner-from: #701a75; --banner-to: #2a0a2e;
 }
 
+/* Default theme: the primary gradient is the app's, with white text in light and dark. Other colour themes keep their own. */
+:root[data-theme='terracotta'], .dark[data-theme='terracotta'] {
+  --brand-grad: linear-gradient(135deg, #b5561f 0%, #8e5b4c 100%);
+  --brand-grad-hover: linear-gradient(135deg, #a24c1a 0%, #7d4f42 100%);
+}
+[data-theme='terracotta'] .btn-primary,
+[data-theme='terracotta'] .brand-grad { color: #fff; }
+
 @theme inline {
   --color-bg: var(--bg);
   --color-surface: var(--surface);
@@ -191,7 +208,11 @@
   --color-gold: var(--gold);
   --color-gold-soft: var(--gold-soft);
   --color-gold-ink: var(--gold-ink);
-  --font-sans: 'Anek Latin', system-ui, sans-serif;
+  --font-sans: 'Plus Jakarta Sans', 'Anek Latin', system-ui, sans-serif;
+  /* Big soft shapes like the app: cards 20px (2xl), tiles 24px (3xl), buttons 22px. */
+  --radius-xl: 1rem;
+  --radius-2xl: 1.25rem;
+  --radius-3xl: 1.5rem;
   --font-display: 'Playfair Display Variable', Georgia, serif;
 }
 
@@ -954,9 +975,10 @@ html.page-hidden .sky-win, html.page-hidden .sky-crane, html.page-hidden .sky-gl
 /* ---------- Menu (sidebar) ---------- */
 /* The open page: a lit glass pill with a glowing bar on its left edge. */
 .nav-active {
-  background: linear-gradient(90deg, rgb(255 255 255 / 17%), rgb(255 255 255 / 5%));
+  background: linear-gradient(90deg, color-mix(in srgb, var(--nav-accent) 30%, transparent), color-mix(in srgb, var(--nav-accent) 10%, transparent));
   color: #fff;
-  box-shadow: inset 0 0 0 1px rgb(255 255 255 / 9%), 0 10px 24px -14px var(--nav-glow);
+  border-radius: 9999px;
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--nav-accent) 38%, transparent), 0 10px 24px -14px var(--nav-glow);
 }
 .nav-bar {
   position: absolute;
@@ -1170,3 +1192,20 @@ html.page-hidden .ai-composer-busy { animation-play-state: paused; }
 @media (prefers-reduced-motion: reduce) { .ai-composer-busy { animation: none; background-position: 50% 0; } .ai-suggest { transition: none; } .ai-suggest:hover { transform: none; } }
 .ai-cmd-editor .ai-cmd-step { background: var(--surface); }
 @media (prefers-reduced-motion: reduce) { .ai-job { animation: none; } }
+
+/* ---------- 3.0 look: soft lift on cards you can open, list stagger, flame flicker. All of it stops for reduced motion. ---------- */
+@media (hover: hover) {
+  a.card, button.card, .card.cursor-pointer { transition: transform var(--dur-2) var(--motion-out), box-shadow var(--dur-2) var(--motion-out); }
+  a.card:hover, button.card:hover, .card.cursor-pointer:hover { transform: translate3d(0, -2px, 0); box-shadow: var(--shadow-pop); }
+}
+.stagger > * { animation-duration: 240ms; animation-timing-function: var(--motion-out); }
+@keyframes flame-flicker {
+  0%, 100% { transform: scale(1) rotate(0deg); }
+  30% { transform: scale(1.1, 1.06) rotate(-3deg); }
+  60% { transform: scale(0.96, 1.04) rotate(2deg); }
+}
+.flame-flicker { transform-origin: 50% 90%; animation: flame-flicker 1.8s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  a.card:hover, button.card:hover, .card.cursor-pointer:hover { transform: none; }
+  .flame-flicker { animation: none; }
+}

@@ -25,7 +25,7 @@ export function ScoreCard({ leadId, canEdit }: { leadId: number; canEdit: boolea
     <Card tone="gold">
       <CardHeader tone="gold" icon={<Gauge size={16} />} title={`Score ${data.score}`}
         hint={`Hot from ${data.lines.hot}, Warm from ${data.lines.warm}. Every point below has a reason.`}
-        action={<TempBadge value={data.temperature} />} />
+        action={<TempBadge value={data.temperature} score={data.score} />} />
       <div className="space-y-3 px-4 pb-4">
         {data.suggestions.map((s: any) => (
           <div key={s.id} className="rounded-xl border border-violet-300/50 bg-violet-50/60 p-3 text-sm dark:bg-violet-950/20">

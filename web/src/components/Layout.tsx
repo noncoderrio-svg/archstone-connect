@@ -258,7 +258,7 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
   // One count per menu item. A missing or zero number shows no badge.
   const badges: Record<string, { n: number; cls: string; activeCls?: string; what: string }> = {
     '/followups': { n: overdue, cls: 'bg-danger-solid text-white', what: 'overdue' },
-    '/inbox': { n: counts?.unread ?? 0, cls: 'bg-wa text-white', what: 'unread' },
+    '/inbox': { n: counts?.unread ?? 0, cls: 'bg-[var(--wa-solid)] text-white', what: 'unread' },
     '/approvals': { n: can('approval.review') ? counts?.approvals ?? 0 : 0, cls: 'bg-warn-soft text-warn-ink', what: 'waiting' },
     '/visits': { n: counts?.visits_today ?? 0, cls: 'bg-white/15 text-white', what: 'today' },
     '/security': { n: counts?.security_flags ?? 0, cls: 'bg-danger-solid text-white', what: 'open' },

@@ -351,6 +351,19 @@ const monthStart = () => {
 /** The India date of a stored UTC time, in SQL. */
 const istDate = (column: string) => `date(${column}, '+330 minutes')`;
 
+/** Today's call leaderboard for every signed-in role (the Home card): names and call counts only. One company, so everyone is in scope. */
+admin.get('/leaderboard/today', (req, res) => {
+  const today = dayStart();
+  const rows = all<{ id: number; name: string; calls_today: number }>(
+    `SELECT u.id, u.name,
+       (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.created_at >= ?) AS calls_today
+     FROM users u WHERE u.role IN ('closing_manager','telecaller') AND u.status = 'active'
+     ORDER BY calls_today DESC, u.name ASC LIMIT 10`,
+    today,
+  );
+  res.json({ rows });
+});
+
 admin.get('/dashboard', (req, res) => {
   const { scope, enquiries, count } = countsFor(req);
   const user = req.user;

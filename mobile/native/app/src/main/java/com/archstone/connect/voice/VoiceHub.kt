@@ -129,6 +129,8 @@ class VoiceHub(
         if (both != null) _extras.value = both.second
         val first = _config.value == null
         _config.value = c
+        // The caller card may say a caller's name only when the admin allows names aloud.
+        com.archstone.connect.callerid.CallerPrefs.rememberSpeakNames(appContext, c.speakNames)
         // The person's own pick when the admin still allows it, else the admin's default language.
         if (first || lang.code !in c.languages) {
             lang = listOf(savedLang, c.defaultLanguage, c.languages.firstOrNull())

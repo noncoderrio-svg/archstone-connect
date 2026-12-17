@@ -59,7 +59,7 @@ class MainActivity : ComponentActivity() {
         }
 
         setContent {
-            val theme by graph.prefs.themeChoice.collectAsStateWithLifecycle(initialValue = ThemeChoice.System)
+            val theme by graph.prefs.themeChoice.collectAsStateWithLifecycle(initialValue = ThemeChoice.Dark)
             ArchstoneTheme(dark = isDark(theme)) {
                 // Large text (Display & text size) covers sign-in and onboarding too, not only the app's screens.
                 LargeTextScope {

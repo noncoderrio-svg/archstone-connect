@@ -13,6 +13,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.test.hasClickAction
+import androidx.compose.ui.test.hasScrollToIndexAction
+import androidx.compose.ui.test.performScrollToNode
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.hasText
 import androidx.compose.ui.test.junit4.createAndroidComposeRule
@@ -203,9 +205,17 @@ class LeadsScreensTest(private val dark: Boolean) {
 
     private fun waitForPost(match: (Pair<String, String>) -> Boolean) = compose.waitUntil(10_000) { fake.posts.any(match) }
 
-    private fun click(text: String) = compose.onAllNodesWithText(text).onLast().performClick()
+    // The 3.0 rows are taller (flame + heat score, Jakarta type), so a lead further down the page may not be composed yet: bring it in.
+    private fun reveal(text: String) {
+        if (compose.onAllNodesWithText(text).fetchSemanticsNodes().isEmpty()) {
+            compose.onNode(hasScrollToIndexAction()).performScrollToNode(hasText(text))
+            compose.waitForIdle()
+        }
+    }
 
-    private fun pick(name: String) = compose.onNodeWithText(name).performTouchInput { longClick() }
+    private fun click(text: String) { reveal(text); compose.onAllNodesWithText(text).onLast().performClick() }
+
+    private fun pick(name: String) { reveal(name); compose.onNodeWithText(name).performTouchInput { longClick() } }
 
     // ---------- List ----------
 

@@ -117,6 +117,7 @@ import com.archstone.connect.ui.design.TabItem
 import androidx.compose.foundation.layout.navigationBarsPadding
 import com.archstone.connect.ui.design.Pill
 import com.archstone.connect.ui.design.SkeletonCards
+import com.archstone.connect.ui.design.WinCelebration
 import com.archstone.connect.ui.design.StageChip
 import com.archstone.connect.ui.design.TagRow
 import com.archstone.connect.ui.design.TemperatureChip
@@ -188,6 +189,8 @@ fun LeadDetailScreen(
         onDispose { owner.lifecycle.removeObserver(obs); vm.setVisible(false) }
     }
     LaunchedEffect(vm) { vm.messages.collect { snackbar.showSnackbar(it) } }
+    var winName by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(vm) { vm.wins.collect { winName = it } }
 
     val d = ui.detail
     val lead = d?.lead
@@ -397,6 +400,8 @@ fun LeadDetailScreen(
             }
         }
     }
+
+    WinCelebration(visible = winName != null, title = "Booked!", subtitle = winName?.takeIf { it.isNotBlank() }) { winName = null }
 
     if (d != null) when (sheet) {
         Sheet.Note -> NoteSheet(ui.busy, onDismiss = { sheet = Sheet.None }) { text -> vm.addNote(text) { sheet = Sheet.None } }

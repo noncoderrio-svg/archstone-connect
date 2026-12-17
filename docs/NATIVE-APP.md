@@ -82,7 +82,7 @@ $env:JAVA_HOME='D:\AndroidDev\jdk'; $env:GRADLE_USER_HOME='D:\AndroidDev\gradle'
 .\gradlew.bat recordRoborazziDebug   # re-records app/screenshots/*.png
 ```
 
-- The shipped APK is the **debug build**, signed with this machine's default debug key, exactly like 1.5. Check the certificate with `D:\AndroidDev\sdk\build-tools\35.0.0\apksigner.bat verify --print-certs <apk>`. Its SHA-256 must be `4f4218b85383fdaf422df5654b040df3bd2b06cc887f69e584f2aa08f56232f2`. Never create or replace a keystore: a different key means the app can't install over 1.5.
+- The shipped APK is the **debug build**, signed with this machine's default debug key, exactly like 1.5. Check the certificate with `D:\AndroidDev\sdk\build-tools\35.0.0\apksigner.bat verify --print-certs <apk>`. Its SHA-256 must be `61eaa2dc10f1047942c58e3371c32bcff7913ab21a46dbf740d4f59c75bcb921` from 3.0 on (owner decision 18 Dec 2026: the old debug key was lost on 17 Dec, so 3.0 is a fresh install; 1.x–2.0 used `4f4218b8…6232f2`). Never create or replace a keystore: a different key means the app can't install over 1.5.
 - To point a build at the local sandbox in the emulator, add `-Parchstone.server=http://10.0.2.2:4100`.
 - Check the package with `aapt2 dump badging <apk>`: it should show package `com.archstone.connect`, versionCode 7, versionName 2.0.
 

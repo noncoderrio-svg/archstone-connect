@@ -72,6 +72,9 @@ class LeadDetailViewModel(internal val graph: AppGraph, val session: Session, va
     val ui: StateFlow<LeadUi> = _ui.asStateFlow()
     private val _messages = MutableSharedFlow<String>(extraBufferCapacity = 8)
     val messages: SharedFlow<String> = _messages.asSharedFlow()
+    /** A flat was booked at once (not sent for approval): the lead's name, for the "Booked!" celebration. */
+    private val _wins = MutableSharedFlow<String>(extraBufferCapacity = 1)
+    val wins: SharedFlow<String> = _wins.asSharedFlow()
 
     @Volatile private var visible = false
     @Volatile private var calling = false
@@ -287,6 +290,7 @@ class LeadDetailViewModel(internal val graph: AppGraph, val session: Session, va
             call { leadApi.book(unitId, BookBody(leadId, amount, discount, note.trim().take(500))) }
                 .onSuccess { r ->
                     _messages.tryEmit(if (r.status == "booked") "Flat booked." else "Booking sent for approval.")
+                    if (r.status == "booked") _wins.tryEmit(_ui.value.detail?.lead?.name.orEmpty())
                     graph.live.emit("approvals")
                     after(); load(quiet = true)
                 }

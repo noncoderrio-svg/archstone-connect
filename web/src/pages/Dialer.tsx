@@ -579,7 +579,7 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
               <p className="text-muted tabular-nums">{prettyPhone(lead.phone)}</p>
             </div>
           </div>
-          <TempBadge value={lead.temperature} />
+          <TempBadge value={lead.temperature} score={lead.score} />
         </div>
         <p className="mt-2 text-sm">{[data.project?.name, lead.configuration, lead.budget_lakhs ? lakhs(lead.budget_lakhs) : '', lead.source].filter(Boolean).join(' · ')}</p>
         <div className="mt-1 flex flex-wrap gap-1.5"><Badge>{lead.stage}</Badge>{lead.intent && lead.intent !== 'general' && <Badge tone="brand">Asked about {lead.intent}</Badge>}</div>

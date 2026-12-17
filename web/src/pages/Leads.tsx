@@ -155,7 +155,7 @@ function Board({ leads, onMoved }: { leads: any[]; onMoved: () => void }) {
               {cards.map((l) => (
                 <Link key={l.id} to={`/leads/${l.id}`} draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', String(l.id))}
                   className="press block rounded-lg border border-line bg-surface px-3 py-2 shadow-[0_1px_2px_rgb(0_0_0/6%)] hover:border-brand hover:shadow-[var(--shadow-raise)]">
-                  <span className="flex items-center justify-between gap-2"><span className="truncate font-medium text-ink">{l.name}</span><TempBadge value={l.temperature} /></span>
+                  <span className="flex items-center justify-between gap-2"><span className="truncate font-medium text-ink">{l.name}</span><TempBadge value={l.temperature} score={l.score} /></span>
                   <span className="mt-0.5 block truncate text-[13px] text-muted">{l.project_name ?? 'No project'} · {lakhs(l.budget_lakhs)}</span>
                   <span className="block truncate text-xs text-muted">{l.owner_name ?? 'Unassigned'}</span>
                 </Link>
@@ -446,7 +446,7 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
                     <Link to={`/leads/${l.id}`} className="tile-row flex items-start gap-3 px-4 py-3">
                       <Avatar name={l.name} />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center justify-between gap-2"><span className="truncate font-semibold text-ink">{l.name}</span><TempBadge value={l.temperature} /></span>
+                        <span className="flex items-center justify-between gap-2"><span className="truncate font-semibold text-ink">{l.name}</span><TempBadge value={l.temperature} score={l.score} /></span>
                         <span className="block truncate text-[13px] text-muted tabular-nums">{prettyPhone(l.phone)}</span>
                         <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
                           <Badge tone={stageTone(l.stage)}>{l.stage}</Badge>
@@ -502,7 +502,7 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
                             </span>
                           </span>
                         </td>
-                        <td className="px-3 py-2"><span className="flex items-center gap-1.5 whitespace-nowrap"><Badge tone={stageTone(l.stage)}>{l.stage}</Badge><TempBadge value={l.temperature} /></span></td>
+                        <td className="px-3 py-2"><span className="flex items-center gap-1.5 whitespace-nowrap"><Badge tone={stageTone(l.stage)}>{l.stage}</Badge><TempBadge value={l.temperature} score={l.score} /></span></td>
                         <td className="px-3 py-2 whitespace-nowrap">{l.next_task_at ? <NextFollowUp at={l.next_task_at} /> : <span className="text-muted">—</span>}</td>
                         <td className="px-3 py-2">{l.project_name ?? '—'}<span className="block text-[13px] text-muted">{l.configuration}</span></td>
                         <td className="px-3 py-2 whitespace-nowrap tabular-nums">{lakhs(l.budget_lakhs)}</td>

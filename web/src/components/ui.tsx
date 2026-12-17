@@ -18,7 +18,7 @@
  * CSS classes (styles.css): brand-grad (gradient fill), text-grad (gradient text), tone-<accent>, icon-chip, card-accent,
  *   page-band, pattern-arch (line pattern for dark surfaces), press (tap squeeze), dot-halo, stat-hero, nav-active.
  */
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, ChevronLeft, Ellipsis, Eye, EyeOff, LoaderCircle, RotateCw, TriangleAlert, X } from 'lucide-react';
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, ChevronLeft, Ellipsis, Eye, EyeOff, Flame, LoaderCircle, RotateCw, Snowflake, Sun, TriangleAlert, X } from 'lucide-react';
 import {
   Children, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useCallback,
   type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEventHandler,
@@ -50,10 +50,10 @@ const VARIANTS: Record<Variant, string> = {
   secondary: 'btn-secondary bg-surface text-ink border border-line shadow-[0_1px_1px_rgb(27_31_39/4%)] hover:bg-surface-2',
   ghost: 'text-body hover:bg-surface-2',
   danger: 'bg-danger-solid text-white hover:bg-[color-mix(in_srgb,var(--danger-solid)_86%,#000)]',
-  whatsapp: 'bg-wa text-white hover:bg-[color-mix(in_srgb,var(--wa)_86%,#000)]',
+  whatsapp: 'bg-[var(--wa-solid)] text-white hover:bg-[color-mix(in_srgb,var(--wa-solid)_86%,#000)]',
 };
 const buttonClass = (variant: Variant, size: 'sm' | 'md', className?: string) => cx(
-  'btn inline-flex items-center justify-center gap-1.5 rounded-xl font-medium whitespace-nowrap disabled:opacity-50',
+  'btn inline-flex items-center justify-center gap-1.5 rounded-[22px] font-medium whitespace-nowrap disabled:opacity-50',
   size === 'sm' ? 'h-8 px-2.5 text-[13px] max-sm:h-10 max-sm:px-3' : 'h-10 px-3.5 text-sm max-sm:h-11',
   VARIANTS[variant],
   className,
@@ -828,9 +828,27 @@ export const Badge = ({ tone = 'neutral', children, dot }: { tone?: keyof typeof
   );
 };
 
-export const TempBadge = ({ value }: { value: string }) => (
-  <Badge tone={value === 'Hot' ? 'red' : value === 'Warm' ? 'amber' : 'neutral'}>{value}</Badge>
-);
+/** Lead temperature as an icon: a flickering flame with the heat score for Hot, a sun for Warm, a snowflake for Cold. The word stays for screen readers. */
+export const TempBadge = ({ value, score }: { value: string; score?: number | null }) => {
+  if (value === 'Hot') {
+    const heat = score != null && Number.isFinite(Number(score)) ? Math.round(Number(score)) : null;
+    return (
+      <Badge tone="red">
+        <span role="img" aria-label={heat != null ? `Hot lead, heat ${heat}` : 'Hot lead'} className="inline-flex items-center gap-1">
+          <Flame size={13} className="flame-flicker" aria-hidden="true" />
+          {heat != null && <span className="num" aria-hidden="true">{heat}</span>}
+        </span>
+      </Badge>
+    );
+  }
+  const Icon = value === 'Warm' ? Sun : value === 'Cold' ? Snowflake : null;
+  return (
+    <Badge tone={value === 'Warm' ? 'amber' : 'neutral'}>
+      {Icon && <Icon size={13} aria-hidden="true" />}
+      {value}
+    </Badge>
+  );
+};
 
 // ---------- Forms ----------
 const FIELD = 'field rounded-xl border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted focus:border-brand focus:ring-2 focus:ring-brand/15 focus:outline-none';

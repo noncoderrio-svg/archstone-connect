@@ -7,7 +7,7 @@ import androidx.compose.material.icons.filled.AlarmOn
 import androidx.compose.material.icons.filled.EventAvailable
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
-import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.AccountCircle
 import androidx.compose.material.icons.filled.PhoneInTalk
 import androidx.compose.material.icons.filled.Place
 import androidx.compose.material.icons.filled.SupervisorAccount
@@ -16,7 +16,7 @@ import androidx.compose.material.icons.outlined.AlarmOn
 import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
-import androidx.compose.material.icons.outlined.Menu
+import androidx.compose.material.icons.outlined.AccountCircle
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material.icons.outlined.Place
 import androidx.compose.material.icons.outlined.SupervisorAccount
@@ -46,7 +46,7 @@ enum class TabDest(val route: String, @StringRes val label: Int, val icon: Image
     Visits("visits", R.string.flow_tab_visits, Icons.Outlined.Place, Icons.Filled.Place),
     Bookings("bookings", R.string.flow_tab_bookings, Icons.Outlined.EventAvailable, Icons.Filled.EventAvailable),
     Payments("payments", R.string.flow_tab_payments, Icons.Outlined.AccountBalanceWallet, Icons.Filled.AccountBalanceWallet),
-    More("more", R.string.flow_tab_more, Icons.Outlined.Menu, Icons.Filled.Menu);
+    More("more", R.string.flow_tab_more, Icons.Outlined.AccountCircle, Icons.Filled.AccountCircle);
 
     companion object {
         fun of(route: String) = entries.firstOrNull { it.route == route }

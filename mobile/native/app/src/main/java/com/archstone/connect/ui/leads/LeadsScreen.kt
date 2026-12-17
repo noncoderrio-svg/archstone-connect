@@ -5,6 +5,7 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Environment
 import android.provider.OpenableColumns
+import android.speech.RecognizerIntent
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -153,6 +154,20 @@ fun LeadsScreen(
     val nearEnd by remember { derivedStateOf { (list.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= list.layoutInfo.totalItemsCount - 6 } }
     LaunchedEffect(nearEnd, ui.leads.size) { if (nearEnd) vm.loadMore() }
 
+    // Voice search: the phone's own speech screen (no microphone permission for this app); the first phrase heard goes into the search.
+    val speak = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val heard = r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim().orEmpty()
+        if (r.resultCode == android.app.Activity.RESULT_OK && heard.isNotEmpty()) vm.setQuery(heard)
+    }
+    val startVoice: () -> Unit = {
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE, "en-IN")
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Say a name or number")
+        try { speak.launch(intent) }
+        catch (_: android.content.ActivityNotFoundException) { scope.launch { snackbar.showSnackbar("Voice search isn't available on this phone") } }
+    }
+
     // WhatsApp: the phone's app when the number may be used, else the CRM's own chat with this lead.
     val whatsapp: (LeadSummary) -> Unit = { l ->
         val usable = Domain.dialable(l.phone, l.phoneMasked) && l.waOptedOutAt == null
@@ -222,6 +237,8 @@ fun LeadsScreen(
         )
         Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             SearchField(ui.query, vm::setQuery, "Search name, phone, email or lead ID", Modifier.weight(1f))
+            Spacer(Modifier.width(4.dp))
+            IconAction(CrmIcons.Mic, "Search by voice", startVoice)
             Spacer(Modifier.width(8.dp))
             IconAction(CrmIcons.SlidersHorizontal, "Filters", { filterKey = null; sheet = Sheet.Filters },
                 t = if (ui.filters.activeCount > 0) Tone.Brand else null, badge = ui.filters.activeCount)
@@ -264,6 +281,8 @@ fun LeadsScreen(
                             val picked = if (ui.selecting) lead.id in ui.selected else null
                             SwipeLead(
                                 lead = lead,
+                                // 3.0: rows glide into place when the list filters, sorts or refreshes.
+                                modifier = Modifier.animateItem(),
                                 enabled = !ui.selecting,
                                 busy = callUi.checkingLeadId == lead.id,
                                 onCall = { callLead(lead) },
@@ -520,13 +539,14 @@ private fun BulkBar(ui: LeadsUi, gates: LeadsGates, onAssign: () -> Unit, onStag
 /** Swipe right to call, left to WhatsApp. The card springs back; nothing is removed. Off while picking. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun SwipeLead(lead: LeadSummary, enabled: Boolean, busy: Boolean, onCall: () -> Unit, onWhatsApp: () -> Unit, content: @Composable () -> Unit) {
+private fun SwipeLead(lead: LeadSummary, enabled: Boolean, busy: Boolean, onCall: () -> Unit, onWhatsApp: () -> Unit, modifier: Modifier = Modifier, content: @Composable () -> Unit) {
     val canCall = enabled && Domain.dialable(lead.phone, lead.phoneMasked) && !lead.doNotContact
     val canWa = enabled && !lead.doNotContact
     val state = rememberSwipeToDismissBoxState()
     val scope = rememberCoroutineScope()
     SwipeToDismissBox(
         state = state,
+        modifier = modifier,
         onDismiss = { v ->
             when (v) {
                 SwipeToDismissBoxValue.StartToEnd -> if (canCall && !busy) onCall()

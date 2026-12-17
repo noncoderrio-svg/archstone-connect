@@ -4,7 +4,7 @@ import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 
-// Brand tokens from web/src/styles.css (@theme, default "Archstone" orange), light and dark.
+// Colour tokens, light and dark (names follow web/src/styles.css).
 
 @Immutable
 data class CrmColors(
@@ -29,10 +29,13 @@ data class CrmColors(
     val chart: List<Color> get() = listOf(brand, ok, accent, violet)
 }
 
+// 3.0 look: the Archstone HRMS palette (orbit-hr native Kit.kt) — charcoal ground, deep orange brand, coral accent.
+// Brand fills carry white text in both modes (4.5:1+); bright coral (brand2) is for icons, dots and the fire tag.
+
 val LightCrm = CrmColors(
-    bg = Color(0xFFF5F4F2), surface = Color(0xFFFFFFFF), surface2 = Color(0xFFF8F7F5), ink = Color(0xFF1B1F27),
-    body = Color(0xFF3B4049), muted = Color(0xFF6B7079), line = Color(0xFFE6E3DF),
-    brand = Color(0xFFB9531B), brandStrong = Color(0xFFA8481A), brandSoft = Color(0xFFFCEBDF), brandInk = Color(0xFF9A4215), brand2 = Color(0xFFE86920),
+    bg = Color(0xFFF3F2EE), surface = Color(0xFFFFFFFF), surface2 = Color(0xFFF7F6F3), ink = Color(0xFF14181F),
+    body = Color(0xFF3B4049), muted = Color(0xFF5F6673), line = Color(0xFFE6E3DD),
+    brand = Color(0xFFB4561F), brandStrong = Color(0xFF8A3F14), brandSoft = Color(0xFFFBE6D9), brandInk = Color(0xFF8A3F14), brand2 = Color(0xFFF26B4E),
     accent = Color(0xFF2F6B8A), accentSoft = Color(0xFFE3EFF5), accentInk = Color(0xFF1F4F68),
     ok = Color(0xFF0F9D76), okSoft = Color(0xFFE1F5EE), okInk = Color(0xFF0B6B51),
     warn = Color(0xFFB7791F), warnSoft = Color(0xFFFDF3DC), warnInk = Color(0xFF7A4D0B),
@@ -40,27 +43,26 @@ val LightCrm = CrmColors(
     wa = Color(0xFF128C4B), waSoft = Color(0xFFDCF3E5), waInk = Color(0xFF0B6B3A),
     violet = Color(0xFF7C5CD6), violetSoft = Color(0xFFEFEAFD), violetInk = Color(0xFF5236A8),
     gold = Color(0xFFD4931F), goldSoft = Color(0xFFFDF1DC), goldInk = Color(0xFF87560C),
-    navFrom = Color(0xFF15181E), navTo = Color(0xFF1F232B), navInk = Color(0xFFCBD5E1), navMuted = Color(0xFF94A3B8), navAccent = Color(0xFFF5A25D),
+    navFrom = Color(0xFF16181D), navTo = Color(0xFF1B1E24), navInk = Color(0xFFECEEF1), navMuted = Color(0xFFA3A9B4), navAccent = Color(0xFFF26B4E),
     onBrand = Color(0xFFFFFFFF),
-    bannerFrom = Color(0xFFA8481A), bannerTo = Color(0xFF7A3412),
+    bannerFrom = Color(0xFFB5561F), bannerTo = Color(0xFF8E5B4C),
     dangerSolid = Color(0xFFDC2626),
 )
 
 val DarkCrm = CrmColors(
-    bg = Color(0xFF111317), surface = Color(0xFF1A1D23), surface2 = Color(0xFF22262E), ink = Color(0xFFF1F5F9),
-    body = Color(0xFFCBD5E1), muted = Color(0xFF94A3B8), line = Color(0xFF30343D),
-    brand = Color(0xFFE86920), brandStrong = Color(0xFFF08A4B), brandSoft = Color(0xFF3A2316), brandInk = Color(0xFFF5A877), brand2 = Color(0xFFF5A25D),
+    bg = Color(0xFF0E1013), surface = Color(0xFF171A1F), surface2 = Color(0xFF22262D), ink = Color(0xFFECEEF1),
+    body = Color(0xFFCDD1D8), muted = Color(0xFFA3A9B4), line = Color(0xFF2B2F37),
+    brand = Color(0xFFC9501F), brandStrong = Color(0xFFF0643C), brandSoft = Color(0xFF3A1E14), brandInk = Color(0xFFFFB59A), brand2 = Color(0xFFF0643C),
     accent = Color(0xFF6FB0D0), accentSoft = Color(0xFF16303D), accentInk = Color(0xFFA9D3E7),
-    ok = Color(0xFF34D399), okSoft = Color(0xFF0F2E25), okInk = Color(0xFFA7F3D0),
-    warn = Color(0xFFFBBF24), warnSoft = Color(0xFF3A2A0B), warnInk = Color(0xFFFDE68A),
+    ok = Color(0xFF3CC48A), okSoft = Color(0xFF0F2E25), okInk = Color(0xFFA7F3D0),
+    warn = Color(0xFFF2B43C), warnSoft = Color(0xFF3A2A0B), warnInk = Color(0xFFFDE68A),
     danger = Color(0xFFF87171), dangerSoft = Color(0xFF3B1414), dangerInk = Color(0xFFFECACA),
     wa = Color(0xFF128C4B), waSoft = Color(0xFF17452F), waInk = Color(0xFF86EFAC),
     violet = Color(0xFFA78BFA), violetSoft = Color(0xFF251C45), violetInk = Color(0xFFDDD6FE),
-    gold = Color(0xFFFBBF24), goldSoft = Color(0xFF3A2A0B), goldInk = Color(0xFFFDE68A),
-    navFrom = Color(0xFF0C0E11), navTo = Color(0xFF15181E), navInk = Color(0xFFCBD5E1), navMuted = Color(0xFF94A3B8), navAccent = Color(0xFFF5A25D),
-    // In dark mode the brand colour carries dark text (web styles.css).
-    onBrand = Color(0xFF111317),
-    bannerFrom = Color(0xFF9A4215), bannerTo = Color(0xFF3A1A09),
+    gold = Color(0xFFF2B43C), goldSoft = Color(0xFF3A2A0B), goldInk = Color(0xFFFDE68A),
+    navFrom = Color(0xFF0E1013), navTo = Color(0xFF171A1F), navInk = Color(0xFFECEEF1), navMuted = Color(0xFFA3A9B4), navAccent = Color(0xFFF0643C),
+    onBrand = Color(0xFFFFFFFF),
+    bannerFrom = Color(0xFFB5561F), bannerTo = Color(0xFF8E5B4C),
     dangerSolid = Color(0xFFDC2626),
 )
 

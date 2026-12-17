@@ -44,14 +44,13 @@ fun BrandWordmark(modifier: Modifier = Modifier, height: Dp = 44.dp) {
 }
 
 /**
- * The web's brand gradient (--brand-grad) for primary fills. At night the web keeps the brand light, so the gradient
- * stays light too and carries dark text ([Crm.colors].onBrand).
+ * The 3.0 (HRMS) primary fill: deep orange to warm brown, the same in light and dark. It carries white text
+ * ([Crm.colors].onBrand).
  */
 @Composable
 fun brandGradient(): Brush {
     val c = Crm.colors
-    return if (crmDark()) Brush.linearGradient(listOf(c.brand2, c.brand, mix(c.brand, 0.88f, Color.Black)))
-    else Brush.linearGradient(listOf(mix(c.brand2, 0.42f, c.brand), c.brand, mix(c.brandStrong, 0.74f, Color(0xFF2B1D17))))
+    return Brush.linearGradient(listOf(c.bannerFrom, c.bannerTo))
 }
 
 /** The greeting banner / hero stat gradient (web .banner: --banner-from to --banner-to at 120deg). Text on it is white. */

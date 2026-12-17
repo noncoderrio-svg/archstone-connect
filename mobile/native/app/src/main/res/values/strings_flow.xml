@@ -17,7 +17,7 @@
     <string name="flow_tab_visits">Visits</string>
     <string name="flow_tab_bookings">Bookings</string>
     <string name="flow_tab_payments">Payments</string>
-    <string name="flow_tab_more">More</string>
+    <string name="flow_tab_more">Me</string>
 
     <!-- Home -->
     <string name="flow_home_my_day">Here is your day.</string>
