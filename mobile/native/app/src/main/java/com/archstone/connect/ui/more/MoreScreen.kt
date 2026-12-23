@@ -1,14 +1,10 @@
 package com.archstone.connect.ui.more
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -16,12 +12,8 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.items
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ExitToApp
-import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.ListAlt
 import androidx.compose.material.icons.automirrored.outlined.Message
 import androidx.compose.material.icons.automirrored.outlined.ShowChart
@@ -58,15 +50,7 @@ import androidx.compose.material.icons.outlined.AccountBalance
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Palette
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.SegmentedButton
-import androidx.compose.material3.SegmentedButtonDefaults
-import androidx.compose.material3.SingleChoiceSegmentedButtonRow
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -95,7 +79,9 @@ import com.archstone.connect.ui.design.PageBackground
 import com.archstone.connect.ui.design.SectionHeader
 import com.archstone.connect.ui.design.SegmentOption
 import com.archstone.connect.ui.design.Segmented
-import com.archstone.connect.ui.design.statTone
+import com.archstone.connect.ui.design.ChipSize
+import com.archstone.connect.ui.design.CrmShape
+import androidx.compose.ui.text.style.TextOverflow
 
 fun sectionIcon(key: String): ImageVector = when (key) {
     "ai" -> Icons.Outlined.AutoAwesome
@@ -163,7 +149,7 @@ fun MoreScreen(
             Column(Modifier.statusBarsPadding().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp)) {
                 Text("Me", style = CrmText.pageTitle, color = c.ink, modifier = Modifier.padding(start = 4.dp))
                 Spacer(Modifier.height(12.dp))
-                CrmCard(tone = Tone.Brand) {
+                CrmCard {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Avatar(session.user.name.ifBlank { "?" }, Tone.Brand, 52.dp)
                         Spacer(Modifier.width(14.dp))
@@ -179,31 +165,52 @@ fun MoreScreen(
         item { Header("This phone") }
         item {
             Group {
-                Row2(Icons.Outlined.Notifications, "Notifications", "Your latest alerts", onNotifications, t = Tone.Brand)
+                Row2(Icons.Outlined.Notifications, "Notifications", "Your latest alerts", onNotifications)
                 Hairline(inset = 68.dp)
-                Row2(Icons.Outlined.AdminPanelSettings, "App permissions", "Notifications, calls, microphone, location, battery", onPermissions, t = Tone.Accent)
+                Row2(Icons.Outlined.AdminPanelSettings, "App permissions", "Notifications, calls, microphone, location, battery", onPermissions)
                 if (onAlerts != null) {
                     Hairline(inset = 68.dp)
-                    Row2(Icons.Outlined.NotificationsActive, "Alerts", "New-lead ring, follow-up alarms, quiet hours", onAlerts, t = Tone.Danger)
+                    Row2(Icons.Outlined.NotificationsActive, "Alerts", "New-lead ring, follow-up alarms, quiet hours", onAlerts)
                 }
                 if (callSyncOn != null) {
                     Hairline(inset = 68.dp)
-                    Row2(Icons.Outlined.PhoneInTalk, "Call sync", if (callSyncOn) "On: calls are saved to the right lead" else "Off: connect this phone", onCallSync, t = Tone.Ok)
+                    Row2(Icons.Outlined.PhoneInTalk, "Call sync", if (callSyncOn) "On: calls are saved to the right lead" else "Off: connect this phone", onCallSync, t = if (callSyncOn) Tone.Slate else Tone.Warn)
                 }
                 if (onRecordings != null) {
                     Hairline(inset = 68.dp)
-                    Row2(Icons.Outlined.GraphicEq, "Call recordings", "Your phone's recorder, folder and a test", onRecordings, t = Tone.Ok)
+                    Row2(Icons.Outlined.GraphicEq, "Call recordings", "Your phone's recorder, folder and a test", onRecordings)
                 }
                 if (onDisplay != null) {
                     Hairline(inset = 68.dp)
-                    Row2(Icons.Outlined.TextFields, "Display & text size", "Larger text, replay the tour", onDisplay, t = Tone.Violet)
+                    Row2(Icons.Outlined.TextFields, "Display & text size", "Larger text, replay the tour", onDisplay)
                 }
-                Hairline(inset = 68.dp)
+            }
+        }
+        sections.forEach { (group, list) ->
+            item(key = "h-$group") { Header(group) }
+            item(key = "g-$group") {
+                Group {
+                    // Two to a row: half the scrolling. Large text gets one per row, so no name breaks inside a word.
+                    val perRow = if (androidx.compose.ui.platform.LocalDensity.current.fontScale > 1.15f) 1 else 2
+                    Column(Modifier.padding(6.dp)) {
+                        list.chunked(perRow).forEach { row ->
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                row.forEach { s -> SectionTile(sectionIcon(s.icon), s.label, Modifier.weight(1f)) { onOpenSection(s) } }
+                                if (row.size < perRow) Spacer(Modifier.weight(1f))
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        item(key = "h-caller") { Header("Caller card and theme") }
+        item(key = "g-caller") {
+            Group {
                 com.archstone.connect.callerid.CallerCardSettings()
                 Hairline(inset = 68.dp)
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        IconChip(Icons.Outlined.Palette, t = Tone.Violet)
+                        IconChip(Icons.Outlined.Palette, t = Tone.Slate)
                         Spacer(Modifier.width(12.dp))
                         Text("Theme", style = CrmText.rowTitle, color = c.ink)
                     }
@@ -213,17 +220,6 @@ fun MoreScreen(
                         value = theme,
                         onChange = onTheme,
                     )
-                }
-            }
-        }
-        sections.forEach { (group, list) ->
-            item(key = "h-$group") { Header(group) }
-            item(key = "g-$group") {
-                Group {
-                    list.forEachIndexed { i, s ->
-                        if (i > 0) Hairline(inset = 68.dp)
-                        Row2(sectionIcon(s.icon), s.label, null, onClick = { onOpenSection(s) }, t = statTone(i))
-                    }
                 }
             }
         }
@@ -239,7 +235,8 @@ fun MoreScreen(
                     },
                     update.message ?: "Archstone Connect $version",
                     if (update.newVersion != null) onDownloadUpdate else onCheckUpdate,
-                    t = Tone.Accent,
+                    // Quiet until there is something to install.
+                    t = if (update.newVersion != null) Tone.Brand else Tone.Slate,
                 )
                 Hairline(inset = 68.dp)
                 Row2(Icons.AutoMirrored.Outlined.ExitToApp, "Sign out", null, { confirmSignOut = true }, danger = true)
@@ -278,6 +275,19 @@ private fun Header(text: String) = SectionHeader(text, Modifier.padding(top = 8.
 private fun Group(content: @Composable () -> Unit) {
     CrmCard(Modifier.padding(horizontal = 16.dp), padding = androidx.compose.foundation.layout.PaddingValues(0.dp)) {
         Column { content() }
+    }
+}
+
+/** One CRM screen: a neutral icon and its name, a full touch target. */
+@Composable
+private fun SectionTile(icon: ImageVector, label: String, modifier: Modifier, onClick: () -> Unit) {
+    Row(
+        modifier.heightIn(min = 56.dp).clip(CrmShape.button).clickable(role = Role.Button, onClick = onClick).padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        IconChip(icon, t = Tone.Slate, size = ChipSize.Sm)
+        Spacer(Modifier.width(10.dp))
+        Text(label, style = CrmText.label, color = Crm.colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
 }
 

@@ -1,15 +1,15 @@
-import { BarChart3, CalendarCheck, Download, Filter, IndianRupee, Percent, Sparkles, Users } from 'lucide-react';
+import { BarChart3, CalendarCheck, Download, FileSpreadsheet, FileText, Filter, IndianRupee, Percent, Sparkles, Users } from 'lucide-react';
 import { useState, type FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ROLE_LABELS, SOURCES, isLeadRole } from '../../../shared/domain.ts';
-import { BarList, Funnel } from '../components/Charts.tsx';
+import { BarList, Funnel, minutesText, lakhs } from '../components/Charts.tsx';
 import { DatePill, FilterBar, FilterPill, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Button, Card, CardHeader, Chip, Empty, ErrorNote, Input, Modal, PageHeader, SelectField, Spinner, Stat, Tabs, TextField, useAction } from '../components/ui.tsx';
+import { Button, Card, CardHeader, Chip, Empty, ErrorNote, Input, Menu, Modal, PageHeader, SelectField, Skeleton, Stat, Tabs, TextField, cx, useAction } from '../components/ui.tsx';
 import { ManagementView } from '../components/ManagementView.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
-import { inr, lakhs } from '../lib/format.ts';
+import { inr } from '../lib/format.ts';
 
 function SpendModal({ onClose }: { onClose: () => void }) {
   const [f, setF] = useState({ source: 'Meta Ads', campaign: '', spend_date: new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10) /* today in India */, amount_inr: '' });
@@ -30,6 +30,13 @@ function SpendModal({ onClose }: { onClose: () => void }) {
     </Modal>
   );
 }
+
+const HEAD = 'border-b border-line text-left text-[13px] text-muted';
+/** A table cell with a number. Zeros step back, so the ones that matter are easy to find. */
+const Num = ({ v, text, strong, last }: { v: number | null | undefined; text?: string; strong?: boolean; last?: boolean }) => (
+  <td className={cx('py-2.5 text-right tabular-nums', last ? 'px-4' : 'px-3', v ? (strong ? 'font-bold text-ink' : 'font-medium text-ink') : 'text-muted')}>{text ?? v ?? '–'}</td>
+);
+const NAME_LINK = 'inline-flex min-h-7 items-center font-medium text-ink underline-offset-2 hover:underline';
 
 export default function Reports() {
   const { can } = useAuth();
@@ -67,17 +74,32 @@ export default function Reports() {
       </Page>
     );
   }
-  if (loading && !data) return <Spinner />;
+  if (loading && !data) {
+    return (
+      <Page>
+        <PageHeader band icon={<BarChart3 size={22} />} title="Reports" subtitle="See what brings bookings, and where leads drop off" />
+        {tabs}
+        <Skeleton kind="tiles" rows={4} className="mb-4" />
+        <div className="grid gap-4 lg:grid-cols-3">
+          <Card className="p-4 lg:col-span-2"><Skeleton kind="line" className="mb-4" /><Skeleton kind="chart" /></Card>
+          <Card className="p-4"><Skeleton kind="line" className="mb-4" /><Skeleton kind="list" rows={4} /></Card>
+        </div>
+      </Page>
+    );
+  }
   if (error || !data) return <Page><ErrorNote>{error}</ErrorNote></Page>;
+  const topSource: number = Math.max(0, ...data.sources.map((x: any) => x.leads || 0));
   const totalLeads: number = data.sources.reduce((n: number, s: any) => n + (s.leads || 0), 0);
   const totalBooked: number = data.sources.reduce((n: number, s: any) => n + (s.booked || 0), 0);
   const totalSpend: number = data.sources.reduce((n: number, s: any) => n + (s.spend || 0), 0);
   return (
     <Page>
       <PageHeader band icon={<BarChart3 size={22} />} title="Reports" subtitle="See what brings bookings, and where leads drop off" actions={<>
-        <a href={`/api/reports/export?format=xlsx&${query}`}><Button><Download size={15} />Excel</Button></a>
-        <a href={`/api/reports/export?format=pdf&${query}`}><Button><Download size={15} />PDF</Button></a>
-        {can('campaign.create') && data.canSeeSpend && <Button onClick={() => setSpending(true)}>Record ad spend</Button>}
+        {can('campaign.create') && data.canSeeSpend && <Button onClick={() => setSpending(true)}><IndianRupee size={15} />Record ad spend</Button>}
+        <Menu label="Export this report" icon={<Download size={15} />} items={[
+          { label: 'Excel file', icon: <FileSpreadsheet size={16} />, href: `/api/reports/export?format=xlsx&${query}` },
+          { label: 'PDF file', icon: <FileText size={16} />, href: `/api/reports/export?format=pdf&${query}` },
+        ]}>Export</Menu>
       </>} />
       {tabs}
       <FilterBar activeCount={activeCount - (f.tab ? 1 : 0)} onClear={clear}>
@@ -87,13 +109,13 @@ export default function Reports() {
         <FilterPill label="Source" value={f.source} options={toOptions(SOURCES)} onChange={(source) => set({ source })} />
       </FilterBar>
       <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="Leads" value={totalLeads} tone="info" icon={<Users size={16} />} hint="Created in this period" />
-        <Stat label="Booked" value={totalBooked} tone="ok" icon={<CalendarCheck size={16} />} />
-        <Stat label="Conversion" value={totalLeads ? `${Math.round((totalBooked / totalLeads) * 1000) / 10}%` : '—'} tone="violet" icon={<Percent size={16} />} hint="Booked out of leads" />
-        {data.canSeeSpend && <Stat label="Ad spend" value={totalSpend ? inr(totalSpend) : '—'} tone="gold" icon={<IndianRupee size={16} />} />}
+        <Stat label="Leads" value={totalLeads} tone="muted" icon={<Users size={16} />} hint="Created in this period" />
+        <Stat label="Booked" value={totalBooked} tone="muted" icon={<CalendarCheck size={16} />} />
+        <Stat label="Conversion" value={totalLeads ? `${Math.round((totalBooked / totalLeads) * 1000) / 10}%` : '–'} tone="muted" icon={<Percent size={16} />} hint="Booked out of leads" />
+        {data.canSeeSpend && <Stat label="Ad spend" value={totalSpend ? inr(totalSpend) : '–'} tone="muted" icon={<IndianRupee size={16} />} />}
       </div>
       {aiEnabled && allowed('ai.use') && (
-        <Card tone="violet" className="mb-4 p-4">
+        <Card className="mb-4 p-4">
           <form className="flex gap-2" onSubmit={async (e) => { e.preventDefault(); const r = await ai.run(() => api.post('/ai/ask', { question, days: spanDays })); if (r) setAnswer(r.answer); }}>
             <Input aria-label="Ask about these reports" placeholder="Ask a question, e.g. Which source gave the most bookings?" value={question} onChange={(e) => setQuestion(e.target.value)} />
             <Button type="submit" variant="primary" busy={ai.busy} disabled={question.trim().length < 5}><Sparkles size={15} />Ask</Button>
@@ -106,21 +128,21 @@ export default function Reports() {
       )}
       {data.collections.scheduled > 0 && (
         <div className="mb-4 grid grid-cols-1 gap-3 sm:grid-cols-3">
-          <Stat label="Scheduled payments" value={lakhs(data.collections.scheduled)} tone="info" />
-          <Stat label="Collected" value={lakhs(data.collections.collected)} tone="ok" />
+          <Stat label="Scheduled payments" value={lakhs(data.collections.scheduled)} tone="muted" />
+          <Stat label="Collected" value={lakhs(data.collections.collected)} tone="muted" />
           <Stat label="Overdue" value={lakhs(data.collections.overdue)} tone={data.collections.overdue ? 'alert' : 'muted'} />
         </div>
       )}
       <div className="grid gap-4 lg:grid-cols-3">
-        <Card tone="brand" className="lg:col-span-2"><CardHeader icon={<Filter size={16} />} title="Sales funnel" hint="Leads now in each stage" /><Funnel rows={data.funnel} /></Card>
-        <Card tone="danger"><CardHeader tone="danger" title="Why leads were lost" /><BarList rows={data.lost} emptyTitle="No lost leads recorded" /></Card>
+        <Card className="lg:col-span-2"><CardHeader tone="muted" icon={<Filter size={16} />} title="Sales funnel" hint="Leads now in each stage" /><Funnel rows={data.funnel} conversion /></Card>
+        <Card className="self-start"><CardHeader title="Why leads were lost" hint="Most common reason first" />{data.lost.length ? <BarList rows={data.lost} share /> : <p className="px-4 pb-4 text-[13px] text-muted">No lost leads in this period.</p>}</Card>
 
         <Card className="lg:col-span-3">
           <CardHeader title="Performance by source" hint="Leads created in this period" />
           {!data.sources.length ? <Empty art="chart" title="No leads in this period">Try a longer period or clear the filters.</Empty> : (
             <div className="overflow-x-auto pb-1">
               <table className="w-full min-w-[36rem] text-sm">
-                <thead><tr className="border-b border-line text-left text-[13px] text-muted">
+                <thead><tr className={HEAD}>
                   <th className="px-4 py-2 font-medium">Source</th>
                   {['Leads', 'Qualified', 'Visited', 'Booked'].map((h) => <th key={h} className="px-3 py-2 text-right font-medium">{h}</th>)}
                   {data.canSeeSpend && <><th className="px-3 py-2 text-right font-medium">Spend</th><th className="px-4 py-2 text-right font-medium">Cost per lead</th></>}
@@ -128,9 +150,12 @@ export default function Reports() {
                 <tbody className="divide-y divide-line">
                   {data.sources.map((s: any) => (
                     <tr key={s.source}>
-                      <td className="px-4 py-2 font-medium text-ink"><Link className="hover:underline" to={`/leads?source=${encodeURIComponent(s.source)}`}>{s.source}</Link></td>
-                      {[s.leads, s.qualified, s.visits, s.booked].map((v, i) => <td key={i} className="px-3 py-2 text-right tabular-nums">{v}</td>)}
-                      {data.canSeeSpend && <><td className="px-3 py-2 text-right tabular-nums">{s.spend ? inr(s.spend) : '—'}</td><td className="px-4 py-2 text-right tabular-nums">{inr(s.cpl)}</td></>}
+                      <td className="px-4 py-2">
+                        <Link className={NAME_LINK} to={`/leads?source=${encodeURIComponent(s.source)}`}>{s.source}</Link>
+                        <span className="bar-track block h-1 max-w-56 rounded-full bg-surface-2" aria-hidden="true"><span className="bar-in brand-grad block h-full rounded-full" style={{ width: `${topSource ? (s.leads / topSource) * 100 : 0}%` }} /></span>
+                      </td>
+                      <Num v={s.leads} strong /><Num v={s.qualified} /><Num v={s.visits} /><Num v={s.booked} strong />
+                      {data.canSeeSpend && <><Num v={s.spend} text={s.spend ? inr(s.spend) : '–'} /><Num v={s.cpl} text={s.cpl == null ? '–' : inr(s.cpl)} last /></>}
                     </tr>
                   ))}
                 </tbody>
@@ -144,9 +169,9 @@ export default function Reports() {
             <CardHeader title="Project comparison" hint="Leads created in this period" />
             <div className="overflow-x-auto pb-1">
               <table className="w-full min-w-[32rem] text-sm">
-                <thead><tr className="border-b border-line text-left text-[13px] text-muted"><th className="px-4 py-2 font-medium">Project</th>{['Leads', 'Hot', 'Booked', 'Revenue'].map((h) => <th key={h} className="px-3 py-2 text-right font-medium">{h}</th>)}</tr></thead>
+                <thead><tr className={HEAD}><th className="px-4 py-2 font-medium">Project</th>{['Leads', 'Hot', 'Booked', 'Revenue'].map((h) => <th key={h} className="px-3 py-2 text-right font-medium">{h}</th>)}</tr></thead>
                 <tbody className="divide-y divide-line">{data.projects.map((p: any) => (
-                  <tr key={p.project}><td className="px-4 py-2 font-medium text-ink">{p.project}</td><td className="px-3 py-2 text-right tabular-nums">{p.leads}</td><td className="px-3 py-2 text-right tabular-nums">{p.hot}</td><td className="px-3 py-2 text-right tabular-nums">{p.booked}</td><td className="px-3 py-2 text-right tabular-nums">{lakhs(p.revenue_lakhs)}</td></tr>
+                  <tr key={p.project}><td className="px-4 py-2 font-medium text-ink">{p.project}</td><Num v={p.leads} strong /><Num v={p.hot} /><Num v={p.booked} /><Num v={p.revenue_lakhs} text={p.revenue_lakhs == null ? '–' : lakhs(p.revenue_lakhs)} strong /></tr>
                 ))}</tbody>
               </table>
             </div>
@@ -158,20 +183,20 @@ export default function Reports() {
             <CardHeader title="Team performance" hint="Calls, response time and results" />
             <div className="overflow-x-auto pb-1">
               <table className="w-full min-w-[40rem] text-sm">
-                <thead><tr className="border-b border-line text-left text-[13px] text-muted">
+                <thead><tr className={HEAD}>
                   <th className="px-4 py-2 font-medium">Name</th>
                   {['Leads', 'Calls', 'Connected', 'First response', 'Visits', 'Booked'].map((h) => <th key={h} className="px-3 py-2 text-right font-medium">{h}</th>)}
                 </tr></thead>
                 <tbody className="divide-y divide-line">
                   {data.team.map((u: any) => (
                     <tr key={u.id}>
-                      <td className="px-4 py-2"><Link className="font-medium text-ink hover:underline" to={`/performance?owner=${u.id}`}>{u.name}</Link><span className="ml-2 text-xs text-muted">{ROLE_LABELS[u.role as keyof typeof ROLE_LABELS]}</span></td>
-                      <td className="px-3 py-2 text-right tabular-nums">{u.leads}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{u.calls}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{u.calls ? `${Math.round((u.connected / u.calls) * 100)}%` : '—'}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{u.avg_response_minutes === null ? '—' : `${u.avg_response_minutes} min`}</td>
-                      <td className="px-3 py-2 text-right tabular-nums">{u.visits}</td>
-                      <td className="px-3 py-2 text-right font-medium text-ink tabular-nums">{u.booked}</td>
+                      <td className="px-4 py-2"><Link className={NAME_LINK} to={`/performance?owner=${u.id}`}>{u.name}</Link><span className="ml-2 text-xs text-muted max-sm:ml-0 max-sm:block">{ROLE_LABELS[u.role as keyof typeof ROLE_LABELS]}</span></td>
+                      <Num v={u.leads} />
+                      <Num v={u.calls} strong />
+                      <Num v={u.connected} text={u.calls ? `${Math.round((u.connected / u.calls) * 100)}%` : '–'} />
+                      <Num v={u.avg_response_minutes} text={minutesText(u.avg_response_minutes)} />
+                      <Num v={u.visits} />
+                      <Num v={u.booked} strong />
                     </tr>
                   ))}
                 </tbody>

@@ -1,5 +1,6 @@
 package com.archstone.connect.sales
 
+import com.archstone.connect.waitUntilDrawn
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -123,11 +124,11 @@ class SalesScreensTest(private val dark: Boolean) {
         }
     }
 
-    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntil(20_000) {
+    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntilDrawn(20_000) {
         compose.onAllNodesWithText(text, substring = substring, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
 
-    private fun waitForPost(suffix: String) = compose.waitUntil(10_000) { fake.posts.any { it.first.endsWith(suffix) } }
+    private fun waitForPost(suffix: String) = compose.waitUntilDrawn(10_000) { fake.posts.any { it.first.endsWith(suffix) } }
 
     // ---------- Site visits ----------
 
@@ -174,7 +175,7 @@ class SalesScreensTest(private val dark: Boolean) {
         show { VisitsScreen(VisitsViewModel(graph, session()), graph, onBack = {}, onOpenLead = {}) }
         waitFor("Priya Nair")
         val close = "Close"
-        compose.waitUntil(20_000) { compose.onAllNodesWithText(close).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntilDrawn(20_000) { compose.onAllNodesWithText(close).fetchSemanticsNodes().isNotEmpty() }
         compose.onAllNodesWithText(close).onFirst().performClick()
         compose.waitForIdle()
         shot("03c_close_visit")

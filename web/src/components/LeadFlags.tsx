@@ -28,7 +28,7 @@ function Tag({ color, icon, children, onClick, title }: { color: string; icon: R
   const cls = cx('inline-flex items-center gap-1 rounded-full px-1.5 py-px text-[11px] font-medium whitespace-nowrap', LABEL_COLORS[color]);
   if (!onClick) return <span className={cls} title={title}>{icon}{children}</span>;
   return (
-    <button type="button" data-no-open className={cx(cls, 'cursor-pointer hover:underline')} title={title}
+    <button type="button" data-no-open className={cx(cls, 'relative cursor-pointer underline-offset-2 after:absolute after:-inset-x-1 after:-inset-y-3 hover:underline')} title={title}
       onClick={(e) => { e.preventDefault(); e.stopPropagation(); onClick(); }}>{icon}{children}</button>
   );
 }
@@ -46,17 +46,12 @@ export function FlagChips({ flags, onTeam, onDuplicate }: { flags?: LeadFlagsDat
   );
 }
 
-/** Just the pulsing dot: red for on a call, amber for has it open. */
-function PulseDot({ calling }: { calling: boolean }) {
-  return (
-    <span className="relative flex size-2 shrink-0" aria-hidden="true">
-      <span className={cx('absolute inline-flex size-full animate-ping rounded-full opacity-75', calling ? 'bg-red-500' : 'bg-amber-500')} />
-      <span className={cx('relative inline-flex size-2 rounded-full', calling ? 'bg-red-500' : 'bg-amber-500')} />
-    </span>
-  );
+/** A dot with a still halo: red for on a call, amber for has it open. */
+function LiveMark({ calling }: { calling: boolean }) {
+  return <span className={cx('dot-halo mx-0.5 inline-flex size-2 shrink-0 rounded-full bg-current', calling ? 'text-danger' : 'text-warn')} aria-hidden="true" />;
 }
 
-/** A pulsing dot and name on a list row someone else is working right now. */
+/** A dot and name on a list row someone else is working right now. */
 export function LiveDot({ live }: { live?: LivePerson[] }) {
   if (!live?.length) return null;
   const first = live[0];
@@ -64,7 +59,7 @@ export function LiveDot({ live }: { live?: LivePerson[] }) {
   return (
     <span className={cx('inline-flex items-center gap-1 text-[11px] font-medium', calling ? 'text-danger-ink' : 'text-warn-ink')}
       title={live.map((p) => `${p.name} ${p.mode === 'calling' ? 'is on a call' : 'has it open'}`).join(', ')}>
-      <PulseDot calling={calling} />
+      <LiveMark calling={calling} />
       {first.name}{calling ? ' on a call' : ' has it open'}{live.length > 1 ? ` +${live.length - 1}` : ''}
     </span>
   );
@@ -76,9 +71,9 @@ export function LiveBanner({ live }: { live?: LivePerson[] }) {
   return (
     <div className="mb-3 space-y-1.5" role="status">
       {live.map((p) => (
-        <p key={p.name} className={cx('flex items-center gap-2 rounded-xl border px-3 py-2 text-sm font-medium',
-          p.mode === 'calling' ? 'border-red-300 bg-red-50 text-red-900 dark:border-red-900 dark:bg-red-950/50 dark:text-red-200' : 'border-amber-300 bg-amber-50 text-amber-900 dark:border-amber-900 dark:bg-amber-950/50 dark:text-amber-200')}>
-          <PulseDot calling={p.mode === 'calling'} />
+        <p key={p.name} className={cx('flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-sm font-medium',
+          p.mode === 'calling' ? 'bg-danger-soft text-danger-ink' : 'bg-warn-soft text-warn-ink')}>
+          <LiveMark calling={p.mode === 'calling'} />
           <span>{p.mode === 'calling' ? `${p.name} is on a call with this lead now` : `${p.name} has this lead open`}</span>
         </p>
       ))}

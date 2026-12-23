@@ -1,12 +1,12 @@
-import { AlarmClock, Columns3, CopyCheck, CopyPlus, Download, Flame, Hourglass, ListOrdered, MessageCircle, Plus, Repeat, Rows3, Shuffle, Sparkles, Upload, UserCheck, UserX, Users } from 'lucide-react';
+import { AlarmClock, BookmarkPlus, Columns3, CopyCheck, CopyPlus, Download, Flame, Hourglass, MessageCircle, Plus, Repeat, Rows3, Shuffle, Sparkles, Upload, UserCheck, UserX, Users } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { CountTabs, DatePill, FilterBar, FilterPill, MultiPill, RangePill, SearchBox, dateBounds, toOptions, useFilters } from '../components/Filters.tsx';
+import { CountTabs, DATE_PRESETS, DatePill, FilterBar, FilterGroup, FilterPill, MultiPill, RangePill, SearchBox, dateBounds, toOptions, useFilters, type ActiveFilter } from '../components/Filters.tsx';
 import { BOARD_STAGES, DISPOSITIONS, SOURCES, STAGES, isLeadRole } from '../../../shared/domain.ts';
 import { Page } from '../components/Layout.tsx';
 import { assignLeads } from '../lib/assign.ts';
 import {
-  ActionBar, Avatar, Badge, Button, Card, Chip, Empty, ErrorNote, Menu, Modal, PageHeader, Segmented, Select, SelectField, Skeleton, Spinner, TempBadge, TextField, TextareaField, cx, useAction, useCardLink, usePromptText,
+  ActionBar, Avatar, Badge, Button, Card, Chip, Empty, ErrorNote, LinkButton, Menu, Modal, Select, SelectField, Skeleton, Spinner, TempBadge, TextField, TextareaField, cx, useAction, useCardLink, usePromptText,
 } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { LabelChip, useLabels } from '../components/Labels.tsx';
@@ -146,7 +146,7 @@ function Board({ leads, onMoved }: { leads: any[]; onMoved: () => void }) {
             onDragOver={(e) => { e.preventDefault(); setOver(stage); }}
             onDragLeave={() => setOver('')}
             onDrop={(e) => drop(e, stage)}
-            className={cx('flex w-64 shrink-0 flex-col rounded-xl border bg-surface-2 p-2 transition-colors', over === stage ? 'border-brand bg-brand-soft' : 'border-line')}
+            className={cx('flex w-64 shrink-0 flex-col rounded-2xl border bg-surface-2 p-2 transition-colors', over === stage ? 'border-brand bg-brand-soft' : 'border-transparent')}
           >
             <div className="flex items-center justify-between px-1.5 py-1 text-[13px] font-semibold text-ink">
               <span>{stage}</span><span className="rounded-full bg-surface px-2 text-xs text-muted tabular-nums">{cards.length}</span>
@@ -154,9 +154,9 @@ function Board({ leads, onMoved }: { leads: any[]; onMoved: () => void }) {
             <div className="mt-1 min-h-16 space-y-2">
               {cards.map((l) => (
                 <Link key={l.id} to={`/leads/${l.id}`} draggable onDragStart={(e) => e.dataTransfer.setData('text/plain', String(l.id))}
-                  className="press block rounded-lg border border-line bg-surface px-3 py-2 shadow-[0_1px_2px_rgb(0_0_0/6%)] hover:border-brand hover:shadow-[var(--shadow-raise)]">
+                  className="press block rounded-xl border border-line bg-surface px-3 py-2.5 hover:border-brand/50 hover:shadow-[var(--shadow-raise)]">
                   <span className="flex items-center justify-between gap-2"><span className="truncate font-medium text-ink">{l.name}</span><TempBadge value={l.temperature} score={l.score} /></span>
-                  <span className="mt-0.5 block truncate text-[13px] text-muted">{l.project_name ?? 'No project'} · {lakhs(l.budget_lakhs)}</span>
+                  <span className="mt-0.5 block truncate text-[13px] text-muted"><b className="font-semibold text-ink">{lakhs(l.budget_lakhs)}</b> · {l.project_name ?? 'No project'}</span>
                   <span className="block truncate text-xs text-muted">{l.owner_name ?? 'Unassigned'}</span>
                 </Link>
               ))}
@@ -177,17 +177,22 @@ const SORTS = [
   { value: 'budget_high', label: 'Budget: high to low' }, { value: 'budget_low', label: 'Budget: low to high' }, { value: 'name', label: 'Name A to Z' },
 ];
 
-/** A soft colour for each stage, so a long list can be scanned quickly. */
-function stageTone(stage: string): 'neutral' | 'brand' | 'green' | 'amber' | 'red' | 'info' | 'violet' {
-  switch (stage) {
-    case 'Not Contacted': return 'neutral';
-    case 'Contacted': return 'info';
-    case 'Qualified': return 'violet';
-    case 'Site Visit Scheduled': case 'Site Visit Done': return 'amber';
-    case 'Working Deal': return 'brand';
-    case 'Booked': return 'green';
-    default: return 'neutral';
-  }
+/**
+ * The stage in words with a short track under it, so a long list can be scanned by how far each deal has come.
+ * Stages outside the usual path (Lost, Future Prospect, custom ones) show the words only.
+ */
+function StageMeter({ stage }: { stage: string }) {
+  const at = (BOARD_STAGES as readonly string[]).indexOf(stage);
+  return (
+    <span className="inline-block align-middle">
+      <span className={cx('block text-[13px] leading-tight font-medium whitespace-nowrap', at < 0 ? 'text-muted' : stage === 'Booked' ? 'text-ok-ink' : 'text-ink')}>{stage}</span>
+      {at >= 0 && (
+        <span className="mt-1.5 flex gap-0.5" aria-hidden="true">
+          {BOARD_STAGES.slice(1).map((x, i) => <span key={x} className={cx('h-1 w-4 rounded-full', i < at ? (stage === 'Booked' ? 'bg-ok' : 'bg-brand') : 'bg-line')} />)}
+        </span>
+      )}
+    </span>
+  );
 }
 
 /** When the next open follow-up is due, in the same wording as the follow-ups page. */
@@ -308,23 +313,60 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
   };
   const allOnPage = data?.leads.map((l: any) => l.id) ?? [];
   const mine = String(user!.id);
-  const firstRun = Boolean(data) && data.total === 0 && !active.length;
-  const quick = [
+  // An empty page without any filter. It is a first run only when there is really nothing to find: a search here also finds
+  // calling-list numbers, and saved views must stay in reach.
+  const nothingYet = Boolean(data) && data.total === 0 && !active.length;
+  const firstRun = nothingYet && !data.campaign_hidden && !saved?.filters.length;
+  const quick: { key: string; label: string; icon: ReactNode; on: boolean; count?: number; toggle: () => void }[] = [
     ...(isLeadRole(user!.role) ? [{ key: 'mine', label: 'My leads', icon: <UserCheck size={14} />, on: f.owner === mine, toggle: () => setFilter('owner', f.owner === mine ? '' : mine) }] : []),
     { key: 'hot', label: 'Hot', icon: <Flame size={14} />, on: f.temperature === 'Hot', toggle: () => setFilter('temperature', f.temperature === 'Hot' ? '' : 'Hot') },
     { key: 'overdue', label: 'Overdue follow-up', icon: <AlarmClock size={14} />, on: f.overdue === '1', toggle: () => setFilter('overdue', f.overdue === '1' ? '' : '1') },
     { key: 'new', label: 'New today', icon: <Sparkles size={14} />, on: f.date === 'today', toggle: () => setF(f.date === 'today' ? { date: '', from: '', to: '' } : { date: 'today', from: '', to: '' }) },
-    { key: 'none', label: 'Unassigned', icon: <UserX size={14} />, on: f.owner === 'none', count: data?.unassigned, toggle: () => setFilter('owner', f.owner === 'none' ? '' : 'none') },
-    { key: 'unread', label: 'Unread', icon: <MessageCircle size={14} />, on: f.unread === '1', toggle: () => setFilter('unread', f.unread === '1' ? '' : '1') },
-    { key: 'waiting', label: 'Waiting', icon: <Hourglass size={14} />, on: f.waiting === '1', toggle: () => setFilter('waiting', f.waiting === '1' ? '' : '1') },
-    // Warning tags: the customer enquired again, may be a duplicate, or several staff worked the lead this week.
-    { key: 'repeat', label: 'Enquired again', icon: <Repeat size={14} />, on: f.flag === 'repeat', toggle: () => setFilter('flag', f.flag === 'repeat' ? '' : 'repeat') },
-    { key: 'duplicate', label: 'Possible duplicates', icon: <CopyPlus size={14} />, on: f.flag === 'duplicate', toggle: () => setFilter('flag', f.flag === 'duplicate' ? '' : 'duplicate') },
-    { key: 'callers', label: 'Several callers', icon: <Users size={14} />, on: f.flag === 'callers', toggle: () => setFilter('flag', f.flag === 'callers' ? '' : 'callers') },
   ];
+  const unassigned = { key: 'none', label: 'Unassigned', icon: <UserX size={14} />, on: f.owner === 'none', count: data?.unassigned, toggle: () => setFilter('owner', f.owner === 'none' ? '' : 'none') };
+  // People who carry leads get "My leads" in view; everyone else gets "Unassigned". The other one is in the panel.
+  const quickInline = isLeadRole(user!.role) ? quick : [...quick, unassigned];
+  const quickMore = [
+    ...(isLeadRole(user!.role) ? [unassigned] : []),
+    { key: 'unread', label: 'Unread', icon: <MessageCircle size={14} />, on: f.unread === '1', count: undefined, toggle: () => setFilter('unread', f.unread === '1' ? '' : '1') },
+    { key: 'waiting', label: 'Waiting', icon: <Hourglass size={14} />, on: f.waiting === '1', count: undefined, toggle: () => setFilter('waiting', f.waiting === '1' ? '' : '1') },
+    // Warning tags: the customer enquired again, may be a duplicate, or several staff worked the lead this week.
+    { key: 'repeat', label: 'Enquired again', icon: <Repeat size={14} />, on: f.flag === 'repeat', count: undefined, toggle: () => setFilter('flag', f.flag === 'repeat' ? '' : 'repeat') },
+    { key: 'duplicate', label: 'Possible duplicates', icon: <CopyPlus size={14} />, on: f.flag === 'duplicate', count: undefined, toggle: () => setFilter('flag', f.flag === 'duplicate' ? '' : 'duplicate') },
+    { key: 'callers', label: 'Several callers', icon: <Users size={14} />, on: f.flag === 'callers', count: undefined, toggle: () => setFilter('flag', f.flag === 'callers' ? '' : 'callers') },
+  ];
+  const nameOf = (list: { value: string; label: string }[], v: string) => list.find((o) => o.value === v)?.label ?? v;
+  const listOptions = (callLists?.lists ?? []).map((x: any) => ({ value: String(x.id), label: `${x.name}${x.kind && x.kind !== 'Database' ? ` (${x.kind === 'CP' ? 'CP list' : x.kind})` : ''}` }));
+  const projectOptions = projects?.projects.map((p: any) => ({ value: String(p.id), label: p.name })) ?? [];
+  const ownerOptions = [{ value: 'none', label: 'Unassigned', count: data?.unassigned }, ...people];
+  // Chips for the filters whose control is out of sight. `inline` ones are in view on a wide screen, so their chip is for phones.
+  const chip = (key: (typeof FILTER_KEYS)[number], label: string, value?: string, inline?: boolean): ActiveFilter[] => (f[key] ? [{ key, label, value, inline, onClear: () => setFilter(key, '') }] : []);
+  const activeChips: ActiveFilter[] = [
+    ...(campaign ? chip('list', 'List', nameOf(listOptions, f.list), true) : []),
+    ...(f.owner && !quickInline.some((c) => (c.key === 'mine' || c.key === 'none') && c.on) ? chip('owner', 'Assigned to', nameOf(ownerOptions, f.owner), true) : []),
+    ...chip('project', 'Project', nameOf(projectOptions, f.project), true),
+    ...(f.date && f.date !== 'today' ? [{ key: 'date', label: 'Created', value: DATE_PRESETS.find(([k]) => k === f.date)?.[1] ?? [f.from, f.to].filter(Boolean).join(' to '), onClear: () => setF({ date: '', from: '', to: '' }) }] : []),
+    ...(f.temperature !== 'Hot' ? chip('temperature', 'Score', f.temperature) : []),
+    ...chip('task', 'Task status', f.task.split(',').map((t) => nameOf(TASK_STATES, t)).join(', ')),
+    ...chip('action', 'Action', f.action),
+    ...(campaign ? [] : chip('disposition', 'Call result', f.disposition)),
+    ...chip('source', 'Source', f.source),
+    ...(f.campaign ? [{ key: 'campaign', label: 'Campaign', value: f.campaign, onClear: () => setF({ campaign: '', adset: '', ad: '' }) }] : []),
+    ...(f.adset ? [{ key: 'adset', label: 'Ad set', value: f.adset, onClear: () => setF({ adset: '', ad: '' }) }] : []),
+    ...chip('ad', 'Ad', f.ad),
+    ...chip('label', 'Label', f.label),
+    ...chip('budget', 'Budget', nameOf(BUDGETS, f.budget)),
+    ...chip('budget_max', 'Max budget', lakhs(Number(f.budget_max))),
+    ...chip('configuration', 'Home type', f.configuration),
+    ...chip('unread', 'Unread'),
+    ...chip('waiting', 'Waiting'),
+    ...chip('flag', { repeat: 'Enquired again', duplicate: 'Possible duplicates', callers: 'Several callers' }[f.flag] ?? f.flag),
+  ];
+  const sortPill = <FilterPill label="Sort" value={f.sort} options={SORTS} onChange={(v) => setFilter('sort', v)} clearable={false} />;
   const moreItems = [
     ...(can('lead.export') ? [{ label: 'Download Excel', icon: <Download size={16} />, href: `/api/leads/export.xlsx?${filterQuery}` }, { label: 'Download CSV', icon: <Download size={16} />, href: `/api/leads/export?${filterQuery}` }] : []),
-    { label: 'Duplicates', icon: <CopyCheck size={16} />, onClick: () => navigate('/leads/duplicates') },
+    ...(!campaign && can('lead.import') ? [{ label: 'Import leads', icon: <Upload size={16} />, onClick: () => setModal('import') }] : []),
+    { label: `Duplicates${!campaign && data?.duplicate_groups ? ` (${data.duplicate_groups})` : ''}`, icon: <CopyCheck size={16} />, onClick: () => navigate('/leads/duplicates') },
   ];
 
   const assign = async () => {
@@ -334,82 +376,93 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
 
   return (
     <Page>
-      <PageHeader
-        band
-        icon={campaign ? <ListOrdered size={22} /> : <Users size={22} />}
-        title={campaign ? 'Campaign leads' : 'Leads'}
-        subtitle={data
-          ? campaign
-            ? `${data.total} ${data.total === 1 ? 'number' : 'numbers'} from CP lists and old databases. Interested ones also show on the Leads page.`
-            : `${data.total} ${data.total === 1 ? 'enquiry' : 'enquiries'}`
-          : undefined}
-        actions={campaign ? <>
+      <header className={cx('mb-3 flex items-center justify-between gap-x-3 gap-y-1', campaign && 'flex-wrap')}>
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-baseline gap-x-3">
+            <h1 className="page-title text-[26px] leading-tight font-bold max-sm:text-[22px]">{campaign ? 'Campaign leads' : 'Leads'}</h1>
+            {data && (
+              <p className="text-[13px] text-muted" aria-live="polite">
+                <span className="num mr-1 text-lg font-bold text-ink">{data.total.toLocaleString('en-IN')}</span>
+                {campaign ? (data.total === 1 ? 'number' : 'numbers') : data.total === 1 ? 'enquiry' : 'enquiries'}
+              </p>
+            )}
+          </div>
+        </div>
+        <div className="flex shrink-0 items-center gap-2">
+          {!campaign && can('lead.reassign') && f.owner === 'none' && !!data?.total && <Button busy={busy} onClick={distribute}><Shuffle size={16} />Auto distribute</Button>}
           <Menu label="More lead actions" items={moreItems}>More</Menu>
-          {can('lead.import') && <Link to="/dial"><Button><Upload size={16} />New calling list</Button></Link>}
-        </> : <>
-          {can('lead.reassign') && f.owner === 'none' && !!data?.total && <Button busy={busy} onClick={distribute}><Shuffle size={16} />Auto distribute</Button>}
-          {data?.duplicate_groups != null && (
-            <Link to="/leads/duplicates"><Button><CopyPlus size={16} />Duplicates{data.duplicate_groups ? ` (${data.duplicate_groups})` : ''}</Button></Link>
-          )}
-          <Menu label="More lead actions" items={moreItems}>More</Menu>
-          {can('lead.import') && <Button onClick={() => setModal('import')}><Upload size={16} />Import</Button>}
-          {canAdd && <Button variant="primary" onClick={() => setModal('add')}><Plus size={16} />Add lead</Button>}
-        </>}
-      />
-      {!campaign && !!data?.campaign_hidden && on('dialer') && (
-        <p className="-mt-1 mb-3 text-[13px] text-muted">
-          {data.campaign_hidden} number{data.campaign_hidden === 1 ? '' : 's'} from CP lists and old databases {data.campaign_hidden === 1 ? 'is' : 'are'} on the{' '}
-          <Link to="/campaign-leads" className="font-medium text-brand-ink hover:underline">Campaign leads</Link> page. They show here once they are interested, book a visit or turn Hot.
-        </p>
-      )}
+          {campaign
+            ? can('lead.import') && <LinkButton to="/dial" variant="primary"><Upload size={16} />New calling list</LinkButton>
+            : canAdd && <Button variant="primary" onClick={() => setModal('add')}><Plus size={16} />Add lead</Button>}
+        </div>
+        {campaign && data && <p className="w-full text-[13px] text-muted">From CP lists and old databases. Interested ones also show on the Leads page.</p>}
+      </header>
 
-      {can('lead.reassign') && !!data?.several_callers && f.flag !== 'callers' && (
-        <button type="button" onClick={() => setFilter('flag', 'callers')}
-          className="mb-2 inline-flex items-center gap-1.5 rounded-full bg-red-100 px-3 py-1 text-[13px] font-medium text-red-900 hover:underline dark:bg-red-950/60 dark:text-red-200">
-          <Users size={14} />{data.several_callers} {data.several_callers === 1 ? 'lead' : 'leads'} called by several people this week
-        </button>
+      {!firstRun && (
+        <FilterBar
+          search={<SearchBox label="Search leads" placeholder="Name, phone, email or lead ID" value={f.q} onChange={(v) => setFilter('q', v)} />}
+          activeCount={activeCount} onClear={clear} shown={data?.total} noun={data?.total === 1 ? 'lead' : 'leads'}
+          active={activeChips}
+          quick={quickInline.map((c) => <Chip key={c.key} pressed={c.on} onClick={c.toggle} icon={c.icon} count={c.count || undefined}>{c.label}</Chip>)}
+          moreCount={activeChips.filter((c) => !c.inline).length}
+          end={!!active.length && <Button size="sm" variant="ghost" onClick={saveCurrent}><BookmarkPlus size={14} />Save view</Button>}
+          more={<>
+            <FilterGroup label="Needs a look">{quickMore.map((c) => <Chip key={c.key} pressed={c.on} onClick={c.toggle} icon={c.icon} count={c.count || undefined}>{c.label}</Chip>)}</FilterGroup>
+            <FilterGroup label="Dates and follow-ups">
+              <DatePill label="Created" preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => setF({ date, from, to })} />
+              <MultiPill label="Task status" value={f.task} options={TASK_STATES} onChange={(v) => setFilter('task', v)} />
+              <FilterPill label="Action" value={f.action} options={toOptions(data?.actions ?? [])} onChange={(v) => setFilter('action', v)} />
+              <FilterPill label="Call result" value={f.disposition} options={DISPOSITIONS.map((d) => ({ value: d, label: d, count: results[d] || undefined }))} onChange={(v) => setFilter('disposition', v)} />
+            </FilterGroup>
+            <FilterGroup label="Where it came from">
+              <FilterPill label="Source" value={f.source} options={toOptions(SOURCES)} onChange={(v) => setFilter('source', v)} />
+              <FilterPill label="Campaign" value={f.campaign} options={toOptions(ads?.campaigns ?? [])} onChange={(campaign) => setF({ campaign, adset: '', ad: '' })} />
+              <FilterPill label="Ad set" value={f.adset} options={toOptions(ads?.adsets ?? [])} onChange={(adset) => setF({ adset, ad: '' })} />
+              <FilterPill label="Ad" value={f.ad} options={toOptions(ads?.ads ?? [])} onChange={(ad) => setF({ ad })} />
+            </FilterGroup>
+            <FilterGroup label="Home and budget">
+              <FilterPill label="Budget" value={f.budget} options={BUDGETS} onChange={(v) => setFilter('budget', v)} />
+              <RangePill label="Max budget" value={f.budget_max} min={20} max={1000} step={10} format={lakhs} onChange={(v) => setFilter('budget_max', v)} />
+              <FilterPill label="Home type" value={f.configuration} options={toOptions(bhk)} onChange={(v) => setFilter('configuration', v)} />
+            </FilterGroup>
+            <FilterGroup label="Score and labels">
+              <FilterPill label="Score" value={f.temperature} options={toOptions(['Hot', 'Warm', 'Cold'])} onChange={(v) => setFilter('temperature', v)} />
+              <FilterPill label="Label" value={f.label} options={catalog.map((l) => ({ value: l.name, label: l.name }))} onChange={(v) => setFilter('label', v)} />
+            </FilterGroup>
+            <div className="sm:hidden"><FilterGroup label="Order">{sortPill}</FilterGroup></div>
+          </>}
+        >
+          {campaign && <FilterPill label="List" value={f.list} options={listOptions} onChange={(v) => setFilter('list', v)} />}
+          <FilterPill label="Assigned to" value={f.owner} options={ownerOptions} onChange={(v) => setFilter('owner', v)} />
+          <FilterPill label="Project" value={f.project} options={projectOptions} onChange={(v) => setFilter('project', v)} />
+          {!!saved?.filters.length && <FilterPill label="Saved view" value="" options={saved.filters.map((x: any) => ({ value: String(x.id), label: x.name }))} onChange={applySaved} clearable={false} />}
+        </FilterBar>
       )}
 
       {!firstRun && (
-        <div className="scroll-thin -mx-1 mb-3 flex gap-2 overflow-x-auto px-1 pb-1" role="group" aria-label="Quick filters">
-          {quick.map((c) => <Chip key={c.key} pressed={c.on} onClick={c.toggle} icon={c.icon} count={c.count || undefined}>{c.label}</Chip>)}
+        <div className="relative z-10 mb-3 flex items-center gap-3">
+          {view === 'table' && data
+            ? <CountTabs label="Stage" tabs={stageTabs} value={f.stage} onChange={(v) => setFilter('stage', v)} className="min-w-0 flex-1 max-sm:-mx-4 max-sm:px-4" />
+            : <span className="flex-1" />}
+          <div className="flex shrink-0 items-center gap-2 max-sm:hidden">
+            {sortPill}
+            <div className="flex rounded-full border border-line bg-surface p-0.5" role="group" aria-label="View">
+              {([['table', 'Table', <Rows3 key="t" size={15} />], ['board', 'Board', <Columns3 key="b" size={15} />]] as const).map(([v, label, icon]) => (
+                <button key={v} type="button" aria-pressed={view === v} aria-label={`${label} view`} title={`${label} view`} onClick={() => setView(v)}
+                  className={cx('press grid h-8 w-9 place-items-center rounded-full transition-colors duration-150', view === v ? 'bg-surface-2 text-ink ring-1 ring-line' : 'text-muted hover:text-ink')}>{icon}</button>
+              ))}
+            </div>
+          </div>
         </div>
       )}
+      {campaign && view === 'table' && !!resultTabs.length && <CountTabs label="Call result" tabs={[{ value: '', label: 'All call results' }, ...resultTabs]} value={f.disposition} onChange={(v) => setFilter('disposition', v)} />}
 
-      {view === 'table' && data && <CountTabs label="Stage" tabs={stageTabs} value={f.stage} onChange={(v) => setFilter('stage', v)} />}
-      {view === 'table' && !!resultTabs.length && <CountTabs label="Call result" tabs={[{ value: '', label: 'All call results' }, ...resultTabs]} value={f.disposition} onChange={(v) => setFilter('disposition', v)} />}
-
-      <FilterBar
-        search={<SearchBox label="Search leads" placeholder="Name, phone, email or lead ID" value={f.q} onChange={(v) => setFilter('q', v)} />}
-        activeCount={activeCount} onClear={clear} shown={data?.total} noun={data?.total === 1 ? 'lead' : 'leads'}
-      >
-        {campaign && <FilterPill label="List" value={f.list} options={(callLists?.lists ?? []).map((x: any) => ({ value: String(x.id), label: `${x.name}${x.kind && x.kind !== 'Database' ? ` (${x.kind === 'CP' ? 'CP list' : x.kind})` : ''}` }))} onChange={(v) => setFilter('list', v)} />}
-        <DatePill label="Created" preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => setF({ date, from, to })} />
-        <MultiPill label="Task status" value={f.task} options={TASK_STATES} onChange={(v) => setFilter('task', v)} />
-        <FilterPill label="Action" value={f.action} options={toOptions(data?.actions ?? [])} onChange={(v) => setFilter('action', v)} />
-        <FilterPill label="Call result" value={f.disposition} options={toOptions(DISPOSITIONS)} onChange={(v) => setFilter('disposition', v)} />
-        <FilterPill label="Source" value={f.source} options={toOptions(SOURCES)} onChange={(v) => setFilter('source', v)} />
-        <FilterPill label="Campaign" value={f.campaign} options={toOptions(ads?.campaigns ?? [])} onChange={(campaign) => setF({ campaign, adset: '', ad: '' })} />
-        <FilterPill label="Ad set" value={f.adset} options={toOptions(ads?.adsets ?? [])} onChange={(adset) => setF({ adset, ad: '' })} />
-        <FilterPill label="Ad" value={f.ad} options={toOptions(ads?.ads ?? [])} onChange={(ad) => setF({ ad })} />
-        <FilterPill label="Score" value={f.temperature} options={toOptions(['Hot', 'Warm', 'Cold'])} onChange={(v) => setFilter('temperature', v)} />
-        <FilterPill label="Project" value={f.project} options={projects?.projects.map((p: any) => ({ value: String(p.id), label: p.name })) ?? []} onChange={(v) => setFilter('project', v)} />
-        <FilterPill label="Assigned to" value={f.owner} options={[{ value: 'none', label: 'Unassigned', count: data?.unassigned }, ...people]} onChange={(v) => setFilter('owner', v)} />
-        <FilterPill label="Label" value={f.label} options={catalog.map((l) => ({ value: l.name, label: l.name }))} onChange={(v) => setFilter('label', v)} />
-        <FilterPill label="Budget" value={f.budget} options={BUDGETS} onChange={(v) => setFilter('budget', v)} />
-        <RangePill label="Max budget" value={f.budget_max} min={20} max={1000} step={10} format={lakhs} onChange={(v) => setFilter('budget_max', v)} />
-        <FilterPill label="Home type" value={f.configuration} options={toOptions(bhk)} onChange={(v) => setFilter('configuration', v)} />
-        <FilterPill label="Sort" value={f.sort} options={SORTS} onChange={(v) => setFilter('sort', v)} clearable={false} />
-        {!!saved?.filters.length && <FilterPill label="Saved view" value="" options={saved.filters.map((x: any) => ({ value: String(x.id), label: x.name }))} onChange={applySaved} all="Choose" clearable={false} />}
-        {!!active.length && <Button size="sm" onClick={saveCurrent}>Save view</Button>}
-      </FilterBar>
-
-      <div className="mb-3 flex justify-end max-sm:hidden">
-        <Segmented label="View" value={view} onChange={setView} options={[
-          { value: 'table', label: 'Table', icon: <Rows3 size={15} /> },
-          { value: 'board', label: 'Board', icon: <Columns3 size={15} /> },
-        ]} />
-      </div>
+      {can('lead.reassign') && !!data?.several_callers && f.flag !== 'callers' && (
+        <button type="button" onClick={() => setFilter('flag', 'callers')}
+          className="mb-3 inline-flex min-h-8 items-center gap-1.5 rounded-full bg-danger-soft px-3 text-[13px] font-medium text-danger-ink hover:underline max-sm:min-h-11">
+          <Users size={14} />{data.several_callers} {data.several_callers === 1 ? 'lead' : 'leads'} called by several people this week
+        </button>
+      )}
 
       {error && <ErrorNote>{error}</ErrorNote>}
       {loading && !data && <Skeleton kind="list" rows={6} />}
@@ -437,7 +490,9 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
                 {can('lead.import') && <Button onClick={() => setModal('import')}><Upload size={16} />Import</Button>}
               </div>
             </Empty>
-          ) : <Empty art="search" title="No leads match">Try clearing a filter.</Empty>) : (
+          ) : nothingYet
+            ? <Empty art="building" title={campaign ? 'No numbers yet' : 'No enquiries yet'}>{data.campaign_hidden ? 'Search above also finds your calling-list numbers.' : 'New ones show here as they come in.'}</Empty>
+            : <Empty art="search" title="No leads match">Try clearing a filter.</Empty>) : (
             <>
               {/* Phones get a card list; a wide table does not fit. */}
               <ul className="divide-y divide-line md:hidden">
@@ -446,16 +501,20 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
                     <Link to={`/leads/${l.id}`} className="tile-row flex items-start gap-3 px-4 py-3">
                       <Avatar name={l.name} />
                       <span className="min-w-0 flex-1">
-                        <span className="flex items-center justify-between gap-2"><span className="truncate font-semibold text-ink">{l.name}</span><TempBadge value={l.temperature} score={l.score} /></span>
-                        <span className="block truncate text-[13px] text-muted tabular-nums">{prettyPhone(l.phone)}</span>
-                        <span className="mt-0.5 flex flex-wrap items-center gap-1.5">
-                          <Badge tone={stageTone(l.stage)}>{l.stage}</Badge>
+                        <span className="flex items-center justify-between gap-2"><span className="truncate text-[15px] font-semibold text-ink">{l.name}</span><TempBadge value={l.temperature} score={l.score} /></span>
+                        <span className="block truncate text-[13px] text-muted tabular-nums">{prettyPhone(l.phone)}{l.budget_lakhs ? <> · <b className="font-semibold text-ink">{lakhs(l.budget_lakhs)}</b></> : null}</span>
+                        <span className="mt-1.5 flex flex-wrap items-center justify-between gap-x-3 gap-y-1.5">
+                          <StageMeter stage={l.stage} />
                           {l.next_task_at && <NextFollowUp at={l.next_task_at} />}
-                          {l.labels.map((x: string) => <LabelChip key={x} name={x} catalog={catalog} />)}
-                          <FlagChips flags={l.flags} />
                         </span>
+                        {(!!l.labels.length || l.flags?.enquiries > 1 || !!l.flags?.duplicate_ids.length || l.flags?.callers.length > 1) && (
+                          <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            {l.labels.map((x: string) => <LabelChip key={x} name={x} catalog={catalog} />)}
+                            <FlagChips flags={l.flags} />
+                          </span>
+                        )}
                         <LiveDot live={liveOf(l)} />
-                        <span className="block truncate text-[13px] text-muted">{l.last_disposition ? `${l.last_disposition} · ` : ''}{l.project_name ?? 'No project'} · {ago(l.last_activity_at)}</span>
+                        <span className="mt-1 block truncate text-[13px] text-muted">{l.last_disposition ? `${l.last_disposition} · ` : ''}{l.project_name ?? 'No project'} · {ago(l.last_activity_at)}</span>
                         {l.email && !l.phone_masked && <span className="block truncate text-[13px] text-muted">{l.email}</span>}
                         {l.utm_campaign && <span className="block truncate text-xs text-muted">{l.utm_campaign}</span>}
                         {l.call_list_name && <span className="block truncate text-xs text-muted">From campaign: {l.call_list_name}</span>}
@@ -464,7 +523,7 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
                   </li>
                 ))}
               </ul>
-              <div className="hidden overflow-x-auto md:block">
+              <div className="scroll-thin hidden overflow-x-auto rounded-2xl md:block">
                 <table className="w-full text-sm">
                   <thead>
                     <tr className="border-b border-line text-left text-[13px] text-muted">
@@ -475,7 +534,7 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
                             onChange={(e) => setSelected(e.target.checked ? allOnPage : [])} />
                         </th>
                       )}
-                      {['Lead', 'Stage', 'Next follow-up', 'Project', 'Budget', 'Source', 'Assigned to', 'Last activity'].map((h) => <th key={h} className="px-3 py-2.5 font-medium">{h}</th>)}
+                      {['Lead', 'Stage', 'Next follow-up', 'Budget and project', 'Source', 'Assigned to', 'Last activity'].map((h) => <th key={h} className="px-2 py-2 font-medium">{h}</th>)}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-line">
@@ -487,36 +546,40 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
                               onChange={(e) => setSelected((s) => (e.target.checked ? [...s, l.id] : s.filter((x) => x !== l.id)))} />
                           </td>
                         )}
-                        <td className="px-3 py-2">
+                        <td className="px-2 py-2">
                           <span className="flex items-start gap-2.5">
                             <Avatar name={l.name} size="sm" />
                             <span className="min-w-0">
-                              <Link to={`/leads/${l.id}`} className="font-semibold text-ink hover:text-brand-ink hover:underline">{l.name}</Link>
-                              <span className="block text-[13px] text-muted tabular-nums">{prettyPhone(l.phone)}</span>
-                          {l.email && !l.phone_masked && <span className="block max-w-56 truncate text-[13px] text-muted" title={l.email}>{l.email}</span>}
-                          {(!!l.labels.length || l.flags?.enquiries > 1 || !!l.flags?.duplicate_ids.length || l.flags?.callers.length > 1) && (
-                            <span className="flex flex-wrap gap-1">{l.labels.map((x: string) => <LabelChip key={x} name={x} catalog={catalog} />)}<FlagChips flags={l.flags} /></span>
-                          )}
-                          <LiveDot live={liveOf(l)} />
-                          {l.last_comment && <span className="block max-w-56 truncate text-xs text-muted" title={l.last_comment}>{l.last_comment}</span>}
+                              <span className="flex items-center gap-2">
+                                <Link to={`/leads/${l.id}`} className="max-w-36 truncate font-semibold text-ink hover:text-brand-ink hover:underline" title={l.name}>{l.name}</Link>
+                                <TempBadge value={l.temperature} score={l.score} />
+                              </span>
+                              <span className="flex items-center gap-2 text-[13px] whitespace-nowrap text-muted tabular-nums">{prettyPhone(l.phone)}
+                                {!!l.unread_count && <Link to={`/inbox/${l.id}`} aria-label={`${l.unread_count} unread WhatsApp`} title="Open WhatsApp"><Badge tone="green"><MessageCircle size={12} />{l.unread_count}</Badge></Link>}
+                              </span>
+                              {l.email && !l.phone_masked && <span className="block max-w-44 truncate text-[13px] text-muted" title={l.email}>{l.email}</span>}
+                              {(!!l.labels.length || l.flags?.enquiries > 1 || !!l.flags?.duplicate_ids.length || l.flags?.callers.length > 1) && (
+                                <span className="mt-0.5 flex max-w-44 flex-wrap gap-1">{l.labels.map((x: string) => <LabelChip key={x} name={x} catalog={catalog} />)}<FlagChips flags={l.flags} /></span>
+                              )}
+                              <LiveDot live={liveOf(l)} />
+                              {l.last_comment && <span className="block max-w-44 truncate text-xs text-muted" title={l.last_comment}>{l.last_comment}</span>}
                             </span>
                           </span>
                         </td>
-                        <td className="px-3 py-2"><span className="flex items-center gap-1.5 whitespace-nowrap"><Badge tone={stageTone(l.stage)}>{l.stage}</Badge><TempBadge value={l.temperature} score={l.score} /></span></td>
-                        <td className="px-3 py-2 whitespace-nowrap">{l.next_task_at ? <NextFollowUp at={l.next_task_at} /> : <span className="text-muted">—</span>}</td>
-                        <td className="px-3 py-2">{l.project_name ?? '—'}<span className="block text-[13px] text-muted">{l.configuration}</span></td>
-                        <td className="px-3 py-2 whitespace-nowrap tabular-nums">{lakhs(l.budget_lakhs)}</td>
-                        <td className="px-3 py-2">
-                          <span className="block whitespace-nowrap">{l.source}</span>
-                          {l.call_list_name && <span className="block max-w-44 truncate text-xs text-muted" title={`From calling list: ${l.call_list_name}`}>From campaign: {l.call_list_name}</span>}
-                          {l.utm_campaign && <button type="button" className="block max-w-44 truncate text-left text-xs text-muted hover:underline" title={[l.utm_campaign, l.adset, l.ad].filter(Boolean).join(' › ')} onClick={() => setF({ campaign: l.utm_campaign, adset: '', ad: '' })}>{l.utm_campaign}</button>}
+                        <td className="px-2 py-2"><StageMeter stage={l.stage} /></td>
+                        <td className="px-2 py-2 whitespace-nowrap">{l.next_task_at ? <NextFollowUp at={l.next_task_at} /> : <span className="text-muted">None</span>}</td>
+                        <td className="px-2 py-2">
+                          <span className="block whitespace-nowrap"><b className="text-[15px] font-semibold text-ink tabular-nums">{lakhs(l.budget_lakhs)}</b>{l.configuration && <span className="text-[13px]"> · {l.configuration}</span>}</span>
+                          <span className="block max-w-44 truncate text-[13px] text-muted" title={l.project_name ?? undefined}>{l.project_name ?? 'No project'}</span>
                         </td>
-                        <td className="px-3 py-2 whitespace-nowrap">{l.owner_name ?? <Badge tone="amber">Unassigned</Badge>}</td>
-                        <td className="px-3 py-2 whitespace-nowrap text-muted">
-                          <span className="inline-flex items-center gap-1.5">
-                            <span>{ago(l.last_activity_at)}{l.last_actor && <span className="block text-xs">by {l.last_actor}</span>}</span>
-                            {!!l.unread_count && <Link to={`/inbox/${l.id}`} aria-label={`${l.unread_count} unread WhatsApp`}><Badge tone="green"><MessageCircle size={12} />{l.unread_count}</Badge></Link>}
-                          </span>
+                        <td className="px-2 py-2">
+                          <span className="block max-w-28 truncate" title={l.source}>{l.source}</span>
+                          {l.call_list_name && <span className="block max-w-32 truncate text-xs text-muted" title={`From calling list: ${l.call_list_name}`}>{l.call_list_name}</span>}
+                          {l.utm_campaign && <button type="button" className="block max-w-28 truncate text-left text-xs text-muted hover:underline" title={[l.utm_campaign, l.adset, l.ad].filter(Boolean).join(' › ')} onClick={() => setF({ campaign: l.utm_campaign, adset: '', ad: '' })}>{l.utm_campaign}</button>}
+                        </td>
+                        <td className="px-2 py-2">{l.owner_name ? <span className="block max-w-40 truncate" title={l.owner_name}>{l.owner_name}</span> : <Badge tone="amber">Unassigned</Badge>}</td>
+                        <td className="px-2 py-2 whitespace-nowrap text-muted">
+                          {ago(l.last_activity_at)}{l.last_actor && <span className="block max-w-28 truncate text-xs" title={`by ${l.last_actor}`}>by {l.last_actor}</span>}
                         </td>
                       </LeadRow>
                     ))}
@@ -535,6 +598,13 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
             </>
           )}
         </Card>
+      )}
+
+      {!campaign && !!data?.campaign_hidden && on('dialer') && (
+        <p className="mt-3 text-[13px] text-muted">
+          {data.campaign_hidden} number{data.campaign_hidden === 1 ? '' : 's'} from CP lists and old databases {data.campaign_hidden === 1 ? 'is' : 'are'} on the{' '}
+          <Link to="/campaign-leads" className="font-medium text-brand-ink hover:underline">Campaign leads</Link> page. They show here once they are interested, book a visit or turn Hot.
+        </p>
       )}
 
       {modal === 'add' && <AddLeadModal onClose={() => setModal(null)} />}

@@ -1,5 +1,6 @@
 package com.archstone.connect.ui.queue
 
+import com.archstone.connect.waitUntilDrawn
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -153,12 +154,12 @@ class WorkScreensTest(private val dark: Boolean) {
         captureScreenRoboImage("screenshots/work_${name}_$mode.png")
     }
 
-    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntil(20_000) {
+    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntilDrawn(20_000) {
         compose.onAllNodesWithText(text, substring = substring, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
 
     private fun waitForWrite(path: String): String {
-        compose.waitUntil(20_000) { crm.writes.any { it.first == path } }
+        compose.waitUntilDrawn(20_000) { crm.writes.any { it.first == path } }
         return crm.writes.last { it.first == path }.second
     }
 
@@ -174,7 +175,7 @@ class WorkScreensTest(private val dark: Boolean) {
         shot("queue")
         // A tap on the Hot leads tile opens that tab: the server is asked for tab=hot.
         compose.onAllNodes(hasText("Hot leads") and hasClickAction()).onFirst().performClick()
-        compose.waitUntil(20_000) { crm.reads.any { it.contains("/api/queue?tab=hot") } }
+        compose.waitUntilDrawn(20_000) { crm.reads.any { it.contains("/api/queue?tab=hot") } }
     }
 
     // ---------- Hot leads ----------
@@ -198,7 +199,7 @@ class WorkScreensTest(private val dark: Boolean) {
         waitFor("Neha Deshpande")
         assertTrue(compose.onAllNodesWithText("Rahul (other team)").fetchSemanticsNodes().isEmpty())
         compose.onNodeWithText("Vikram Joshi").performClick()
-        compose.waitUntil(20_000) { crm.reads.any { it.contains("/api/hot-board?owner=9") } }
+        compose.waitUntilDrawn(20_000) { crm.reads.any { it.contains("/api/hot-board?owner=9") } }
     }
 
     // ---------- Campaign leads ----------
@@ -210,7 +211,7 @@ class WorkScreensTest(private val dark: Boolean) {
         waitFor("CP list - December (CP list)")
         shot("campaign_leads")
         compose.onAllNodes(hasText("Interested") and hasClickAction()).onFirst().performClick()
-        compose.waitUntil(20_000) { crm.reads.any { it.contains("kind=campaign") && it.contains("disposition=Interested") } }
+        compose.waitUntilDrawn(20_000) { crm.reads.any { it.contains("kind=campaign") && it.contains("disposition=Interested") } }
     }
 
     // ---------- WhatsApp inbox ----------
@@ -222,7 +223,7 @@ class WorkScreensTest(private val dark: Boolean) {
         waitFor("Sales 1: Can I visit on Saturday?")
         shot("inbox_list")
         compose.onNodeWithText("Unread").performClick()
-        compose.waitUntil(20_000) { crm.reads.any { it.contains("/api/inbox?") && it.contains("unread=1") } }
+        compose.waitUntilDrawn(20_000) { crm.reads.any { it.contains("/api/inbox?") && it.contains("unread=1") } }
     }
 
     @Test fun inboxThreadSendsAReply() {
@@ -267,7 +268,7 @@ class WorkScreensTest(private val dark: Boolean) {
         waitFor("Move protected leads?")
         compose.onNode(hasSetTextAction() and hasText("Reason")).performTextInput("Customer asked for Asha")
         compose.onNode(hasText("Move with this reason") and hasClickAction()).performClick()
-        compose.waitUntil(20_000) { crm.writes.count { it.first == "/api/leads/assign" } == 2 }
+        compose.waitUntilDrawn(20_000) { crm.writes.count { it.first == "/api/leads/assign" } == 2 }
         assertEquals("""{"lead_ids":[101],"owner_id":7,"override_reason":"Customer asked for Asha"}""", crm.writes.last { it.first == "/api/leads/assign" }.second)
     }
 

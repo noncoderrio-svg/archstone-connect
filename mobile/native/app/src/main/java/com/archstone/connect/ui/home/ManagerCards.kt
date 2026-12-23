@@ -9,7 +9,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
-import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -66,7 +65,6 @@ import com.archstone.connect.ui.shell.AppRoutes
 import com.archstone.connect.ui.theme.Crm
 import kotlinx.serialization.json.JsonElement
 import java.time.Instant
-import java.time.LocalDate
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.util.Locale
@@ -166,7 +164,7 @@ fun androidx.compose.foundation.lazy.LazyListScope.managerCards(md: ManagerData,
     // ---------- Sales funnel ----------
     item("mc-sales-funnel") {
         val stages = ManagerDash.funnel(d["funnel"].a)
-        if (stages.isNotEmpty()) SectionCard("Sales funnel", pad, icon = CrmIcons.BarChart3, iconTone = Tone.Teal, tone = Tone.Teal, hint = "Leads currently in each stage. Tap a stage to open it.") {
+        if (stages.isNotEmpty()) SectionCard("Sales funnel", pad, icon = CrmIcons.BarChart3, iconTone = Tone.Slate, hint = "Leads currently in each stage. Tap a stage to open it.") {
             val max = stages.maxOf { it.count }.coerceAtLeast(1)
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
                 stages.forEachIndexed { i, st ->
@@ -176,7 +174,7 @@ fun androidx.compose.foundation.lazy.LazyListScope.managerCards(md: ManagerData,
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(st.stage, style = CrmText.hint, color = Crm.colors.body, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(st.count.toString(), style = CrmText.label, color = Crm.colors.ink)
+                            Text(st.count.toString(), style = CrmText.cardTitle.copy(fontFeatureSettings = "tnum"), color = Crm.colors.ink)
                         }
                         ProgressBar(st.count.toFloat() / max, t = Domain.stageTone(st.stage), height = 8.dp)
                         if (st.conversion != null && i < stages.size - 1) Text("${st.conversion}% reach ${stages[i + 1].stage}", style = CrmText.caption, color = Crm.colors.muted)
@@ -188,7 +186,7 @@ fun androidx.compose.foundation.lazy.LazyListScope.managerCards(md: ManagerData,
     // ---------- Last 14 days ----------
     item("mc-last-14-days") {
         val trend = d["trend"]
-        if (trend != null) SectionCard("Last 14 days", pad, icon = CrmIcons.BarChart3, iconTone = Tone.Teal, tone = Tone.Teal, hint = "New leads and calls, day by day",
+        if (trend != null) SectionCard("Last 14 days", pad, icon = CrmIcons.BarChart3, iconTone = Tone.Slate, hint = "New leads and calls, day by day",
             action = if (canOpen("/reports")) "Reports" else null, onAction = { open("/reports") }) {
             Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Legend("New leads", Crm.colors.chart[0])
@@ -203,12 +201,12 @@ fun androidx.compose.foundation.lazy.LazyListScope.managerCards(md: ManagerData,
         val bk = bookings.data["bookings"].a
         if (bookingsOk && bk.isNotEmpty()) {
             val m = ManagerDash.money(bk)
-            SectionCard("Money", pad, icon = CrmIcons.IndianRupee, iconTone = Tone.Ok, tone = Tone.Ok, hint = "From active bookings", action = "All bookings", onAction = { open("/bookings") }) {
+            SectionCard("Money", pad, icon = CrmIcons.IndianRupee, iconTone = Tone.Slate, hint = "From active bookings", action = "All bookings", onAction = { open("/bookings") }) {
                 Column(Modifier.padding(start = 8.dp, end = 8.dp, bottom = 10.dp)) {
                     MoneyRow("Active bookings", m.active.toString(), null) { open("/bookings?status=active") }
                     if (session.on("payments")) {
                         Column(Modifier.fillMaxWidth().clip(CrmShape.button).clickable(role = Role.Button) { open("/bookings?status=active&sort=balance") }.padding(8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                            Row { Text("Collected so far", style = CrmText.hint, color = Crm.colors.body, modifier = Modifier.weight(1f)); Text("${m.collectedPct}%", style = CrmText.label, color = Crm.colors.ink) }
+                            Row(verticalAlignment = Alignment.CenterVertically) { Text("Collected so far", style = CrmText.hint, color = Crm.colors.body, modifier = Modifier.weight(1f)); Text("${m.collectedPct}%", style = CrmText.statValue, color = Crm.colors.ink) }
                             ProgressBar(m.collectedPct / 100f, t = Tone.Ok)
                             Text("${SalesFormat.lakhs(m.collected)} of ${SalesFormat.lakhs(m.amount)}", style = CrmText.caption, color = Crm.colors.muted)
                         }
@@ -227,16 +225,16 @@ fun androidx.compose.foundation.lazy.LazyListScope.managerCards(md: ManagerData,
     // ---------- Call outcomes ----------
     item("mc-call-outcomes") {
         val outcomes = d["callOutcomes"].a
-        if (outcomes.isNotEmpty()) SectionCard("Call outcomes", pad, icon = CrmIcons.PhoneCall, iconTone = Tone.Warn, tone = Tone.Warn, hint = "Leads by the result of their last call") {
+        if (outcomes.isNotEmpty()) SectionCard("Call outcomes", pad, icon = CrmIcons.PhoneCall, iconTone = Tone.Slate, hint = "Leads by the result of their last call") {
             BarChart(outcomes.map { ChartPoint(it.s("label").orEmpty(), it.i("value").toFloat(), tone(Tone.Warn).dot) }, Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp),
                 onTap = { p -> ManagerDash.outcomeQuery(p.label)?.let(leadsWith) })
         }
     }
     // ---------- Calls and recordings ----------
     item("mc-calls-and-recordings") {
-        if (canOpen("/calls")) CrmCard(pad, onClick = { open("/calls") }, tone = Tone.Teal) {
+        if (canOpen("/calls")) CrmCard(pad, onClick = { open("/calls") }) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconChip(CrmIcons.PhoneCall, t = Tone.Teal, solid = true)
+                IconChip(CrmIcons.PhoneCall, t = Tone.Slate)
                 Spacer(Modifier.width(12.dp))
                 Column(Modifier.weight(1f)) {
                     Text("Calls and recordings", style = CrmText.cardTitle, color = Crm.colors.ink)
@@ -249,7 +247,7 @@ fun androidx.compose.foundation.lazy.LazyListScope.managerCards(md: ManagerData,
     item("mc-team-follow-ups") {
         if (showPerf && !(perf.data == null && perf.error != null)) {
             val p = perf.data
-            SectionCard("Team follow-ups", pad, icon = CrmIcons.Users, iconTone = Tone.Teal, tone = Tone.Teal,
+            SectionCard("Team follow-ups", pad, icon = CrmIcons.Users, iconTone = Tone.Slate,
                 hint = "Last 30 days${p?.let { " · ${it["totals"].i("due")} due" }.orEmpty()}", action = if (canPerf) "Full performance" else null, onAction = { open("/performance") }) {
                 if (p == null) Skeleton(Modifier.padding(16.dp), height = 120.dp)
                 else {
@@ -262,7 +260,7 @@ fun androidx.compose.foundation.lazy.LazyListScope.managerCards(md: ManagerData,
                                 ChartPoint("Done late", t.i("late").toFloat(), tone(Tone.Warn).dot),
                                 ChartPoint("Missed", t.i("missed").toFloat(), tone(Tone.Danger).dot),
                             ),
-                            size = 120.dp, centerLabel = "on time ${rate?.let { "$it%" } ?: "—"}",
+                            size = 120.dp, centerLabel = "on time ${rate?.let { "$it%" } ?: "–"}",
                         )
                     }
                     val missed = p["agents"].a.filter { it.i("missed") > 0 }.sortedByDescending { it.i("missed") }.take(3)
@@ -271,7 +269,7 @@ fun androidx.compose.foundation.lazy.LazyListScope.managerCards(md: ManagerData,
                         missed.forEach { a ->
                             Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(role = Role.Button) { open("/followups?owner=${a.l("id") ?: 0}") }.padding(horizontal = 16.dp),
                                 verticalAlignment = Alignment.CenterVertically) {
-                                Avatar(a.s("name").orEmpty(), size = 32.dp)
+                                Avatar(a.s("name").orEmpty(), Tone.Slate, 32.dp)
                                 Spacer(Modifier.width(10.dp))
                                 Text(a.s("name").orEmpty(), style = CrmText.body, color = Crm.colors.ink, modifier = Modifier.weight(1f))
                                 Pill("${a.i("missed")} missed", Tone.Danger)
@@ -285,14 +283,14 @@ fun androidx.compose.foundation.lazy.LazyListScope.managerCards(md: ManagerData,
     // ---------- Team leaderboard ----------
     item("mc-team-leaderboard") {
         val board = d["leaderboard"].a
-        if (board.isNotEmpty()) SectionCard("Team leaderboard", pad, icon = CrmIcons.Trophy, iconTone = Tone.Gold, tone = Tone.Gold, hint = "This month's results. Tap a number to open the list.") {
+        if (board.isNotEmpty()) SectionCard("Team leaderboard", pad, icon = CrmIcons.Trophy, iconTone = Tone.Slate, hint = "This month's results. Tap a number to open the list.") {
             Column(Modifier.padding(bottom = 8.dp)) {
                 board.forEachIndexed { i, u ->
                     if (i > 0) Hairline(inset = 16.dp)
                     val id = u.l("id") ?: 0
                     Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Row(Modifier.clickable(enabled = canPerf, role = Role.Button) { open("/performance?owner=$id") }, verticalAlignment = Alignment.CenterVertically) {
-                            Avatar(u.s("name").orEmpty(), size = 32.dp)
+                        Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = canPerf, role = Role.Button) { open("/performance?owner=$id") }, verticalAlignment = Alignment.CenterVertically) {
+                            Avatar(u.s("name").orEmpty(), Tone.Slate, 32.dp)
                             Spacer(Modifier.width(10.dp))
                             Column {
                                 Text(u.s("name").orEmpty(), style = CrmText.rowTitle, color = Crm.colors.ink)
@@ -314,7 +312,7 @@ fun androidx.compose.foundation.lazy.LazyListScope.managerCards(md: ManagerData,
     item("mc-top-telecallers-admins-and-site-heads") {
         d["top_telecallers"]?.let { tt ->
             val rows = tt.a
-            SectionCard("Top telecallers", pad, icon = CrmIcons.Trophy, iconTone = Tone.Gold, tone = Tone.Gold, hint = "This month, by bookings, then site visits, qualified leads and calls") {
+            SectionCard("Top telecallers", pad, icon = CrmIcons.Trophy, iconTone = Tone.Slate, hint = "This month, by bookings, then site visits, qualified leads and calls") {
                 if (rows.isEmpty()) EmptyState(CrmIcons.Users, "No telecaller results yet this month", "Results show here as your telecallers call and book.", t = Tone.Gold)
                 else Column(Modifier.padding(bottom = 8.dp)) {
                     rows.forEachIndexed { i, t ->
@@ -362,7 +360,7 @@ private fun BoardCell(label: String, value: Int, modifier: Modifier, onClick: ((
         modifier.heightIn(min = 48.dp).then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier).padding(vertical = 4.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Text(value.toString(), style = if (bold) CrmText.cardTitle else CrmText.label, color = Crm.colors.ink)
+        Text(value.toString(), style = CrmText.cardTitle.copy(fontFeatureSettings = "tnum"), color = if (bold) Crm.colors.ink else Crm.colors.body)
         Text(label, style = CrmText.caption, color = Crm.colors.muted, maxLines = 1)
     }
 }
@@ -372,21 +370,24 @@ private fun LeadSourcesCard(channels: List<JsonElement>, sources: List<JsonEleme
     val tabs = buildList { if (channels.isNotEmpty()) add("Channels"); if (sources.isNotEmpty()) add("Sources") }
     var picked by remember { mutableStateOf(0) }
     val tab = tabs.getOrElse(picked) { tabs.first() }
-    SectionCard("Where leads come from", modifier, icon = CrmIcons.Users, iconTone = Tone.Violet, tone = Tone.Violet, hint = "Tap a source to see its leads") {
+    SectionCard("Where leads come from", modifier, icon = CrmIcons.Users, iconTone = Tone.Slate, hint = "Tap a source to see its leads") {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             if (tabs.size > 1) CrmTabs(tabs.map { TabItem(it) }, picked, { picked = it })
             if (tab == "Channels") FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp), maxItemsInEachRow = 2) {
-                channels.forEachIndexed { ci, c ->
+                channels.forEach { c ->
                     val label = c.s("label").orEmpty()
                     val members = ManagerDash.CHANNEL_GROUPS[label]
                     var menu by remember { mutableStateOf(false) }
-                    val t = listOf(Tone.Brand, Tone.Violet, Tone.Teal, Tone.Gold, Tone.Ok, Tone.Accent)[ci % 6]
-                    CrmCard(Modifier.weight(1f), onClick = { if (members != null) menu = true else leadsWith("source=${ManagerDash.enc(ManagerDash.channelSource(label))}") }, padding = PaddingValues(12.dp), tone = t) {
+                    Column(
+                        Modifier.weight(1f).clip(CrmShape.button).background(Crm.colors.surface2)
+                            .clickable(role = Role.Button) { if (members != null) menu = true else leadsWith("source=${ManagerDash.enc(ManagerDash.channelSource(label))}") }
+                            .padding(start = 12.dp, end = 12.dp, top = 12.dp),
+                    ) {
                         Column {
                             Text(label, style = CrmText.hint, color = Crm.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Text(c.i("value").toString(), style = CrmText.statValue.copy(fontSize = CrmText.barTitle.fontSize), color = Crm.colors.ink)
+                            Text(c.i("value").toString(), style = CrmText.statValue, color = Crm.colors.ink)
                             Text("${c.i("today")} today", style = CrmText.caption, color = Crm.colors.muted,
-                                modifier = Modifier.heightIn(min = 32.dp).clickable(enabled = members == null, role = Role.Button) {
+                                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(enabled = members == null, role = Role.Button) {
                                     leadsWith("source=${ManagerDash.enc(ManagerDash.channelSource(label))}&date=today")
                                 }.padding(top = 6.dp))
                         }
@@ -405,7 +406,7 @@ private fun LeadSourcesCard(channels: List<JsonElement>, sources: List<JsonEleme
 private fun LatestBookingsCard(graph: AppGraph, rows: List<JsonElement>, canBook: Boolean, modifier: Modifier, nav: HomeNav, now: Instant, onChange: () -> Unit) {
     var erasing by remember { mutableStateOf<Long?>(null) }
     val api = remember(graph) { OpsApi(graph) }
-    SectionCard("Latest bookings", modifier, icon = CrmIcons.IndianRupee, iconTone = Tone.Ok, tone = Tone.Ok, action = if (canBook) "All bookings" else null, onAction = { nav.web("/bookings", "") }) {
+    SectionCard("Latest bookings", modifier, icon = CrmIcons.IndianRupee, iconTone = Tone.Slate, action = if (canBook) "All bookings" else null, onAction = { nav.web("/bookings", "") }) {
         if (rows.isEmpty()) EmptyState(CrmIcons.IndianRupee, "No bookings yet", "Bookings show here once flats are booked.", t = Tone.Ok)
         else Column(Modifier.padding(bottom = 8.dp)) {
             rows.forEachIndexed { i, b ->

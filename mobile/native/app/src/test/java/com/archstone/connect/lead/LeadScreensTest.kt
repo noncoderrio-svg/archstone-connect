@@ -1,5 +1,6 @@
 package com.archstone.connect.lead
 
+import com.archstone.connect.waitUntilDrawn
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -118,11 +119,11 @@ class LeadScreensTest(private val dark: Boolean) {
         }
     }
 
-    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntil(20_000) {
+    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntilDrawn(20_000) {
         compose.onAllNodesWithText(text, substring = substring, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
 
-    private fun waitForPost(path: String) = compose.waitUntil(10_000) { fake.posts.any { it.second == path } }
+    private fun waitForPost(path: String) = compose.waitUntilDrawn(10_000) { fake.posts.any { it.second == path } }
 
     /** Brings a row of the lead page's lazy list into view (rows below the fold are not composed yet). */
     private fun reveal(text: String, substring: Boolean = false) {
@@ -178,7 +179,7 @@ class LeadScreensTest(private val dark: Boolean) {
 
     @Test fun activityHistoryAndCalls() {
         loaded()
-        compose.waitUntil(20_000) { reveal("Next follow-up", substring = true); compose.onAllNodesWithText("Next follow-up", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntilDrawn(20_000) { reveal("Next follow-up", substring = true); compose.onAllNodesWithText("Next follow-up", substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         shot("02e_call_history")
         reveal("Search this history")
         shot("02f_history_search_chips")
@@ -191,7 +192,7 @@ class LeadScreensTest(private val dark: Boolean) {
     @Test fun scoreCardOnDetails() {
         loaded()
         tab("Details")
-        compose.waitUntil(20_000) { reveal("Score 72"); compose.onAllNodesWithText("Score 72", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
+        compose.waitUntilDrawn(20_000) { reveal("Score 72"); compose.onAllNodesWithText("Score 72", useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty() }
         reveal("AI suggestion, not a fact", substring = true)
         waitFor("AI suggestion, not a fact", substring = true)
         shot("04b_score_card")
@@ -325,7 +326,7 @@ class LeadScreensTest(private val dark: Boolean) {
         compose.onAllNodes(hasSetTextAction()).onFirst().performTextInput("Vikram is on leave this week")
         shot("12_reassign_reason")
         click("Move with this reason")
-        compose.waitUntil(10_000) { fake.posts.count { it.second == "/api/leads/assign" } == 2 }
+        compose.waitUntilDrawn(10_000) { fake.posts.count { it.second == "/api/leads/assign" } == 2 }
         assertTrue(fake.posts.last { it.second == "/api/leads/assign" }.third.contains("override_reason"))
     }
 
@@ -352,7 +353,7 @@ class LeadScreensTest(private val dark: Boolean) {
         click("Tower A · 1204 · 2 BHK · ₹86.5 L")
         shot("14_cost_sheet")
         click("Open cost sheet")
-        compose.waitUntil(5_000) { costSheet != null }
+        compose.waitUntilDrawn(5_000) { costSheet != null }
         assertEquals(Triple(101L, 12L, 0.0), costSheet)
     }
 

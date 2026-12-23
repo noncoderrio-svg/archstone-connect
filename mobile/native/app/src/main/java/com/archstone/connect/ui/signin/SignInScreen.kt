@@ -1,18 +1,25 @@
 package com.archstone.connect.ui.signin
 
+import com.archstone.connect.ui.design.crmDark
+import androidx.core.view.WindowCompat
+import androidx.compose.ui.platform.LocalView
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.LocalActivity
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -30,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material.icons.outlined.Key
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Person
 import androidx.compose.material.icons.outlined.Pin
@@ -44,62 +52,65 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.autofill.ContentType
+import androidx.compose.ui.platform.LocalAutofillManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentType
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
-import androidx.compose.ui.unit.dp
 import androidx.compose.ui.text.style.TextAlign
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.archstone.connect.ui.design.BigButton
-import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
+import com.archstone.connect.R
 import com.archstone.connect.ui.design.AuroraBackground
+import com.archstone.connect.ui.design.BigButton
+import com.archstone.connect.ui.design.BrandWordmark
 import com.archstone.connect.ui.design.CheckRow
 import com.archstone.connect.ui.design.CrmText
 import com.archstone.connect.ui.design.CrmTextField
 import com.archstone.connect.ui.design.ErrorNote
 import com.archstone.connect.ui.design.GhostButton
 import com.archstone.connect.ui.design.GlassCard
+import com.archstone.connect.ui.design.Motion
 import com.archstone.connect.ui.design.PasswordField
-import com.archstone.connect.ui.design.BrandWordmark
+import com.archstone.connect.ui.design.Skyline
+import com.archstone.connect.ui.design.enterMotion
 import com.archstone.connect.ui.theme.Crm
-import com.archstone.connect.R
-import androidx.activity.ComponentActivity
-import androidx.activity.compose.LocalActivity
-import androidx.compose.material.icons.outlined.Key
-import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.autofill.ContentType
-import androidx.compose.ui.platform.LocalAutofillManager
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.contentType
-import androidx.compose.ui.semantics.semantics
-import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
 
 @Composable
 private fun AuthFrame(title: String, subtitle: String, content: @Composable () -> Unit) {
-    // The web sign-in: the dark aurora behind a frosted card holding the mark, the title and the form.
-    AuroraBackground(Modifier.statusBarsPadding().navigationBarsPadding().imePadding()) {
+    // The dark aurora, with the city standing on the card that holds the mark, the title and the form.
+    LightBarIcons()
+    // The backdrop runs behind the phone's bars; only the content keeps clear of them and of the keyboard.
+    AuroraBackground { Box(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
         Column(
-            Modifier.align(Alignment.Center).widthIn(max = 480.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 32.dp),
+            Modifier.align(Alignment.Center).widthIn(max = 480.dp).fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 24.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            GlassCard(padding = PaddingValues(horizontal = 20.dp, vertical = 24.dp)) {
+            // Decoration only, in its own space above the card: nothing ever sits on top of it.
+            Skyline(Modifier.fillMaxWidth(0.68f).aspectRatio(2.4f), light = true)
+            GlassCard(Modifier.enterMotion(), padding = PaddingValues(horizontal = 20.dp, vertical = 24.dp)) {
                 Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
                     BrandWordmark(height = 44.dp)
                     Spacer(Modifier.height(20.dp))
-                    Text(title, style = CrmText.pageTitle.copy(fontSize = 26.sp, lineHeight = 32.sp), color = Crm.colors.ink, textAlign = TextAlign.Center)
+                    Text(title, style = CrmText.display, color = Crm.colors.ink, textAlign = TextAlign.Center)
                     Spacer(Modifier.height(4.dp))
                     Text(subtitle, style = CrmText.body, color = Crm.colors.muted, textAlign = TextAlign.Center)
                 }
@@ -109,6 +120,23 @@ private fun AuthFrame(title: String, subtitle: String, content: @Composable () -
                 Text("Accounts are created by your administrator.", style = CrmText.caption, color = Crm.colors.muted,
                     textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
             }
+        }
+    } }
+}
+
+/** White clock and battery icons while the dark backdrop is up, also in light mode; the app's own choice comes back after. */
+@Composable
+private fun LightBarIcons() {
+    val view = LocalView.current
+    val activity = LocalActivity.current
+    val dark = crmDark()
+    DisposableEffect(view, activity, dark) {
+        val bars = activity?.window?.let { WindowCompat.getInsetsController(it, view) }
+        bars?.isAppearanceLightStatusBars = false
+        bars?.isAppearanceLightNavigationBars = false
+        onDispose {
+            bars?.isAppearanceLightStatusBars = !dark
+            bars?.isAppearanceLightNavigationBars = !dark
         }
     }
 }
@@ -150,7 +178,7 @@ fun SignInScreen(vm: SignInViewModel, demoMode: Boolean, offerSavedLogin: Boolea
         targetState = ui.step,
         transitionSpec = {
             val dir = if (targetState == SignInStep.Code) 1 else -1
-            (slideInHorizontally { it * dir / 3 } + fadeIn()) togetherWith (slideOutHorizontally { -it * dir / 3 } + fadeOut())
+            (slideInHorizontally(tween(Motion.slow, easing = Motion.out)) { it * dir / 8 } + fadeIn(tween(Motion.base))) togetherWith fadeOut(tween(Motion.fast))
         },
         label = "signin",
     ) { step ->

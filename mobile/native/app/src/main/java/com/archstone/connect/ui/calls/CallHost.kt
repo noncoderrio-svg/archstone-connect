@@ -3,7 +3,9 @@ package com.archstone.connect.ui.calls
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -17,10 +19,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.PhoneCallback
+import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material.icons.outlined.Save
 import androidx.compose.material3.AlertDialog
@@ -45,6 +49,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -53,6 +59,8 @@ import com.archstone.connect.ui.design.BigButton
 import com.archstone.connect.ui.design.ButtonHint
 import com.archstone.connect.ui.design.FollowUpTimes
 import com.archstone.connect.ui.design.LocalSnackbar
+import com.archstone.connect.ui.design.cardBorder
+import com.archstone.connect.ui.design.quietFill
 import com.archstone.connect.ui.design.tone
 import com.archstone.connect.ui.theme.Crm
 import com.archstone.connect.ui.design.ButtonVariant
@@ -124,7 +132,7 @@ fun CallResultSheet(
 
     CrmBottomSheet(onDismiss = onLater, state = sheet, title = "How did the call go?", subtitle = name, icon = Icons.AutoMirrored.Outlined.PhoneCallback) {
         Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()),
+            Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(rememberScrollState()),
             verticalArrangement = Arrangement.spacedBy(14.dp),
         ) {
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -134,12 +142,17 @@ fun CallResultSheet(
                     Surface(
                         onClick = { disposition = d },
                         shape = CrmShape.field,
-                        color = if (on) p.dot else p.bg,
-                        contentColor = if (on) Crm.colors.surface else p.fg,
-                        border = if (on) null else BorderStroke(1.dp, p.bg),
-                        modifier = Modifier.heightIn(min = 44.dp),
+                        color = if (on) p.bg else quietFill(),
+                        contentColor = if (on) p.fg else Crm.colors.ink,
+                        border = BorderStroke(if (on) 2.dp else 1.dp, if (on) p.dot else cardBorder()),
+                        modifier = Modifier.heightIn(min = 48.dp).semantics { selected = on },
                     ) {
-                        Text(d, style = CrmText.button, modifier = Modifier.padding(horizontal = 14.dp, vertical = 12.dp))
+                        Row(Modifier.padding(horizontal = 14.dp, vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                            if (on) Icon(Icons.Outlined.Check, null, Modifier.size(16.dp))
+                            else Box(Modifier.size(16.dp), contentAlignment = Alignment.Center) { Box(Modifier.size(8.dp).background(p.dot, CircleShape)) }
+                            Spacer(Modifier.width(8.dp))
+                            Text(d, style = CrmText.button)
+                        }
                     }
                 }
             }
@@ -157,6 +170,8 @@ fun CallResultSheet(
                 minLines = 2,
                 maxLines = 5,
             )
+        }
+        Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (error != null) ErrorNote(error)
             BigButton(
                 text = "Save result",
@@ -171,7 +186,6 @@ fun CallResultSheet(
                 else -> null
             })
             GhostButton("Save later", onLater, Modifier.fillMaxWidth(), color = Crm.colors.body)
-            Spacer(Modifier.height(4.dp))
         }
     }
 }

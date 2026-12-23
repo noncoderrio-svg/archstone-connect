@@ -1,5 +1,6 @@
 package com.archstone.connect.ui.admin.security
 
+import com.archstone.connect.waitUntilDrawn
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -117,7 +118,7 @@ class SecurityScreensTest(private val dark: Boolean) {
         }
     }
 
-    private fun waitFor(text: String) = compose.waitUntil(20_000) {
+    private fun waitFor(text: String) = compose.waitUntilDrawn(20_000) {
         compose.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
 

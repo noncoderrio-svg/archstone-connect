@@ -1,6 +1,6 @@
 import { CheckCircle2, Circle, CircleDot } from 'lucide-react';
 import { useEffect, useState } from 'react';
-import { Badge, Logo, Progress, Skeleton, Skyline } from '../components/ui.tsx';
+import { Badge, Logo, Progress, Skeleton } from '../components/ui.tsx';
 import { lakhs, prettyDate } from '../lib/format.ts';
 
 /** The buyer's own page. It opens from a private link, with no login. */
@@ -48,9 +48,8 @@ export default function BuyerPortal({ token }: { token: string }) {
       </header>
 
       {next && (
-        <section className={`relative overflow-hidden rounded-2xl p-5 text-white shadow-[var(--shadow-raise)] ${nextOverdue ? 'bg-danger-solid' : 'brand-grad'}`}>
-          <Skyline variant="light" className="hero-skyline" />
-          <div className="relative">
+        <section className={`rounded-2xl p-5 text-white shadow-[var(--shadow-raise)] ${nextOverdue ? 'bg-danger-solid' : 'brand-grad'}`}>
+          <div>
             <p className="text-sm font-medium text-white/85">{nextOverdue ? 'Payment overdue' : 'Your next payment'}</p>
             <p className="mt-1 text-3xl font-bold tabular-nums">{lakhs(next.amount_lakhs)}</p>
             <p className="mt-0.5 text-sm text-white/90">{next.label}{next.due_date ? ` · due ${prettyDate(next.due_date)}` : ''}</p>

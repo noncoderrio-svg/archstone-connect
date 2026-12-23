@@ -1,11 +1,10 @@
 package com.archstone.connect.ui.design
 
-import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.clickable
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -13,6 +12,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,7 +44,7 @@ import com.archstone.connect.ui.theme.Crm
 
 /*
  * Basic charts drawn with Compose Canvas, in the web's chart colours (Crm.colors.chart = --chart-1..4) and motion
- * (bars sweep in one after another, lines draw once, 700ms). Every chart carries a plain-words content description.
+ * (bars sweep in one after another, lines draw once). Every chart carries a plain-words content description.
  */
 
 /** One bar or slice: a label, a value and an optional colour (defaults to the chart colours in order). */
@@ -50,11 +52,12 @@ data class ChartPoint(val label: String, val value: Float, val color: Color? = n
 
 private fun fmt(v: Float): String = if (v % 1f == 0f) v.toLong().toString() else "%.1f".format(v)
 
+/** 0 to 1 once, when the chart first shows. Read it while drawing, not in composition. */
 @Composable
-private fun rememberProgress(key: Any?): Float {
+private fun rememberProgress(): State<Float> {
     val a = remember { Animatable(0f) }
-    LaunchedEffect(key) { a.snapTo(0f); a.animateTo(1f, tween(Motion.chart, easing = Motion.out)) }
-    return a.value
+    LaunchedEffect(Unit) { a.animateTo(1f, tween(Motion.chart, easing = Motion.out)) }
+    return a.asState()
 }
 
 /**
@@ -65,7 +68,8 @@ private fun rememberProgress(key: Any?): Float {
 fun BarChart(points: List<ChartPoint>, modifier: Modifier = Modifier, valueText: (Float) -> String = ::fmt, onTap: ((ChartPoint) -> Unit)? = null) {
     val c = Crm.colors
     val max = points.maxOfOrNull { it.value }?.takeIf { it > 0f } ?: 1f
-    val k = rememberProgress(points)
+    val track = progressTrack()
+    val k by rememberProgress()
     Column(
         modifier.fillMaxWidth().semantics { contentDescription = points.joinToString("; ") { "${it.label}: ${valueText(it.value)}" } },
         verticalArrangement = Arrangement.spacedBy(10.dp),
@@ -81,9 +85,12 @@ fun BarChart(points: List<ChartPoint>, modifier: Modifier = Modifier, valueText:
                     Text(p.label, style = CrmText.hint, color = c.body, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
                     Text(valueText(p.value), style = CrmText.label.copy(fontFeatureSettings = "tnum"), color = c.ink)
                 }
-                Box(Modifier.fillMaxWidth().height(10.dp).clip(CrmShape.chip).background(c.surface2)) {
-                    val share = (p.value / max) * (k * (1f + i * 0.08f)).coerceAtMost(1f)
-                    Box(Modifier.fillMaxWidth(share.coerceIn(0f, 1f)).height(10.dp).clip(CrmShape.chip).background(Brush.horizontalGradient(listOf(color.copy(alpha = 0.7f), color))))
+                Canvas(Modifier.fillMaxWidth().height(10.dp)) {
+                    // Lower bars trail the first one a little; all of them end together.
+                    val share = ((p.value / max) * ((k - i.coerceAtMost(5) * 0.05f) / (1f - i.coerceAtMost(5) * 0.05f)).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                    val r = CornerRadius(size.height / 2f)
+                    drawRoundRect(track, cornerRadius = r)
+                    if (share > 0f) drawRoundRect(color, size = Size((size.width * share).coerceAtLeast(size.height).coerceAtMost(size.width), size.height), cornerRadius = r)
                 }
             }
         }
@@ -95,7 +102,7 @@ fun BarChart(points: List<ChartPoint>, modifier: Modifier = Modifier, valueText:
 fun ColumnChart(points: List<ChartPoint>, modifier: Modifier = Modifier, height: Dp = 140.dp, valueText: (Float) -> String = ::fmt) {
     val c = Crm.colors
     val max = points.maxOfOrNull { it.value }?.takeIf { it > 0f } ?: 1f
-    val k = rememberProgress(points)
+    val k by rememberProgress()
     Column(modifier.fillMaxWidth().semantics { contentDescription = points.joinToString("; ") { "${it.label}: ${valueText(it.value)}" } }) {
         Canvas(Modifier.fillMaxWidth().height(height)) {
             val n = points.size.coerceAtLeast(1)
@@ -128,7 +135,7 @@ fun LineChart(points: List<ChartPoint>, modifier: Modifier = Modifier, height: D
     val c = Crm.colors
     val line = color ?: c.chart[0]
     val max = points.maxOfOrNull { it.value }?.takeIf { it > 0f } ?: 1f
-    val k = rememberProgress(points)
+    val k by rememberProgress()
     Column(modifier.fillMaxWidth().semantics { contentDescription = points.joinToString("; ") { "${it.label}: ${valueText(it.value)}" } }) {
         Canvas(Modifier.fillMaxWidth().height(height)) {
             for (g in 1..3) drawLine(c.line, Offset(0f, size.height * g / 4f), Offset(size.width, size.height * g / 4f), 1f)
@@ -168,7 +175,8 @@ private inline fun androidx.compose.ui.graphics.drawscope.DrawScope.clipRectFrac
 fun DonutChart(points: List<ChartPoint>, modifier: Modifier = Modifier, size: Dp = 132.dp, centerLabel: String = "Total", valueText: (Float) -> String = ::fmt) {
     val c = Crm.colors
     val total = points.sumOf { it.value.toDouble() }.toFloat()
-    val k = rememberProgress(points)
+    val track = progressTrack()
+    val k by rememberProgress()
     Row(
         modifier.fillMaxWidth().semantics { contentDescription = "$centerLabel ${valueText(total)}. " + points.joinToString("; ") { "${it.label}: ${valueText(it.value)}" } },
         verticalAlignment = Alignment.CenterVertically,
@@ -177,7 +185,7 @@ fun DonutChart(points: List<ChartPoint>, modifier: Modifier = Modifier, size: Dp
             Canvas(Modifier.size(size)) {
                 val w = 16.dp.toPx()
                 val arc = Size(this.size.width - w, this.size.height - w)
-                drawArc(c.surface2, 0f, 360f, false, Offset(w / 2, w / 2), arc, style = Stroke(w))
+                drawArc(track, 0f, 360f, false, Offset(w / 2, w / 2), arc, style = Stroke(w))
                 if (total > 0f) {
                     var start = -90f
                     points.forEachIndexed { i, p ->

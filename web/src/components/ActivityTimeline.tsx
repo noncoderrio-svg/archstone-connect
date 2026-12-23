@@ -1,10 +1,9 @@
 import {
   Bot, CalendarCheck, CheckCircle2, ClipboardList, FileText, IndianRupee, MessageCircle, Mic, Phone, PhoneCall, Search, ShieldAlert, Sparkles, StickyNote,
-  ArrowRightLeft, Clock3,
+  ArrowRightLeft,
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Link } from 'react-router-dom';
-import { Button, Chip, Empty, Input, cx } from './ui.tsx';
+import { Chip, Empty, Input, cx } from './ui.tsx';
 import { dateTime, dueLabel, timeOnly, timeUntil } from '../lib/format.ts';
 import { LABEL_COLORS } from './Labels.tsx';
 
@@ -25,24 +24,24 @@ function dayHeading(s: string) {
   return new Date(at).toLocaleDateString('en-IN', { timeZone: TZ, day: 'numeric', month: 'short', ...(sameYear ? {} : { year: 'numeric' }) });
 }
 
-/** Icon and colour for each kind of event. Colours come from the theme tokens, so every theme and dark mode work. */
+/** Icon and colour for each kind of event. Most are quiet; colour is kept for WhatsApp (green), visits and payments (done well) and compliance (red). */
 const KINDS: Record<string, { icon: ReactNode; tone: string }> = {
-  call: { icon: <Phone size={15} />, tone: 'bg-brand-soft text-brand-ink' },
-  phone_call: { icon: <PhoneCall size={15} />, tone: 'bg-brand-soft text-brand-ink' },
-  recording: { icon: <Mic size={15} />, tone: 'bg-brand-soft text-brand-ink' },
-  ai_call: { icon: <Sparkles size={15} />, tone: 'bg-brand-soft text-brand-ink' },
+  call: { icon: <Phone size={15} />, tone: 'bg-surface-2 text-body' },
+  phone_call: { icon: <PhoneCall size={15} />, tone: 'bg-surface-2 text-body' },
+  recording: { icon: <Mic size={15} />, tone: 'bg-surface-2 text-body' },
+  ai_call: { icon: <Sparkles size={15} />, tone: 'bg-surface-2 text-body' },
   whatsapp: { icon: <MessageCircle size={15} />, tone: 'bg-wa-soft text-wa' },
   bot: { icon: <Bot size={15} />, tone: 'bg-wa-soft text-wa' },
   automation: { icon: <Bot size={15} />, tone: 'bg-wa-soft text-wa' },
-  note: { icon: <StickyNote size={15} />, tone: 'bg-warn-soft text-warn-ink' },
-  manager_note: { icon: <StickyNote size={15} />, tone: 'bg-warn-soft text-warn-ink' },
+  note: { icon: <StickyNote size={15} />, tone: 'bg-surface-2 text-body' },
+  manager_note: { icon: <StickyNote size={15} />, tone: 'bg-surface-2 text-body' },
   visit: { icon: <CalendarCheck size={15} />, tone: 'bg-ok-soft text-ok-ink' },
-  task: { icon: <ClipboardList size={15} />, tone: 'bg-surface-2 text-ink' },
-  stage: { icon: <ArrowRightLeft size={15} />, tone: 'bg-surface-2 text-ink' },
-  assign: { icon: <ArrowRightLeft size={15} />, tone: 'bg-surface-2 text-ink' },
+  task: { icon: <ClipboardList size={15} />, tone: 'bg-surface-2 text-body' },
+  stage: { icon: <ArrowRightLeft size={15} />, tone: 'bg-surface-2 text-body' },
+  assign: { icon: <ArrowRightLeft size={15} />, tone: 'bg-surface-2 text-body' },
   payment: { icon: <IndianRupee size={15} />, tone: 'bg-ok-soft text-ok-ink' },
-  document: { icon: <FileText size={15} />, tone: 'bg-surface-2 text-ink' },
-  approval: { icon: <CheckCircle2 size={15} />, tone: 'bg-surface-2 text-ink' },
+  document: { icon: <FileText size={15} />, tone: 'bg-surface-2 text-body' },
+  approval: { icon: <CheckCircle2 size={15} />, tone: 'bg-surface-2 text-body' },
   compliance: { icon: <ShieldAlert size={15} />, tone: 'bg-danger-soft text-danger-ink' },
 };
 
@@ -121,45 +120,27 @@ function Entry({ e, fresh, index, writerColor }: { e: TimelineEntry; fresh: bool
   );
 }
 
-/** The pinned card: the next follow-up or site visit that is still open. */
-function NextStep({ tasks, visits, readOnly, canCall, onCall, onDone, leadId }: {
-  tasks: any[]; visits: any[]; readOnly: boolean; canCall: boolean; onCall: () => void; onDone: (taskId: number) => void; leadId: number;
-}) {
+/** The next follow-up or site visit that is still open, whichever comes first, or null when there is none. The lead header shows it. */
+export function nextOpenStep(tasks: any[], visits: any[]) {
   const open = tasks.filter((t) => !t.completed_at).sort((a, b) => toDate(a.due_at).getTime() - toDate(b.due_at).getTime())[0];
   const visit = visits
     .filter((v) => ['Scheduled', 'Confirmed'].includes(v.status))
     .sort((a, b) => toDate(a.scheduled_at).getTime() - toDate(b.scheduled_at).getTime())[0];
   if (!open && !visit) return null;
-  // Whichever comes first is the one to do next.
-  const useVisit = visit && (!open || toDate(visit.scheduled_at).getTime() < toDate(open.due_at).getTime());
-  const when = useVisit ? timeUntil(visit.scheduled_at) : dueLabel(open.due_at);
-  const toneClass = when.tone === 'danger' ? 'text-danger-ink' : when.tone === 'warn' ? 'text-warn-ink' : 'text-muted';
-  return (
-    <div className="mx-4 mb-3 rounded-xl border border-brand/30 bg-brand-soft/50 px-3.5 py-3" aria-label="Next step">
-      <p className="flex items-center gap-1.5 text-xs font-semibold tracking-wide text-brand-ink uppercase"><Clock3 size={13} />Next step</p>
-      <p className="mt-0.5 text-sm font-medium text-ink">
-        {useVisit ? `Site visit${visit.project_name ? ` at ${visit.project_name}` : ''}${visit.status === 'Confirmed' ? ' (confirmed)' : ''}` : open.type}
-        <span className={cx('ml-2 text-[13px] font-normal', toneClass)}>{when.text}</span>
-      </p>
-      {!useVisit && open.notes && <p className="text-[13px] text-muted">{open.notes}</p>}
-      {!readOnly && (
-        <div className="mt-2 flex flex-wrap gap-2">
-          {canCall && <Button size="sm" onClick={onCall}><Phone size={15} />Call</Button>}
-          <Link to={`/inbox/${leadId}`}><Button size="sm" variant="whatsapp"><MessageCircle size={15} />WhatsApp</Button></Link>
-          {!useVisit && <Button size="sm" onClick={() => onDone(open.id)}><CheckCircle2 size={15} />Mark done</Button>}
-        </div>
-      )}
-    </div>
-  );
+  if (visit && (!open || toDate(visit.scheduled_at).getTime() < toDate(open.due_at).getTime())) {
+    return {
+      kind: 'visit' as const, taskId: null, at: visit.scheduled_at as string, when: timeUntil(visit.scheduled_at), notes: '',
+      text: `Site visit${visit.project_name ? ` at ${visit.project_name}` : ''}${visit.status === 'Confirmed' ? ' (confirmed)' : ''}`,
+    };
+  }
+  return { kind: 'task' as const, taskId: open.id as number, at: open.due_at as string, when: dueLabel(open.due_at), notes: (open.notes ?? '') as string, text: open.type as string };
 }
 
 /**
- * One timeline for a lead: next step, filter chips, search, entries grouped by day.
+ * One timeline for a lead: filter chips, search, entries grouped by day. The next step is in the page header.
  * The note boxes stay in the page above it, so adding a note is still one tap.
  */
-export function ActivityTimeline({ timeline, tasks, visits, leadId, readOnly, canCall, onCall, onDone }: {
-  timeline: TimelineEntry[]; tasks: any[]; visits: any[]; leadId: number; readOnly: boolean; canCall: boolean; onCall: () => void; onDone: (taskId: number) => void;
-}) {
+export function ActivityTimeline({ timeline }: { timeline: TimelineEntry[] }) {
   const [kind, setKind] = useState('');
   const [q, setQ] = useState('');
 
@@ -203,7 +184,7 @@ export function ActivityTimeline({ timeline, tasks, visits, leadId, readOnly, ca
     const day = istDay(toDate(e.created_at).getTime());
     if (day !== lastDay) {
       lastDay = day;
-      rows.push(<li key={`d-${day}`} className="sticky top-0 z-[1] border-y border-line bg-surface-2 px-4 py-1 text-xs font-semibold text-muted first:border-t-0">{dayHeading(e.created_at)}</li>);
+      rows.push(<li key={`d-${day}`} className="sticky top-0 z-[1] bg-surface-2 px-4 py-1.5 text-xs font-semibold text-muted">{dayHeading(e.created_at)}</li>);
     }
     if (!filtering && CONTACT.has(e.type)) {
       if (lastContact) {
@@ -217,17 +198,16 @@ export function ActivityTimeline({ timeline, tasks, visits, leadId, readOnly, ca
 
   return (
     <>
-      <NextStep tasks={tasks} visits={visits} readOnly={readOnly} canCall={canCall} onCall={onCall} onDone={onDone} leadId={leadId} />
-      <div className="border-t border-line px-4 pt-3">
-        <div className="relative">
-          <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" aria-hidden="true" />
-          <Input aria-label="Search this history" placeholder="Search this history" className="pl-9" value={q} onChange={(e) => setQ(e.target.value)} />
-        </div>
-        <div className="snap-row mt-2 flex gap-1.5 overflow-x-auto pb-2" role="group" aria-label="Show activity">
+      <div className="flex flex-wrap items-center gap-2 border-t border-line px-4 py-2.5">
+        <div className="snap-row min-w-0 flex-1 gap-1.5! max-sm:-mx-4 max-sm:basis-[calc(100%+2rem)] max-sm:px-4" role="group" aria-label="Show activity">
           <Chip pressed={kind === ''} count={timeline.length} onClick={() => setKind('')}>All</Chip>
           {GROUPS.map((g) => ({ g, n: timeline.filter((a) => groupOf(a.type) === g.value).length })).filter((x) => x.n).map(({ g, n }) => (
             <Chip key={g.value} pressed={kind === g.value} count={n} onClick={() => setKind(kind === g.value ? '' : g.value)}>{g.label}</Chip>
           ))}
+        </div>
+        <div className="relative w-full sm:w-52">
+          <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" aria-hidden="true" />
+          <Input aria-label="Search this history" placeholder="Search this history" className="rounded-full pl-9 max-sm:h-11" value={q} onChange={(e) => setQ(e.target.value)} />
         </div>
       </div>
       {shown.length === 0 ? (

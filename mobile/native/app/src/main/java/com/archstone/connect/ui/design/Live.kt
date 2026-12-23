@@ -1,9 +1,6 @@
 package com.archstone.connect.ui.design
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -18,11 +15,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -31,15 +29,15 @@ import com.archstone.connect.data.Domain.Tone
 import com.archstone.connect.data.LiveViewer
 import com.archstone.connect.ui.theme.Crm
 
-/** Pulsing dot: red = on a call, amber = has it open (web live dot). */
+/** A live dot: red = on a call, amber = has it open. It pulses three times when it appears, then stays still. */
 @Composable
 fun PulseDot(calling: Boolean, size: Dp = 8.dp) {
     val c = if (calling) Crm.colors.danger else Crm.colors.warn
-    val t = rememberInfiniteTransition(label = "pulse")
-    val s by t.animateFloat(1f, 2.2f, infiniteRepeatable(tween(1100), RepeatMode.Restart), label = "s")
-    val a by t.animateFloat(0.6f, 0f, infiniteRepeatable(tween(1100), RepeatMode.Restart), label = "a")
+    val still = reducedMotion()
+    val k = remember { Animatable(1f) }
+    LaunchedEffect(calling) { if (!still) repeat(3) { k.snapTo(0f); k.animateTo(1f, tween(900)) } }
     Box(Modifier.size(size * 2), contentAlignment = Alignment.Center) {
-        Box(Modifier.size(size).scale(s).clip(CircleShape).background(c.copy(alpha = a)))
+        Box(Modifier.size(size).graphicsLayer { val s = 1f + 1.2f * k.value; scaleX = s; scaleY = s; alpha = 0.6f * (1f - k.value) }.clip(CircleShape).background(c))
         Box(Modifier.size(size).clip(CircleShape).background(c))
     }
 }

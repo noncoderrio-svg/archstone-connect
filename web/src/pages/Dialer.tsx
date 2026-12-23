@@ -1,14 +1,13 @@
 import {
-  ArrowLeft, Ban, CalendarClock, Clock, Download, Flame, Mail, MessageCircle, MessageSquareText, Phone, PhoneCall, PhoneForwarded, PhoneMissed, Shuffle, ThumbsDown, ThumbsUp, Upload, UserRoundX, Users, Wallet,
+  ArrowLeft, ArrowRight, Ban, CalendarClock, Check, Clock, Download, FileText, Flame, History, Mail, MessageCircle, MessageSquareText, Phone, PhoneCall, PhoneForwarded, PhoneMissed, Shuffle, ThumbsDown, ThumbsUp, Trash2, Upload, UserRoundX, Users, Wallet,
 } from 'lucide-react';
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { DISPOSITIONS, isLeadRole } from '../../../shared/domain.ts';
 import { FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
-import { EraseButton } from '../components/Erase.tsx';
 import {
-  type Accent, Badge, Button, Card, CardLink, Empty, ErrorNote, IconChip, InlineLoader, Input, Modal, Notice, PageHeader, Progress, Ring, Segmented, Select, Spinner, SuccessTick, TempBadge, TextField, Textarea, cx, toneClass, useAction,
+  type Accent, Badge, Button, Card, CardLink, CountUp, Empty, ErrorNote, InlineLoader, Input, LinkButton, Menu, Modal, Notice, PageHeader, Progress, Segmented, Select, Skeleton, SuccessTick, TempBadge, TextField, Textarea, cx, toneClass, useAction,
 } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
@@ -484,6 +483,25 @@ const OUTCOME: Record<string, { tone: Accent; icon: ReactNode }> = {
 /** Results that mean the customer must be called again, so a follow-up is required. */
 const NEEDS_FOLLOW_UP = ['Call Back', 'Busy', 'Tentative'];
 
+/** Time since the number was dialled, so nobody loses track of a long call. Only this small text redraws each second. */
+function CallClock({ since }: { since: number }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const t = setInterval(() => setNow(Date.now()), 1000); return () => clearInterval(t); }, []);
+  const s = Math.max(0, Math.round((now - since) / 1000));
+  return <span className="num" role="timer" aria-live="off">{Math.floor(s / 60)}:{String(s % 60).padStart(2, '0')}</span>;
+}
+
+/** The shape of the call card while the next lead loads, so the screen does not jump. */
+const CallCardLoading = () => (
+  <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_20rem]" role="status" aria-label="Loading the next lead">
+    <div className="skeleton h-96 rounded-2xl" /><div className="skeleton h-56 rounded-2xl max-lg:hidden" />
+  </div>
+);
+
+const CHOICE = 'press inline-flex min-h-10 items-center gap-1.5 rounded-full border px-3.5 text-[13px] max-sm:min-h-11';
+const CHOICE_ON = 'border-brand bg-brand-soft font-semibold text-brand-ink';
+const CHOICE_OFF = 'border-line text-body hover:bg-surface-2';
+
 function Session({ list, onExit }: { list: number | null; onExit: () => void }) {
   const [skip, setSkip] = useState(0);
   const { data, error, loading, reload } = useApi(`/dialer/next?${list ? `list=${list}&` : ''}${skip ? `skip=${skip}` : ''}`);
@@ -493,6 +511,8 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
   const [followUp, setFollowUp] = useState(-1); // -1 none, -2 custom date and time, otherwise a quick choice
   const [custom, setCustom] = useState({ when: '', type: 'Call back' });
   const [script, setScript] = useState(false);
+  const [dialledAt, setDialledAt] = useState(0);
+  const [moving, setMoving] = useState(false); // between saving one call and showing the next lead
   const { busy, run } = useAction();
   const { busy: checking, callLead } = useCallCheck();
 
@@ -515,16 +535,17 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
     return () => window.removeEventListener('keydown', pick);
   }, [calling]);
 
-  if (loading) return <Spinner />;
-  if (error) return <ErrorNote>{error}</ErrorNote>;
+  if (loading || moving) return <div className="mx-auto max-w-5xl"><CallCardLoading /></div>;
+  if (error) return <div className="mx-auto max-w-5xl space-y-3"><ErrorNote onRetry={reload}>{error}</ErrorNote><Button onClick={onExit}><ArrowLeft size={15} />Back to lists</Button></div>;
   const lead = data?.lead;
   if (!lead) {
     return (
       <Card tone="ok" className="mx-auto max-w-lg">
         <div className="page-in flex flex-col items-center px-4 pt-8 text-center">
           <SuccessTick size={64} />
-          <p className="mt-3 text-lg font-semibold text-ink">Your queue is clear</p>
-          <p className="mt-1 text-muted">{data?.calls_today ?? 0} calls made today. Nice work.</p>
+          <p className="mt-3 text-2xl font-bold tracking-[-0.02em] text-ink">Your queue is clear</p>
+          <p className="num mt-4 text-[44px] leading-none font-bold tracking-[-0.03em] text-ink"><CountUp value={data?.calls_today ?? 0} duration={320} /></p>
+          <p className="mt-1.5 text-muted">calls made today. Nice work.</p>
         </div>
         <div className="pt-4 pb-6 text-center"><Button variant="primary" onClick={onExit}>Back to lists</Button></div>
       </Card>
@@ -533,7 +554,7 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
 
   // Calling lists already give each number to one person, so this warns only if someone else called in the last 30 minutes.
   const call = async () => {
-    if (await callLead(lead.id, () => placeCall(lead.id, lead.phone), { dialer: true })) setCalling(true);
+    if (await callLead(lead.id, () => placeCall(lead.id, lead.phone), { dialer: true })) { setDialledAt(Date.now()); setCalling(true); }
   };
   const sessionTotal = data.calls_today + data.remaining;
   const touch = (channel: string) => run(() => api.post(`/leads/${lead.id}/touch`, { channel }));
@@ -554,93 +575,135 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
       return true;
     });
     if (ok) {
-      setCalling(false); setOutcome(''); setNotes(''); setFollowUp(-1); setCustom({ when: '', type: 'Call back' }); setScript(false); setSkip(0);
-      void reload();
+      setCalling(false); setOutcome(''); setNotes(''); setFollowUp(-1); setCustom({ when: '', type: 'Call back' }); setScript(false); setDialledAt(0); setSkip(0);
+      setMoving(true);
+      await reload();
+      setMoving(false);
     }
   };
 
+  const hasScript = Boolean(data.project?.call_script || data.project?.objections);
+  const urgent = data.why === 'Fresh enquiry' || data.why === 'Hot lead';
+  const facts = [
+    ['Project', data.project?.name], ['Looking for', lead.configuration], ['Budget', lead.budget_lakhs ? lakhs(lead.budget_lakhs) : ''], ['Source', lead.source],
+  ].filter(([, v]) => v);
+  const lastTouch = data.last && (
+    <div>
+      <h3 className="flex items-center gap-1.5 text-[13px] font-semibold text-muted"><History size={14} aria-hidden="true" />Last time, {timeAgo(data.last.created_at) === 'now' ? 'just now' : `${timeAgo(data.last.created_at)} ago`}</h3>
+      <p className="mt-1 text-sm break-words text-ink">{data.last.title}{data.last.body ? `. ${data.last.body}` : ''}</p>
+    </div>
+  );
+  const scriptText = hasScript && <p className="scroll-thin text-sm whitespace-pre-line lg:max-h-[46vh] lg:overflow-y-auto">{data.project.call_script}{data.project.objections ? `\n\n${data.project.objections}` : ''}</p>;
+
   return (
-    <div className="mx-auto max-w-lg">
-      <div className="mb-3 flex items-center justify-between gap-2">
-        <Button size="sm" variant="ghost" disabled={calling} onClick={onExit}><ArrowLeft size={15} />Lists</Button>
-        <div className="flex items-center gap-3 rounded-2xl border border-line bg-surface px-3 py-1.5" role="status">
-          <Ring size={44} value={sessionTotal ? (data.calls_today / sessionTotal) * 100 : 0} label="Calls done today out of today's total" tone="brand" />
-          <span className="text-[13px] leading-tight text-muted"><b className="num block text-[15px] text-ink">{data.calls_today} calls today</b>{data.remaining} left in the queue</span>
+    <div className="mx-auto max-w-5xl">
+      <div className="mb-4 flex items-center gap-4 max-sm:mb-3 max-sm:gap-2">
+        <Button variant="ghost" className="-ml-2 max-sm:min-h-11" disabled={calling} title={calling ? 'Save this call first' : undefined} onClick={onExit}><ArrowLeft size={16} />Lists</Button>
+        <div className="min-w-0 flex-1" role="status">
+          <p className="num mb-1.5 flex items-baseline justify-between gap-3 text-[13px] text-muted">
+            <span><b className="text-lg text-ink">{data.calls_today}</b> {data.calls_today === 1 ? 'call' : 'calls'} today</span>
+            <span><b className="text-lg text-ink">{data.remaining}</b> left</span>
+          </p>
+          <Progress size="sm" value={sessionTotal ? (data.calls_today / sessionTotal) * 100 : 0} label="Calls done today out of today's total" />
         </div>
       </div>
-      <div key={lead.id} className="page-in">
-      <Card tone="brand" className="p-4">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-3">
-            <IconChip icon={<Phone size={18} />} tone="brand" solid />
+      <div key={lead.id} className={cx('page-in grid items-start gap-4', (data.last || hasScript) && 'lg:grid-cols-[minmax(0,1fr)_20rem]')}>
+        <Card className="p-6 max-sm:p-4">
+          <div className="flex items-start justify-between gap-3">
             <div className="min-w-0">
-              {data.why && <span className={cx('mb-0.5 inline-block rounded-full px-2 py-0.5 text-[11px] font-semibold', data.why === 'Fresh enquiry' || data.why === 'Hot lead' ? 'bg-danger-soft text-danger-ink' : 'bg-surface-2 text-muted')}>{data.why}</span>}
-              <Link to={`/leads/${lead.id}`} className="block truncate text-xl font-bold text-ink hover:text-brand-ink">{lead.name}</Link>
-              <p className="text-muted tabular-nums">{prettyPhone(lead.phone)}</p>
+              {data.why && <span className={cx('mb-2 inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-semibold', urgent ? 'bg-danger-soft text-danger-ink' : 'bg-surface-2 text-body')}>{data.why === 'Hot lead' && <Flame size={12} aria-hidden="true" />}{data.why}</span>}
+              <Link to={`/leads/${lead.id}`} className={cx('block leading-tight font-bold tracking-[-0.02em] break-words text-ink hover:text-brand-ink', calling ? 'text-2xl max-sm:text-xl' : 'text-[34px] max-sm:text-[27px]')}>{lead.name}</Link>
+              <p className={cx('num text-body', calling ? 'mt-0.5' : 'mt-1 text-lg')}>{prettyPhone(lead.phone)}</p>
             </div>
+            <div className="flex shrink-0 flex-col items-end gap-1.5"><TempBadge value={lead.temperature} score={lead.score} /><Badge>{lead.stage}</Badge></div>
           </div>
-          <TempBadge value={lead.temperature} score={lead.score} />
-        </div>
-        <p className="mt-2 text-sm">{[data.project?.name, lead.configuration, lead.budget_lakhs ? lakhs(lead.budget_lakhs) : '', lead.source].filter(Boolean).join(' · ')}</p>
-        <div className="mt-1 flex flex-wrap gap-1.5"><Badge>{lead.stage}</Badge>{lead.intent && lead.intent !== 'general' && <Badge tone="brand">Asked about {lead.intent}</Badge>}</div>
-        {data.last && <p className="mt-2 rounded-lg bg-surface-2 px-3 py-2 text-[13px]"><b className="text-ink">{timeAgo(data.last.created_at)} ago:</b> {data.last.title}{data.last.body ? `. ${data.last.body}` : ''}</p>}
-        {(data.project?.call_script || data.project?.objections) && (
-          <button className="mt-2 text-sm text-brand-ink underline" onClick={() => setScript(!script)}>{script ? 'Hide script' : 'Show call script'}</button>
-        )}
-        {script && <p className="mt-1 text-sm whitespace-pre-line">{data.project.call_script}{data.project.objections ? `\n\n${data.project.objections}` : ''}</p>}
+          {lead.intent && lead.intent !== 'general' && <p className="mt-2"><Badge tone="brand">Asked about {lead.intent}</Badge></p>}
 
-        {!calling ? (
-          <>
-            <Button variant="primary" className="mt-4 h-12 w-full text-base" busy={checking} disabled={lead.phone_masked} onClick={call}><Phone size={18} />Call now</Button>
-            {lead.phone_masked && <p className="mt-1.5 text-center text-[13px] text-muted">Call is off because this number is hidden for you.</p>}
-            <div className="mt-2 grid grid-cols-3 gap-2">
-              <Link to={`/inbox/${lead.id}`}><Button variant="whatsapp" className="w-full"><MessageCircle size={16} />Chat</Button></Link>
-              <a href={smsLink(lead.phone, lead.name)} onClick={() => touch('sms')}><Button className="w-full"><MessageSquareText size={16} />SMS</Button></a>
-              {lead.email
-                ? <a href={emailLink(lead.email)} onClick={() => touch('email')}><Button className="w-full"><Mail size={16} />Email</Button></a>
-                : <Button disabled><Mail size={16} />Email</Button>}
-            </div>
-            <Button variant="ghost" className="mt-2 w-full" onClick={() => setSkip(lead.id)}><PhoneForwarded size={15} />Skip for now</Button>
-          </>
-        ) : (
-          <div className="mt-4 border-t border-line pt-3">
-            <Notice>Save the result of this call to move to the next lead.</Notice>
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              {DISPOSITIONS.map((d, i) => {
-                const look = OUTCOME[d] ?? { tone: 'muted' as Accent, icon: null };
-                return (
-                  <Button key={d} variant={d === outcome ? 'primary' : 'secondary'} aria-pressed={d === outcome} onClick={() => setOutcome(d)} className="justify-start max-sm:min-h-11">
-                    <span className={cx('tone-' + look.tone, 'grid size-6 shrink-0 place-items-center rounded-lg', d === outcome ? 'bg-white/25 text-current' : 'bg-[var(--t-soft)] text-[var(--t-ink)]')} aria-hidden="true">{look.icon}</span>
-                    <span className="min-w-0 flex-1 truncate text-left">{d}</span>
-                    {i < 9 && <kbd className="max-md:hidden rounded border border-current/20 px-1 text-[10px] font-semibold opacity-60" aria-hidden="true">{i + 1}</kbd>}
-                  </Button>
-                );
-              })}
-            </div>
-            <Textarea aria-label="Call notes" className="mt-2" rows={2} placeholder="Notes" value={notes} onChange={(e) => setNotes(e.target.value)} />
-            <p className="mt-2 mb-1 text-[13px] font-medium">Follow up</p>
-            <div className="flex flex-wrap gap-1.5">
-              {FOLLOW_UPS.map((o, i) => (o.hide?.() ? null : (
-                <button key={o.label} aria-pressed={followUp === i} onClick={() => setFollowUp(followUp === i ? -1 : i)}
-                  className={cx('rounded-full border px-2.5 py-1 text-[13px]', followUp === i ? 'border-brand bg-brand-soft font-medium text-brand-ink' : 'border-line')}>{o.label}</button>
-              )))}
-              <button aria-pressed={followUp === -2} onClick={() => setFollowUp(followUp === -2 ? -1 : -2)}
-                className={cx('inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-[13px]', followUp === -2 ? 'border-brand bg-brand-soft font-medium text-brand-ink' : 'border-line')}><CalendarClock size={13} />Pick date & time</button>
-            </div>
-            {followUp === -2 && (
-              <div className="mt-2 grid grid-cols-[1fr_auto] gap-2">
-                <Input type="datetime-local" aria-label="Follow-up date and time" min={localInput(new Date())} value={custom.when} onChange={(e) => setCustom({ ...custom, when: e.target.value })} />
-                <Select aria-label="Follow-up type" value={custom.type} onChange={(e) => setCustom({ ...custom, type: e.target.value })}>
-                  {FOLLOW_UP_TYPES.map((t) => <option key={t}>{t}</option>)}
-                </Select>
+          {!calling ? (
+            <>
+              {!!facts.length && (
+                <dl className="mt-5 grid grid-cols-2 gap-x-6 gap-y-3 rounded-2xl bg-surface-2 px-4 py-3.5 sm:grid-cols-4 max-sm:mt-4">
+                  {facts.map(([k, v]) => <div key={k} className="min-w-0"><dt className="text-xs text-muted">{k}</dt><dd className="font-semibold break-words text-ink">{v}</dd></div>)}
+                </dl>
+              )}
+              {lastTouch && <div className="mt-4 lg:hidden">{lastTouch}</div>}
+              <Button variant="primary" className="mt-5 h-14! w-full text-lg! font-semibold! max-sm:mt-4" busy={checking} disabled={lead.phone_masked} onClick={call}><Phone size={20} />Call now</Button>
+              {lead.phone_masked && <p className="mt-1.5 text-center text-[13px] text-muted">Call is off because this number is hidden for you.</p>}
+              <div className="mt-2 grid grid-cols-4 gap-1 max-sm:grid-cols-2">
+                <LinkButton to={`/inbox/${lead.id}`} variant="ghost" className="h-11!"><MessageCircle size={17} className="text-wa dark:text-ok" />Chat</LinkButton>
+                <LinkButton href={smsLink(lead.phone, lead.name)} variant="ghost" className="h-11!" onClick={() => touch('sms')}><MessageSquareText size={17} />SMS</LinkButton>
+                {lead.email
+                  ? <LinkButton href={emailLink(lead.email)} variant="ghost" className="h-11!" onClick={() => touch('email')}><Mail size={17} />Email</LinkButton>
+                  : <Button variant="ghost" className="h-11!" disabled title="No email saved for this lead"><Mail size={17} />Email</Button>}
+                <Button variant="ghost" className="h-11!" onClick={() => setSkip(lead.id)}><PhoneForwarded size={17} />Skip for now</Button>
               </div>
-            )}
-            {dueDate && !followUpProblem && <p className="mt-1.5 text-[13px] text-muted">Follow-up: {dueDate.toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p>}
-            {outcome && followUpProblem && <p className="mt-1.5 text-[13px] text-red-700 dark:text-red-300">{followUpProblem}</p>}
-            <Button variant="primary" className="mt-3 h-11 w-full" busy={busy} disabled={!outcome || Boolean(followUpProblem)} onClick={save}>Save and next lead</Button>
-          </div>
+            </>
+          ) : (
+            <div className="page-in mt-3">
+              {/* What the caller needs while speaking stays in view, in one quiet line. */}
+              {!!facts.length && (
+                <ul className="mb-3 flex flex-wrap gap-x-4 gap-y-0.5 text-sm font-medium text-ink" aria-label="About this lead">
+                  {facts.map(([k, v]) => <li key={k} className="min-w-0 break-words"><span className="font-normal text-muted">{k}</span> {v}</li>)}
+                </ul>
+              )}
+              {lastTouch && <div className="mb-3 lg:hidden">{lastTouch}</div>}
+              <div className={cx('flex items-center justify-between gap-3 rounded-2xl px-4 py-3', dialledAt ? 'bg-ok-soft text-ok-ink' : 'bg-warn-soft text-warn-ink')}>
+                <span className="flex items-center gap-2 text-sm font-semibold"><PhoneCall size={17} aria-hidden="true" />{dialledAt ? 'Call started' : 'This call has no result yet'}</span>
+                {!!dialledAt && <span className="text-xl font-bold"><CallClock since={dialledAt} /></span>}
+              </div>
+              <h2 className="mt-5 text-lg font-bold">How did the call go?</h2>
+              <p className="text-[13px] text-muted">Save the result of this call to move to the next lead.<span className="max-md:hidden"> Keys 1 to 9 pick a result.</span></p>
+              <div role="group" aria-label="Call result" className="mt-3 grid grid-cols-2 gap-2 md:grid-cols-3">
+                {DISPOSITIONS.map((d, i) => {
+                  const look = OUTCOME[d] ?? { tone: 'muted' as Accent, icon: null };
+                  const on = d === outcome;
+                  return (
+                    <button key={d} type="button" aria-pressed={on} onClick={() => setOutcome(d)}
+                      className={cx('press flex min-h-12 min-w-0 items-center gap-2 rounded-2xl px-3 text-left text-sm', 'tone-' + look.tone, on ? 'bg-[var(--t-soft)] font-semibold text-[var(--t-ink)] shadow-[inset_0_0_0_2px_var(--t)]' : 'bg-surface-2 text-ink hover:bg-[color-mix(in_srgb,var(--ink)_8%,var(--surface-2))]')}>
+                      <span className="shrink-0 text-[var(--t-ink)]" aria-hidden="true">{on ? <Check size={17} /> : look.icon}</span>
+                      <span className="min-w-0 flex-1 leading-tight">{d}</span>
+                      {i < 9 && <kbd className="text-[11px] font-semibold text-muted max-md:hidden" aria-hidden="true">{i + 1}</kbd>}
+                    </button>
+                  );
+                })}
+              </div>
+              <Textarea aria-label="Call notes" className="mt-3" rows={2} placeholder="Notes: what did they say?" value={notes} onChange={(e) => setNotes(e.target.value)} />
+              <h3 className="mt-4 mb-2 text-sm font-semibold">Follow up{NEEDS_FOLLOW_UP.includes(outcome) && <span className="font-normal text-danger-ink"> (needed)</span>}</h3>
+              <div className="flex flex-wrap gap-1.5">
+                {FOLLOW_UPS.map((o, i) => (o.hide?.() ? null : (
+                  <button key={o.label} type="button" aria-pressed={followUp === i} onClick={() => setFollowUp(followUp === i ? -1 : i)} className={cx(CHOICE, followUp === i ? CHOICE_ON : CHOICE_OFF)}>{o.label}</button>
+                )))}
+                <button type="button" aria-pressed={followUp === -2} onClick={() => setFollowUp(followUp === -2 ? -1 : -2)} className={cx(CHOICE, followUp === -2 ? CHOICE_ON : CHOICE_OFF)}><CalendarClock size={14} />Pick date & time</button>
+              </div>
+              {followUp === -2 && (
+                <div className="mt-2 grid gap-2 sm:grid-cols-[1fr_auto]">
+                  <Input type="datetime-local" aria-label="Follow-up date and time" className="max-sm:h-11" min={localInput(new Date())} value={custom.when} onChange={(e) => setCustom({ ...custom, when: e.target.value })} />
+                  <Select aria-label="Follow-up type" className="max-sm:h-11" value={custom.type} onChange={(e) => setCustom({ ...custom, type: e.target.value })}>
+                    {FOLLOW_UP_TYPES.map((t) => <option key={t}>{t}</option>)}
+                  </Select>
+                </div>
+              )}
+              <div className="sticky bottom-0 z-10 -mx-6 mt-4 -mb-6 rounded-b-2xl border-t border-line/70 bg-surface px-6 pt-3 pb-4 max-sm:-mx-4 max-sm:-mb-4 max-sm:px-4">
+                <p className={cx('mb-2 min-h-5 text-[13px]', outcome && followUpProblem ? 'text-danger-ink' : 'text-muted')} role="status">
+                  {!outcome ? 'Choose a result first.' : followUpProblem || (dueDate ? `Follow-up: ${dueDate.toLocaleString('en-IN', { weekday: 'short', day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}` : 'No follow-up will be set.')}
+                </p>
+                <Button variant="primary" className="h-12! w-full text-base!" busy={busy} disabled={!outcome || Boolean(followUpProblem)} onClick={save}>Save and next lead<ArrowRight size={18} /></Button>
+              </div>
+            </div>
+          )}
+          {hasScript && (
+            <div className={cx('lg:hidden', calling ? 'mt-8' : 'mt-3')}>
+              <button type="button" aria-expanded={script} className="inline-flex min-h-11 items-center gap-1.5 text-sm font-medium text-brand-ink" onClick={() => setScript(!script)}><FileText size={15} />{script ? 'Hide call script' : 'Show call script'}</button>
+              {script && scriptText}
+            </div>
+          )}
+        </Card>
+        {(data.last || hasScript) && (
+          <aside className="space-y-4 max-lg:hidden" aria-label="Before you speak">
+            {lastTouch && <Card className="p-5">{lastTouch}</Card>}
+            {hasScript && <Card className="p-5"><h3 className="mb-2 flex items-center gap-1.5 text-[13px] font-semibold text-muted"><FileText size={14} aria-hidden="true" />Call script</h3>{scriptText}</Card>}
+          </aside>
         )}
-      </Card>
       </div>
     </div>
   );
@@ -649,6 +712,7 @@ function Session({ list, onExit }: { list: number | null; onExit: () => void }) 
 export default function Dialer() {
   const { can } = useAuth();
   const { data, error, loading, reload } = useApi('/dialer/lists', ['leads']);
+  const { data: queue } = useApi('/queue?tab=fresh', ['leads']); // today's calls and what is waiting; the page works without it
   const [params, setParams] = useSearchParams();
   // /dial?start=1 opens the session on the first render (with list=<id> for one list). The keys are then removed from the address.
   const [active, setActive] = useState<{ list: number | null } | null>(() => (params.get('start') === '1' ? { list: Number(params.get('list')) || null } : null));
@@ -669,22 +733,43 @@ export default function Dialer() {
     test: (l) => !f.progress || (f.progress === 'done' ? l.untouched === 0 : l.untouched > 0),
     sort: { left: (a, b) => b.untouched - a.untouched, interested: (a, b) => b.interested - a.interested },
   });
+  const t = queue?.today;
+  const first = !t ? '' : t.fresh ? `${t.fresh} fresh ${t.fresh === 1 ? 'enquiry comes' : 'enquiries come'} first`
+    : t.overdue ? `${t.overdue} late ${t.overdue === 1 ? 'follow-up comes' : 'follow-ups come'} first` : t.hot ? `${t.hot} hot ${t.hot === 1 ? 'lead comes' : 'leads come'} first` : '';
   return (
     <Page>
-      <PageHeader band icon={<Phone size={22} />} tone="ok" title="Calling" subtitle="One lead at a time, with every result saved"
-        actions={<>
-          {can('lead.import') && <Button onClick={() => setCreating(true)}><Upload size={16} />New list</Button>}
-          <Button variant="primary" onClick={() => setActive({ list: null })}><Phone size={16} />Start calling</Button>
-        </>} />
-      {error && <ErrorNote>{error}</ErrorNote>}
-      {loading && !data && <Spinner />}
-      {data && !data.lists.length && <Card><Empty art="phone" title="No calling lists yet">Start calling works through your assigned leads. Create a list to work a cold-calling file.</Empty></Card>}
+      <PageHeader band icon={<Phone size={22} />} title="Calling" subtitle="One lead at a time, with every result saved"
+        actions={can('lead.import') && <Button onClick={() => setCreating(true)}><Upload size={16} />New list</Button>} />
+      <Card className="mb-5 grid gap-x-8 gap-y-5 p-6 max-sm:mb-4 max-sm:p-4 md:grid-cols-[minmax(0,1fr)_auto] md:items-center">
+        <div>
+          <h2 className="text-[26px] leading-tight font-bold tracking-[-0.02em] text-balance max-sm:text-[22px]">{first || 'Ready when you are'}</h2>
+          <p className="mt-1 text-muted">The best lead to call opens by itself. Save the result and the next one follows.</p>
+          <Button variant="primary" className="mt-4 h-14! px-9! text-lg! font-semibold! max-sm:w-full" onClick={() => setActive({ list: null })}><Phone size={20} />Start calling</Button>
+        </div>
+        {t && (
+          <dl className="grid grid-cols-3 gap-6 max-sm:gap-2 max-sm:border-t max-sm:border-line/70 max-sm:pt-4">
+            {[['Calls today', t.calls, false], ['Follow-ups due', t.followups_due, Boolean(t.overdue)], ['Hot leads', t.hot, false]].map(([label, n, late]) => (
+              <div key={label as string} className="flex flex-col-reverse justify-end">
+                <dt className="mt-1.5 text-[13px] leading-tight text-muted max-sm:text-xs">{label}{late ? `, ${t.overdue} late` : ''}</dt>
+                <dd className={cx('num text-[38px] leading-none font-bold tracking-[-0.03em] max-sm:text-[30px]', late ? 'text-danger' : n ? 'text-ink' : 'text-muted')}><CountUp value={n as number} duration={320} />{label === 'Calls today' && Boolean(t.target) && <span className="text-base font-semibold tracking-normal text-muted"> / {t.target}</span>}</dd>
+              </div>
+            ))}
+          </dl>
+        )}
+      </Card>
+      {error && <ErrorNote onRetry={reload}>{error}</ErrorNote>}
+      {loading && !data && <Skeleton kind="list" rows={4} />}
+      {data && !data.lists.length && <Card><Empty art="phone" title="No calling lists yet">Start calling works through your assigned leads. {can('lead.import') ? 'Create a list to work a cold-calling file.' : 'Lists shared with you appear here.'}</Empty></Card>}
       {!!data?.lists.length && (
-        <FilterBar search={<SearchBox placeholder="Search lists" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={lists.length} total={data.lists.length} noun="lists">
-          <FilterPill label="Project" value={f.project} options={optionsFrom<any>(data.lists, (l) => l.project_name)} onChange={(project) => set({ project })} />
-          <FilterPill label="Progress" value={f.progress} options={[{ value: 'open', label: 'Calls remaining' }, { value: 'done', label: 'Finished' }]} onChange={(progress) => set({ progress })} />
-          <FilterPill label="Sort" value={f.sort} options={[{ value: '', label: 'Newest first' }, { value: 'left', label: 'Most calls left' }, { value: 'interested', label: 'Most interested' }]} onChange={(sort) => set({ sort })} clearable={false} />
-        </FilterBar>
+        <>
+          <h2 className="mb-2 px-1 text-lg font-bold tracking-[-0.01em]">Calling lists <span className="num font-semibold">{data.lists.length}</span></h2>
+          <FilterBar search={<SearchBox placeholder="Search lists" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={lists.length} total={data.lists.length} noun="lists">
+            <FilterPill label="Project" value={f.project} options={optionsFrom<any>(data.lists, (l) => l.project_name)} onChange={(project) => set({ project })} />
+            <FilterPill label="Progress" value={f.progress} options={[{ value: 'open', label: 'Calls remaining' }, { value: 'done', label: 'Finished' }]} onChange={(progress) => set({ progress })} />
+            <FilterPill label="Sort" value={f.sort} options={[{ value: '', label: 'Newest first' }, { value: 'left', label: 'Most calls left' }, { value: 'interested', label: 'Most interested' }]} onChange={(sort) => set({ sort })} clearable={false} />
+          </FilterBar>
+          {!lists.length && <Card><Empty art="search" title="No lists match">Try clearing a filter.</Empty></Card>}
+        </>
       )}
       <div className="grid gap-3 md:grid-cols-2">
         {lists.map((l: any) => {
@@ -692,27 +777,38 @@ export default function Dialer() {
           const all = l.total + (l.waiting ?? 0); // numbers still waiting in a rolling list count too
           const percent = all ? Math.round((worked / all) * 100) : 0;
           const finished = l.total > 0 && l.untouched === 0 && !l.waiting;
+          const extra = [
+            ...(can('lead.reassign') ? [
+              { label: 'Sharing', icon: <Users size={16} />, onClick: () => setSharing(l) },
+              { label: 'Re-split', icon: <Shuffle size={16} />, onClick: () => setResplitting(l) },
+            ] : []),
+            ...(user!.role === 'admin' ? [{ label: 'Delete list', icon: <Trash2 size={16} />, danger: true, onClick: () => setDeleting(l) }] : []),
+          ];
           return (
-          <CardLink key={l.id} onOpen={() => setActive({ list: l.id })} label={`Open calling list ${l.name}`} className={cx('card-accent p-4 pr-6', toneClass(finished ? 'ok' : 'brand'))}>
+          <CardLink key={l.id} onOpen={() => setActive({ list: l.id })} label={`Open calling list ${l.name}`} className="p-5 max-sm:p-4">
             <div className="flex items-start justify-between gap-2">
-              <button type="button" onClick={() => setActive({ list: l.id })} className="min-w-0 text-left font-semibold text-ink hover:text-brand-ink hover:underline">{l.name}</button>
+              <div className="min-w-0">
+                <button type="button" onClick={() => setActive({ list: l.id })} className="block max-w-full truncate text-left text-base font-semibold text-ink hover:text-brand-ink hover:underline">{l.name}</button>
+                <p className="text-[13px] text-muted">{l.project_name ?? 'No project'}{l.waiting ? ` · ${l.waiting} waiting to go out` : ''}</p>
+              </div>
               <div className="flex shrink-0 flex-wrap justify-end gap-1">
-                {l.kind && l.kind !== 'Database' && <Badge tone="violet">{l.kind === 'CP' ? 'CP list' : l.kind}</Badge>}
-                {!!l.rolling && <Badge tone={l.paused ? 'amber' : 'info'}>{l.paused ? 'Paused' : 'Rolling'}</Badge>}
+                {l.kind && l.kind !== 'Database' && <Badge>{l.kind === 'CP' ? 'CP list' : l.kind}</Badge>}
+                {!!l.rolling && <Badge tone={l.paused ? 'amber' : 'neutral'}>{l.paused ? 'Paused' : 'Rolling'}</Badge>}
                 {finished && <Badge tone="green">Finished</Badge>}
               </div>
             </div>
-            <p className="text-[13px] text-muted">{l.project_name ?? 'No project'} · {all} contacts{l.waiting ? ` · ${l.waiting} waiting to go out` : ''}</p>
-            <div className="mt-2 flex items-center gap-2">
-              <div className="min-w-0 flex-1"><Progress value={percent} tone={finished ? 'ok' : 'brand'} label={`${l.name}: ${percent} percent worked`} /></div>
-              <span className="num w-10 text-right text-[13px] font-semibold text-ink">{percent}%</span>
+            <div className="num mt-4 flex items-end gap-6">
+              <p className="text-[34px] leading-none font-bold tracking-[-0.03em] text-ink">{l.untouched}<span className="mt-1 block text-[13px] font-normal tracking-normal text-muted">left to call</span></p>
+              <p className="text-xl leading-none font-bold text-ink">{worked}<span className="mt-1 block text-[13px] font-normal text-muted">worked of {all}</span></p>
+              <p className="text-xl leading-none font-bold text-ink">{l.interested}<span className="mt-1 block text-[13px] font-normal text-muted">interested</span></p>
             </div>
-            <p className="mt-1 text-[13px]">{worked} worked · {l.interested} interested</p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              <Button size="sm" onClick={() => setActive({ list: l.id })}><Phone size={14} />Call this list</Button>
-              {can('lead.reassign') && <Button size="sm" onClick={() => setSharing(l)}><Users size={14} />Sharing</Button>}
-              {can('lead.reassign') && <Button size="sm" onClick={() => setResplitting(l)}><Shuffle size={14} />Re-split</Button>}
-              {user!.role === 'admin' && <EraseButton label="Delete list" onClick={() => setDeleting(l)} />}
+            <div className="mt-3.5 flex items-center gap-2.5">
+              <div className="min-w-0 flex-1"><Progress size="sm" value={percent} tone={finished ? 'ok' : 'brand'} label={`${l.name}: ${percent} percent worked`} /></div>
+              <span className="num text-[13px] font-semibold text-ink">{percent}%</span>
+            </div>
+            <div className="mt-3.5 flex items-center gap-2">
+              <Button className="max-sm:h-11 max-sm:flex-1" onClick={() => setActive({ list: l.id })}><Phone size={15} />Call this list</Button>
+              {!!extra.length && <Menu label={`More for ${l.name}`} align="left" items={extra}>More</Menu>}
             </div>
           </CardLink>
           );

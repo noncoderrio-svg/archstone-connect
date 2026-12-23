@@ -1,9 +1,17 @@
 package com.archstone.connect.ui.design
 
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -19,36 +27,30 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.LocalFireDepartment
+import androidx.compose.material.icons.outlined.AcUnit
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.CopyAll
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Repeat
+import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.graphics.TransformOrigin
-import androidx.compose.ui.graphics.graphicsLayer
-import androidx.compose.runtime.remember
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
-import androidx.compose.animation.core.tween
-import androidx.compose.material.icons.filled.LocalFireDepartment
-import androidx.compose.material.icons.outlined.AcUnit
-import androidx.compose.material.icons.outlined.WbSunny
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.archstone.connect.data.Domain
@@ -57,7 +59,7 @@ import com.archstone.connect.data.LeadFlags
 import com.archstone.connect.ui.theme.Crm
 
 /**
- * A soft status pill (web Badge): tone background, a faint border of the tone, ink text, an optional dot or icon.
+ * A soft status pill (web Badge): tone background, ink text, an optional dot or icon.
  * Tappable when [onClick] is given (the row around it supplies the 48dp target).
  */
 @Composable
@@ -75,9 +77,9 @@ fun Pill(
     val changeable = onClick != null && trailing != null
     Row(
         modifier.clip(CrmShape.chip).background(p.bg)
-            .border(1.dp, if (changeable) p.dot.copy(alpha = 0.55f) else p.dot.copy(alpha = if (t == Tone.Slate) 0f else 0.2f), CrmShape.chip)
+            .then(if (changeable) Modifier.border(1.dp, p.dot.copy(alpha = 0.55f), CrmShape.chip) else Modifier)
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .then(if (changeable) Modifier.heightIn(min = 36.dp) else Modifier)
+            .then(if (changeable) Modifier.heightIn(min = 40.dp) else Modifier)
             .padding(start = if (changeable) 12.dp else 9.dp, end = if (changeable) 8.dp else 9.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -124,10 +126,7 @@ fun TemperatureChip(t: String?, modifier: Modifier = Modifier, onClick: (() -> U
 @Composable
 private fun FireChip(score: Int?, modifier: Modifier, onClick: (() -> Unit)?, trailing: ImageVector?) {
     val c = Crm.colors
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    val still = remember {
-        runCatching { android.provider.Settings.Global.getFloat(ctx.contentResolver, android.provider.Settings.Global.ANIMATOR_DURATION_SCALE, 1f) == 0f }.getOrDefault(false)
-    }
+    val still = reducedMotion()
     val flicker = if (still) null else rememberInfiniteTransition(label = "fire")
     val s = flicker?.animateFloat(1f, 1.14f, infiniteRepeatable(tween(650, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "fireScale")
     val r = flicker?.animateFloat(-5f, 5f, infiniteRepeatable(tween(820, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "fireTilt")
@@ -135,8 +134,8 @@ private fun FireChip(score: Int?, modifier: Modifier, onClick: (() -> Unit)?, tr
     val said = if (heat != null) "Hot lead, heat $heat" else "Hot lead"
     Row(
         modifier.clip(CrmShape.chip).background(c.brand2.copy(alpha = 0.16f))
-            .border(1.dp, c.brand2.copy(alpha = if (onClick != null) 0.55f else 0.25f), CrmShape.chip)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = "Change temperature", onClick = onClick).heightIn(min = 36.dp) else Modifier)
+            .then(if (onClick != null) Modifier.border(1.dp, c.brand2.copy(alpha = 0.55f), CrmShape.chip) else Modifier)
+            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClickLabel = "Change temperature", onClick = onClick).heightIn(min = 40.dp) else Modifier)
             .semantics(mergeDescendants = true) { contentDescription = said }
             .padding(start = 7.dp, end = if (trailing != null) 8.dp else 9.dp, top = 3.dp, bottom = 3.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -149,8 +148,8 @@ private fun FireChip(score: Int?, modifier: Modifier, onClick: (() -> Unit)?, tr
             },
             tint = c.brand2,
         )
-        if (heat != null) { Spacer(Modifier.width(3.dp)); Text(heat.toString(), style = CrmText.badge.copy(fontWeight = FontWeight.ExtraBold), color = c.brand2, maxLines = 1) }
-        if (trailing != null) { Spacer(Modifier.width(2.dp)); Icon(trailing, null, Modifier.size(18.dp), tint = c.brand2) }
+        if (heat != null) { Spacer(Modifier.width(3.dp)); Text(heat.toString(), style = CrmText.badge.copy(fontWeight = FontWeight.ExtraBold, fontFeatureSettings = "tnum"), color = c.brandInk, maxLines = 1) }
+        if (trailing != null) { Spacer(Modifier.width(2.dp)); Icon(trailing, null, Modifier.size(18.dp), tint = c.brandInk) }
     }
 }
 
@@ -176,8 +175,8 @@ fun TagRow(
 }
 
 /**
- * A filter chip you can press (web .chip / .chip-on): 40dp tall on phones, surface with a hairline, and when on the
- * brand-soft fill with brand ink. [count] shows a small number; [onRemove] adds a close button.
+ * A filter chip you can press (web .chip / .chip-on): 44dp tall, surface with a hairline, and when on the brand-soft
+ * fill with bolder brand ink. [count] shows a small number; [onRemove] adds a close button.
  */
 @Composable
 fun CrmChip(
@@ -192,19 +191,21 @@ fun CrmChip(
     val c = Crm.colors
     val bg = if (selected) c.brandSoft else c.surface
     val fg = if (selected) c.brandInk else c.body
-    val border = if (selected) c.brand.copy(alpha = 0.3f) else c.line
+    val press = remember { MutableInteractionSource() }
     Row(
-        modifier.heightIn(min = 40.dp).clip(CrmShape.chip).background(bg).border(1.dp, border, CrmShape.chip)
+        modifier.heightIn(min = 44.dp).pressScale(press).clip(CrmShape.chip).background(bg)
+            .then(if (selected) Modifier else Modifier.border(1.dp, c.line, CrmShape.chip))
+            .focusRing(press, CrmShape.chip)
             .semantics { this.selected = selected }
-            .clickable(role = Role.Tab, onClick = onClick)
+            .clickable(press, LocalIndication.current, role = Role.Tab, onClick = onClick)
             .padding(start = 12.dp, end = if (onRemove != null) 4.dp else 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (icon != null) { Icon(icon, null, Modifier.size(16.dp), tint = fg); Spacer(Modifier.width(6.dp)) }
-        Text(text, style = CrmText.chip, color = fg, maxLines = 1)
-        if (count != null) { Spacer(Modifier.width(6.dp)); Text(count.toString(), style = CrmText.count, color = fg.copy(alpha = 0.75f)) }
+        Text(text, style = if (selected) CrmText.chip.copy(fontWeight = FontWeight.SemiBold) else CrmText.chip, color = fg, maxLines = 1)
+        if (count != null) { Spacer(Modifier.width(6.dp)); Text(count.toString(), style = CrmText.count, color = fg) }
         if (onRemove != null) {
-            Box(Modifier.size(32.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Remove", onClick = onRemove), contentAlignment = Alignment.Center) {
+            Box(Modifier.size(40.dp).clip(CircleShape).clickable(role = Role.Button, onClickLabel = "Remove", onClick = onRemove), contentAlignment = Alignment.Center) {
                 Icon(Icons.Outlined.Close, "Remove", Modifier.size(14.dp), tint = fg)
             }
         }

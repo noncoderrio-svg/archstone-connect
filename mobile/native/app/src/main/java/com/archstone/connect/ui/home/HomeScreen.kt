@@ -1,11 +1,11 @@
 package com.archstone.connect.ui.home
 
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.material.icons.outlined.ChatBubbleOutline
-import com.archstone.connect.ui.design.ErrorState
 import com.archstone.connect.ui.design.nowInstant
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -26,24 +26,17 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.AlarmOn
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.CheckCircle
-import androidx.compose.material.icons.outlined.PersonAddAlt
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Notifications
 import androidx.compose.material.icons.outlined.PhoneInTalk
 import androidx.compose.material.icons.outlined.Place
-import androidx.compose.material3.Badge
-import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -74,21 +67,38 @@ import com.archstone.connect.data.about
 import com.archstone.connect.data.call
 import com.archstone.connect.ui.design.CrmCard
 import com.archstone.connect.ui.design.LocalSnackbar
-import com.archstone.connect.ui.design.ActionTile
 import com.archstone.connect.ui.design.CrmText
-import com.archstone.connect.ui.design.HeroBanner
 import com.archstone.connect.ui.design.IconAction
-import com.archstone.connect.ui.design.IconChip
 import com.archstone.connect.ui.design.PageBackground
-import com.archstone.connect.ui.design.Radius
-import com.archstone.connect.ui.design.heroInk
 import com.archstone.connect.ui.design.SectionHeader
 import com.archstone.connect.ui.design.Skeleton
-import com.archstone.connect.ui.design.brandGradient
 import com.archstone.connect.ui.design.tone
 import com.archstone.connect.ui.leads.LeadCard
 import com.archstone.connect.ui.theme.Crm
 import com.archstone.connect.R
+import com.archstone.connect.ui.design.CountUpText
+import com.archstone.connect.ui.design.capScale
+import com.archstone.connect.ui.design.enterMotion
+import com.archstone.connect.ui.design.focusRing
+import com.archstone.connect.ui.design.pressScale
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.runtime.remember
+import androidx.compose.ui.unit.sp
+import com.archstone.connect.ui.design.CrmShape
+import com.archstone.connect.ui.design.ErrorNote
+import com.archstone.connect.ui.design.Hairline
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CornerSize
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextAlign
 import com.archstone.connect.ui.design.ProgressBar
 import com.archstone.connect.ui.shell.FlowApi
 import com.archstone.connect.ui.shell.HomeKind
@@ -97,7 +107,6 @@ import com.archstone.connect.ui.shell.RoleFlows
 import com.archstone.connect.ui.shell.TargetProgress
 import androidx.compose.material.icons.outlined.AccountBalanceWallet
 import androidx.compose.material.icons.outlined.EventAvailable
-import androidx.compose.material.icons.outlined.FactCheck
 import androidx.compose.material.icons.outlined.Search
 import androidx.compose.ui.res.stringResource
 import kotlinx.coroutines.FlowPreview
@@ -230,111 +239,135 @@ fun HomeScreen(vm: HomeViewModel, session: Session, summary: FollowupsSummary?, 
     // Managers and admins: the web Dashboard's extra cards read their own endpoints.
     val managerData = if (kind == HomeKind.Manager) rememberManagerData(vm.graph, session) else null
 
+    val approvals = summary?.approvals ?: stats?.pendingApprovals ?: 0
+    val tasks = ui.dashboard?.myTasks.orEmpty().filter { it.id !in ui.doneTasks }
+    val queue = ui.dashboard?.queue.orEmpty()
+    val visits = ui.dashboard?.visitsToday.orEmpty()
+    val next = when {
+        kind == HomeKind.Payments -> NextUpRules.pick(kind, emptyList(), emptyList(), emptyList(), emptyList(), 0, now)
+        ui.dashboard == null -> null
+        // "Nothing waiting" is only said once the hot leads have answered too.
+        else -> NextUpRules.pick(kind, tasks, queue, visits, ui.hot, approvals, now).takeIf { it.kind != NextUp.Kind.Clear || !ui.loading }
+    }
+
     PullToRefreshBox(isRefreshing = ui.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) { PageBackground {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 112.dp)) {
-            item { Hero(session, kind, summary?.unread ?: stats?.unread ?: 0, nav.notifications, nav.search) }
-            item {
-                Column(Modifier.padding(horizontal = 16.dp).padding(top = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    if (kind == HomeKind.Payments) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            StatTile("Booked this month", stats?.bookedThisMonth, Icons.Outlined.EventAvailable, Tone.Ok, Modifier.weight(1f), failed) { nav.web("/bookings", "Bookings") }
-                            StatTile("Pending approvals", stats?.pendingApprovals, Icons.Outlined.FactCheck, Tone.Warn, Modifier.weight(1f), failed) { nav.web("/payments", "Payment Follow-up") }
-                        }
-                    } else {
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            StatTile("New today", stats?.newToday, Icons.Outlined.PersonAddAlt, Tone.Brand, Modifier.weight(1f), failed) { nav.leads(QuickFilter.NewToday) }
-                            StatTile("Hot leads", stats?.hot, Icons.Outlined.LocalFireDepartment, Tone.Danger, Modifier.weight(1f), failed) { nav.leads(QuickFilter.Hot) }
-                        }
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            StatTile("Calls today", stats?.callsToday, Icons.Outlined.PhoneInTalk, Tone.Accent, Modifier.weight(1f), failed) { nav.calls() }
-                            val overdue = summary?.overdue ?: stats?.overdueTasks
-                            val overdueTone = when { overdue == null -> Tone.Slate; overdue > 0 -> Tone.Danger; else -> Tone.Ok }
-                            StatTile("Overdue", overdue, Icons.Outlined.AlarmOn, overdueTone, Modifier.weight(1f), failed) { nav.followUps() }
-                        }
-                        // Web "Needs you now" + hero: customers waiting on WhatsApp, and today's site visits.
-                        val showVisits = session.on("visits")
-                        // Compact, so the day's lists stay in view.
-                        Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            NeedTile("Unread WhatsApp", summary?.unread ?: stats?.unread, Icons.Outlined.ChatBubbleOutline, Tone.Wa, Modifier.weight(1f), failed) {
-                                nav.web("/inbox", "WhatsApp Inbox")
-                            }
-                            if (showVisits) NeedTile("Site visits today", summary?.visitsToday ?: ui.dashboard?.visitsToday?.size, Icons.Outlined.Place, Tone.Violet, Modifier.weight(1f), failed) {
-                                nav.web("/visits", "Site visits")
-                            }
-                        }
+            item(key = "greeting") { Greeting(session, summary?.unread ?: stats?.unread ?: 0, nav.notifications, nav.search, Modifier.enterMotion(0)) }
+            // 1. The next best action, or why it can't be shown.
+            item(key = "next") {
+                Column(Modifier.enterMotion(1)) {
+                    if (failed && kind != HomeKind.Payments) ErrorNote(ui.error ?: "Couldn't load your day.", Modifier.padding(horizontal = 16.dp)) { vm.load() }
+                    else NextUpCard(next, session, nav) { id -> tasks.firstOrNull { it.id == id }?.let(vm::completeTask) }
+                }
+            }
+            // The shortcuts sit right under it, clear of the floating + button on every phone size.
+            item(key = "shortcuts") { Shortcuts(session, kind, nav, Modifier.enterMotion(2)) }
+            if (kind == HomeKind.Manager) item(key = "alerts") { TeamAlerts(approvals, ui.severalCallers, ui.duplicateGroups, nav) }
+            // 2. Progress.
+            ui.progress?.takeIf { kind != HomeKind.Payments }?.let { p ->
+                item(key = "target") { Column(Modifier.enterMotion(2)) { TargetCard(p) } }
+            }
+            // 3. The numbers.
+            item(key = "numbers") {
+                val figures = if (kind == HomeKind.Payments) listOf(
+                    Figure("Booked this month", stats?.bookedThisMonth) { nav.web("/bookings", "Bookings") },
+                    Figure("Pending approvals", stats?.pendingApprovals) { nav.web("/payments", "Payment Follow-up") },
+                ) else buildList {
+                    val overdue = summary?.overdue ?: stats?.overdueTasks
+                    add(Figure("Overdue", overdue, Icons.Outlined.AlarmOn.takeIf { (overdue ?: 0) > 0 }, Tone.Danger, alert = (overdue ?: 0) > 0, go = nav.followUps))
+                    add(Figure("New today", stats?.newToday) { nav.leads(QuickFilter.NewToday) })
+                    add(Figure("Hot leads", stats?.hot, Icons.Outlined.LocalFireDepartment, Tone.Danger) { nav.leads(QuickFilter.Hot) })
+                    add(Figure("Calls today", stats?.callsToday, go = nav.calls))
+                    // Web "Needs you now" + hero: customers waiting on WhatsApp, and today's site visits.
+                    add(Figure("Unread WhatsApp", summary?.unread ?: stats?.unread, Icons.Outlined.ChatBubbleOutline, Tone.Wa) { nav.web("/inbox", "WhatsApp Inbox") })
+                    if (session.on("visits")) add(Figure("Site visits today", summary?.visitsToday ?: ui.dashboard?.visitsToday?.size) { nav.web("/visits", "Site visits") })
+                }
+                Numbers(figures, failed, Modifier.enterMotion(3))
+            }
+
+            // 4. The day's lists.
+            if (kind == HomeKind.Manager && ui.team.isNotEmpty()) {
+                item(key = "h-team") { SectionHeader(stringResource(R.string.flow_home_team), count = ui.team.size, action = stringResource(R.string.flow_see_all), onAction = nav.team) }
+                item(key = "team") { TeamStrip(ui.team) }
+            }
+            // Site and closing roles: today's visits come first.
+            if (kind == HomeKind.Site && visits.isNotEmpty()) visitItems(visits, now, nav)
+            if (kind != HomeKind.Payments && !failed) {
+                if (queue.isNotEmpty()) {
+                    item(key = "h-queue") { SectionHeader(stringResource(R.string.flow_home_calls_to_make), count = queue.size, action = stringResource(R.string.flow_home_start_calling), onAction = nav.calls) }
+                    val shown = queue.take(5)
+                    itemsIndexed(shown, key = { _, q -> "q${q.id}" }) { i, q -> QueueLine(q, i == 0, i == shown.lastIndex) { nav.lead(q.id) } }
+                }
+                item(key = "h-tasks") { SectionHeader("My follow-ups due", count = tasks.size, action = "See all", onAction = nav.followUps) }
+                if (ui.loading && ui.dashboard == null) item(key = "tasks-loading") { LoadingRows() }
+                else if (tasks.isEmpty()) item(key = "tasks-none") { QuietLine("No follow-ups due. You're all caught up.") }
+                else {
+                    val shown = tasks.take(6)
+                    itemsIndexed(shown, key = { _, t -> "t${t.id}" }) { i, t ->
+                        TaskLine(t, now, i == 0, i == shown.lastIndex, { t.leadId?.let(nav.lead) }) { vm.completeTask(t) }
                     }
                 }
             }
-            item { QuickActions(session, kind, nav) }
-            ui.progress?.takeIf { kind != HomeKind.Payments }?.let { p -> item { TargetCard(p) } }
-            if (kind == HomeKind.Manager) {
-                item { TeamAlerts(summary?.approvals ?: stats?.pendingApprovals ?: 0, ui.severalCallers, ui.duplicateGroups, nav) }
-                if (ui.team.isNotEmpty()) {
-                    item { SectionHeader(stringResource(R.string.flow_home_team), count = ui.team.size, action = stringResource(R.string.flow_see_all), onAction = nav.team) }
-                    item { TeamStrip(ui.team) }
-                }
-            }
-            if (kind == HomeKind.MyDay && ui.board.any { it.callsToday > 0 }) {
-                item { SectionHeader("Today's calls") }
-                item { TodayBoardCard(ui.board.take(5), session.user.id) }
-            }
             ui.brief?.items?.takeIf { it.isNotEmpty() }?.let { items ->
-                item { SectionHeader("Today's plan") }
-                item { BriefCard(items) }
+                item(key = "h-plan") { SectionHeader("Today's plan") }
+                item(key = "plan") { BriefCard(items) }
             }
-            val visits = ui.dashboard?.visitsToday.orEmpty()
-            // Site and closing roles: today's visits come first.
-            if (kind == HomeKind.Site && visits.isNotEmpty()) visitItems(visits, now, nav)
-            if (kind != HomeKind.Payments) {
-                val queue = ui.dashboard?.queue.orEmpty()
-                if (queue.isNotEmpty()) {
-                    item { SectionHeader(stringResource(R.string.flow_home_calls_to_make), count = queue.size, action = stringResource(R.string.flow_home_start_calling), onAction = nav.calls) }
-                    items(queue.take(5), key = { "q${it.id}" }) { q -> QueueLine(q) { nav.lead(q.id) } }
-                }
-                val tasks = ui.dashboard?.myTasks.orEmpty().filter { it.id !in ui.doneTasks }
-                item { SectionHeader("My follow-ups due", count = tasks.size, action = "See all", onAction = nav.followUps) }
-                if (failed) item {
-                    ErrorState(ui.error ?: "Couldn't load your day.", { vm.load() }, Modifier.padding(horizontal = 16.dp))
-                }
-                else if (ui.loading && ui.dashboard == null) item { LoadingRows() }
-                else if (tasks.isEmpty()) item { QuietLine("No follow-ups due. You're all caught up.") }
-                else items(tasks.take(6), key = { "t${it.id}" }) { t -> TaskLine(t, now, { t.leadId?.let(nav.lead) }) { vm.completeTask(t) } }
-            }
-
             if (ui.hot.isNotEmpty() && kind != HomeKind.Payments) {
-                item { SectionHeader("Hot leads", action = "See all", onAction = { nav.leads(QuickFilter.Hot) }) }
-                item {
+                item(key = "h-hot") { SectionHeader("Hot leads", action = "See all", onAction = { nav.leads(QuickFilter.Hot) }) }
+                item(key = "hot") {
                     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                         items(ui.hot, key = { it.id }) { l -> LeadCard(l, onClick = { nav.lead(l.id) }, modifier = Modifier.width(300.dp)) }
                     }
                 }
             }
             if (kind != HomeKind.Site && visits.isNotEmpty()) visitItems(visits, now, nav)
-            val fresh = ui.fresh.ifEmpty { emptyList() }
-            if (fresh.isNotEmpty() && kind != HomeKind.Payments) {
-                item { SectionHeader("New leads today", action = "See all", onAction = { nav.leads(QuickFilter.NewToday) }) }
-                items(fresh, key = { "n${it.id}" }) { l -> LeadCard(l, onClick = { nav.lead(l.id) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) }
+            if (ui.fresh.isNotEmpty() && kind != HomeKind.Payments) {
+                item(key = "h-fresh") { SectionHeader("New leads today", action = "See all", onAction = { nav.leads(QuickFilter.NewToday) }) }
+                items(ui.fresh, key = { "n${it.id}" }) { l -> LeadCard(l, onClick = { nav.lead(l.id) }, modifier = Modifier.padding(horizontal = 16.dp, vertical = 5.dp)) }
+            }
+            if (kind == HomeKind.MyDay && ui.board.any { it.callsToday > 0 }) {
+                item(key = "h-board") { SectionHeader("Today's calls") }
+                item(key = "board") { TodayBoardCard(ui.board.take(5), session.user.id) }
             }
             // The web Dashboard's manager/admin cards (funnel, 14 days, money, sources, outcomes, team, bookings), after the day's lists.
             if (kind == HomeKind.Manager && managerData != null) managerCards(managerData, vm.graph, session, nav, now)
-            // A failed refresh over data already shown: one plain line (the full error card is above when nothing loaded).
-            if (!failed || kind == HomeKind.Payments) ui.error?.let { e -> item { QuietLine(e) } }
+            // A failed refresh over data already shown: one plain line (the full error is at the top when nothing loaded).
+            if (!failed || kind == HomeKind.Payments) ui.error?.let { e -> item(key = "error") { QuietLine(e) } }
         }
     } }
 }
 
+/**
+ * One row of a list drawn as a single card: the first and last rows carry the round corners, a hairline sits between.
+ * Each row stays its own lazy item, so long lists scroll smoothly.
+ */
+@Composable
+private fun GroupRow(first: Boolean, last: Boolean, onClick: () -> Unit, endPadding: androidx.compose.ui.unit.Dp = 16.dp, content: @Composable RowScope.() -> Unit) {
+    val flat = CornerSize(0.dp)
+    val full = CrmShape.card
+    val shape = full.copy(
+        topStart = if (first) full.topStart else flat, topEnd = if (first) full.topEnd else flat,
+        bottomEnd = if (last) full.bottomEnd else flat, bottomStart = if (last) full.bottomStart else flat,
+    )
+    Column(Modifier.padding(horizontal = 16.dp).clip(shape).background(Crm.colors.surface)) {
+        Row(
+            Modifier.fillMaxWidth().heightIn(min = 60.dp).clickable(role = Role.Button, onClick = onClick).padding(start = 16.dp, end = endPadding, top = 8.dp, bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically, content = content,
+        )
+        if (!last) Hairline(inset = 16.dp)
+    }
+}
+
 private fun androidx.compose.foundation.lazy.LazyListScope.visitItems(visits: List<com.archstone.connect.data.DashboardVisit>, now: Instant, nav: HomeNav) {
-    item { SectionHeader("Site visits today", count = visits.size) }
-    items(visits, key = { "v${it.id}" }) { v ->
-        CrmCard(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), onClick = { v.leadId?.let(nav.lead) }) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconChip(Icons.Outlined.Place, t = Tone.Ok)
-                Spacer(Modifier.width(12.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(v.leadName ?: "Visit", style = CrmText.rowTitle, color = Crm.colors.ink)
-                    Text(listOfNotNull(v.projectName, CrmTime.parse(v.scheduledAt)?.let { Domain.dueLabel(it, now) }, v.status).joinToString(" · "),
-                        style = CrmText.hint, color = Crm.colors.muted)
-                }
+    item(key = "h-visits") { SectionHeader("Site visits today", count = visits.size) }
+    itemsIndexed(visits, key = { _, v -> "v${v.id}" }) { i, v ->
+        GroupRow(i == 0, i == visits.lastIndex, { v.leadId?.let(nav.lead) }) {
+            Icon(Icons.Outlined.Place, null, Modifier.size(20.dp), tint = Crm.colors.muted)
+            Spacer(Modifier.width(14.dp))
+            Column(Modifier.weight(1f)) {
+                Text(v.leadName ?: "Visit", style = CrmText.rowTitle, color = Crm.colors.ink)
+                Text(listOfNotNull(v.projectName, CrmTime.parse(v.scheduledAt)?.let { Domain.dueLabel(it, now) }, v.status).joinToString(" · "),
+                    style = CrmText.hint, color = Crm.colors.muted)
             }
         }
     }
@@ -351,18 +384,27 @@ private fun TargetCard(p: TargetProgress) {
     if (rows.isEmpty()) return
     SectionHeader(stringResource(R.string.flow_home_target_title))
     CrmCard(Modifier.padding(horizontal = 16.dp)) {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            rows.forEach { (label, done, target) ->
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(label, style = CrmText.label, color = Crm.colors.body, modifier = Modifier.weight(1f))
-                        Text(if (target > 0) "$done / $target" else "$done", style = CrmText.cardTitle, color = Crm.colors.ink)
-                    }
-                    val f = if (target > 0) done.toFloat() / target else 0f
-                    ProgressBar(f.coerceIn(0f, 1f), Modifier.fillMaxWidth(), t = if (f >= 1f) Tone.Ok else Tone.Brand)
-                }
+        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            // The first target (calls) is the big one; the rest share the line under it.
+            Goal(rows.first(), CrmText.statValue, 10.dp, Modifier.fillMaxWidth())
+            if (rows.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                rows.drop(1).forEach { r -> Goal(r, CrmText.barTitle.copy(fontFeatureSettings = "tnum"), 6.dp, Modifier.weight(1f)) }
             }
             if (p.streak > 1) Text(stringResource(R.string.flow_home_streak, p.streak), style = CrmText.hint, color = Crm.colors.muted)
+        }
+    }
+}
+
+/** One target: small label, "412 / 600" with the done part large, and the bar filling up to it. */
+@Composable
+private fun Goal(row: Triple<String, Int, Int>, figure: TextStyle, bar: androidx.compose.ui.unit.Dp, modifier: Modifier) {
+    val (label, done, target) = row
+    Column(modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(label, style = CrmText.hint, color = Crm.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        CountText(done, figure, Crm.colors.ink, suffix = if (target > 0) " / $target" else "")
+        if (target > 0) {
+            val f = done.toFloat() / target
+            ProgressBar(f.coerceIn(0f, 1f), Modifier.fillMaxWidth(), t = if (f >= 1f) Tone.Ok else Tone.Brand, height = bar)
         }
     }
 }
@@ -382,7 +424,7 @@ private fun TeamAlerts(approvals: Int, callers: Int?, duplicates: Int?, nav: Hom
         Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp),
         horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        chips.forEach { (text, t, go) -> com.archstone.connect.ui.design.Pill(text, t, Modifier.heightIn(min = 36.dp), dot = true, onClick = go) }
+        chips.forEach { (text, t, go) -> com.archstone.connect.ui.design.Pill(text, t, Modifier.heightIn(min = 48.dp), dot = true, onClick = go) }
     }
 }
 
@@ -392,9 +434,9 @@ private fun TeamStrip(team: List<LeaderRow>) {
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
         items(team, key = { it.id }) { m ->
             val quiet = m.callsToday == 0
-            CrmCard(Modifier.width(156.dp), tone = if (quiet) Tone.Warn else null) {
+            CrmCard(Modifier.width(156.dp), padding = PaddingValues(14.dp)) {
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    com.archstone.connect.ui.design.Avatar(m.name, if (quiet) Tone.Warn else Tone.Brand, 36.dp)
+                    com.archstone.connect.ui.design.Avatar(m.name, if (quiet) Tone.Warn else Tone.Slate, 36.dp)
                     Text(m.name, style = CrmText.rowTitle, color = Crm.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     Text(
                         if (quiet) stringResource(R.string.flow_home_no_calls) else stringResource(R.string.flow_home_calls_today, m.callsToday),
@@ -409,87 +451,114 @@ private fun TeamStrip(team: List<LeaderRow>) {
 
 /** One lead from "Calls to make" (the server's queue: new and waiting leads for this person). */
 @Composable
-private fun QueueLine(q: com.archstone.connect.data.QueueLead, onOpen: () -> Unit) {
-    CrmCard(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), onClick = onOpen, padding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconChip(Icons.Outlined.PhoneInTalk, t = Tone.Accent, size = com.archstone.connect.ui.design.ChipSize.Sm)
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(q.name.ifBlank { "Lead #${q.id}" }, style = CrmText.rowTitle, color = Crm.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(listOfNotNull(q.source, q.projectName, q.stage.ifBlank { null }).joinToString(" · "), style = CrmText.hint, color = Crm.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            if (!q.temperature.isNullOrBlank()) com.archstone.connect.ui.design.TemperatureChip(q.temperature)
+private fun QueueLine(q: com.archstone.connect.data.QueueLead, first: Boolean, last: Boolean, onOpen: () -> Unit) {
+    GroupRow(first, last, onOpen) {
+        Column(Modifier.weight(1f)) {
+            Text(q.name.ifBlank { "Lead #${q.id}" }, style = CrmText.rowTitle, color = Crm.colors.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(listOfNotNull(q.source, q.projectName, q.stage.ifBlank { null }).joinToString(" · "), style = CrmText.hint, color = Crm.colors.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
+        if (!q.temperature.isNullOrBlank()) { Spacer(Modifier.width(8.dp)); com.archstone.connect.ui.design.TemperatureChip(q.temperature) }
+        else { Spacer(Modifier.width(8.dp)); Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(20.dp), tint = Crm.colors.muted) }
     }
 }
 
+/** The date, the greeting, search and the bell: one short line pair, so the work starts near the top. */
 @Composable
-private fun Hero(session: Session, kind: HomeKind, unread: Int, onBell: () -> Unit, onSearch: () -> Unit) {
+private fun Greeting(session: Session, unread: Int, onBell: () -> Unit, onSearch: () -> Unit, modifier: Modifier) {
     val clock = com.archstone.connect.ui.design.LocalClock.current.withZone(Domain.IST)
     val hour = LocalTime.now(clock).hour
     val date = DateTimeFormatter.ofPattern("EEEE, d MMMM", Locale.ENGLISH).format(LocalDate.now(clock))
-    val ink = heroInk
-    // The web's greeting banner, full bleed at the top: banner gradient, blueprint grid, the lit skyline.
-    HeroBanner(
-        shape = com.archstone.connect.ui.design.CrmShape.heroBottom,
-        padding = PaddingValues(0.dp),
-    ) {
-        Column(Modifier.statusBarsPadding().padding(start = 20.dp, end = 8.dp, top = 8.dp, bottom = 26.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(date, style = CrmText.label, color = ink.copy(alpha = 0.8f), modifier = Modifier.weight(1f))
-                IconAction(Icons.Outlined.Search, stringResource(R.string.flow_search), onSearch, tint = ink)
-                IconAction(Icons.Outlined.Notifications, "Notifications", onBell, tint = ink, badge = unread)
-            }
-            Text(Domain.greeting(hour) + ",", style = CrmText.cardTitle, color = ink.copy(alpha = 0.9f))
-            Text(session.user.name.substringBefore(' ').ifEmpty { "there" }, style = CrmText.hero, color = ink)
-            if (kind == HomeKind.MyDay || kind == HomeKind.Site) Text(stringResource(R.string.flow_home_my_day), style = CrmText.label, color = ink.copy(alpha = 0.85f))
-        }
-    }
-}
-
-/** [failed]: nothing could be loaded, so an unknown value shows "–" instead of a skeleton that never ends. */
-@Composable
-private fun StatTile(label: String, value: Int?, icon: ImageVector, t: Tone, modifier: Modifier, failed: Boolean = false, hint: String? = null, onClick: () -> Unit) =
-    com.archstone.connect.ui.design.StatTile(
-        label = label, value = value?.toString() ?: if (failed) "–" else "", modifier = modifier, t = t, icon = icon, hint = hint,
-        alert = t == Tone.Danger && (value ?: 0) > 0, loading = value == null && !failed, onClick = onClick,
-    )
-
-/** A small "needs you now" tile: icon, count, label (web dashboard "Customers waiting for a reply"). */
-@Composable
-private fun NeedTile(label: String, value: Int?, icon: ImageVector, t: Tone, modifier: Modifier, failed: Boolean, onClick: () -> Unit) {
     val c = Crm.colors
-    CrmCard(modifier, onClick = onClick, padding = PaddingValues(horizontal = 12.dp, vertical = 8.dp)) {
-        Row(Modifier.heightIn(min = 40.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconChip(icon, t = t, size = com.archstone.connect.ui.design.ChipSize.Sm)
-            Spacer(Modifier.width(10.dp))
-            Text(value?.toString() ?: if (failed) "–" else "…", style = CrmText.cardTitle, color = c.ink)
-            Spacer(Modifier.width(6.dp))
-            Text(label, style = CrmText.hint, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+    Row(modifier.statusBarsPadding().padding(start = 20.dp, end = 8.dp, top = 10.dp, bottom = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text(date, style = CrmText.hint, color = c.muted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(
+                "${Domain.greeting(hour)}, ${session.user.name.substringBefore(' ').ifEmpty { "there" }}",
+                style = CrmText.barTitle, color = c.ink, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.semantics { heading() },
+            )
+        }
+        IconAction(Icons.Outlined.Search, stringResource(R.string.flow_search), onSearch, tint = c.ink)
+        IconAction(Icons.Outlined.Notifications, "Notifications", onBell, tint = c.ink, badge = unread)
+    }
+}
+
+/** One number on Home and the list it opens. [icon] only where it carries meaning (late, hot, WhatsApp). */
+private class Figure(
+    val label: String, val value: Int?, val icon: ImageVector? = null, val t: Tone = Tone.Slate, val alert: Boolean = false, val go: () -> Unit,
+)
+
+/** All of the day's numbers on one quiet card, three to a row. [failed]: an unknown value shows "–", not an endless skeleton. */
+@Composable
+private fun Numbers(figures: List<Figure>, failed: Boolean, modifier: Modifier) {
+    CrmCard(modifier.padding(start = 16.dp, end = 16.dp, top = 12.dp), padding = PaddingValues(6.dp)) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            val perRow = if (figures.size < 3) 2 else 3
+            figures.chunked(perRow).forEach { row ->
+                Row {
+                    row.forEach { f -> FigureCell(f, failed, Modifier.weight(1f)) }
+                    repeat(perRow - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
         }
     }
 }
 
-private data class Q(val label: String, val icon: ImageVector, val t: Tone, val go: () -> Unit)
-
 @Composable
-private fun QuickActions(session: Session, kind: HomeKind, nav: HomeNav) {
-    val actions = if (kind == HomeKind.Payments) buildList {
-        if (session.on("payments")) add(Q("Payments", Icons.Outlined.AccountBalanceWallet, Tone.Brand) { nav.web("/payments", "Payment Follow-up") })
-        if (session.on("bookings")) add(Q("Bookings", Icons.Outlined.EventAvailable, Tone.Ok) { nav.web("/bookings", "Bookings") })
-        add(Q("Leads", Icons.Outlined.Groups, Tone.Accent) { nav.leads(null) })
-    } else buildList {
-        if (!session.viewOnly && session.on("dialer")) add(Q("Start calling", Icons.Outlined.PhoneInTalk, Tone.Brand, nav.calls))
-        add(Q("My leads", Icons.Outlined.Groups, Tone.Accent) { nav.leads(if (session.user.role in Session.LEAD_ROLES) QuickFilter.Mine else null) })
-        add(Q("Follow-ups", Icons.Outlined.AlarmOn, Tone.Warn, nav.followUps))
-        val ask = nav.askAi
-        if (ask != null && HomeRules.askAiShown(session.aiEnabled, session.can("ai.use"))) add(Q("Ask AI", Icons.Outlined.AutoAwesome, Tone.Violet, ask))
+private fun FigureCell(f: Figure, failed: Boolean, modifier: Modifier) {
+    val c = Crm.colors
+    // A step under a full stat tile, so three digits and an icon fit a third of a 360dp phone at 1.3x text.
+    val figure = CrmText.statValue.copy(fontSize = 26.sp, lineHeight = 32.sp)
+    Column(
+        modifier.heightIn(min = 68.dp).clip(CrmShape.button).clickable(role = Role.Button, onClick = f.go).padding(horizontal = 8.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp),
+    ) {
+        Row(Modifier.heightIn(min = 32.dp), verticalAlignment = Alignment.CenterVertically) {
+            when {
+                f.value != null -> CountUpText(f.value.toString(), figure, if (f.alert) c.danger else c.ink)
+                failed -> Text("–", style = figure, color = c.ink)
+                else -> Skeleton(Modifier.width(40.dp), 24.dp)
+            }
+            if (f.icon != null && f.value != null) {
+                Spacer(Modifier.width(4.dp))
+                Icon(f.icon, null, Modifier.size(16.dp), tint = if (f.icon == Icons.Outlined.LocalFireDepartment) c.brand2 else tone(f.t).fg)
+            }
+        }
+        Text(f.label, style = CrmText.caption, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
     }
-    // All of the day's main tasks in view at once: equal tiles, two rows of two when there are four.
-    Column(Modifier.padding(horizontal = 16.dp, vertical = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-        actions.chunked(if (actions.size == 4) 2 else 3).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                row.forEach { q -> ActionTile(q.label, q.icon, q.t, onClick = q.go) }
+}
+
+private data class Q(val label: String, val icon: ImageVector, val go: () -> Unit)
+
+/** The day's main places, quiet and always in the same order: the big button above them is the loud one. */
+@Composable
+private fun Shortcuts(session: Session, kind: HomeKind, nav: HomeNav, modifier: Modifier) {
+    val actions = if (kind == HomeKind.Payments) buildList {
+        if (session.on("payments")) add(Q("Payments", Icons.Outlined.AccountBalanceWallet) { nav.web("/payments", "Payment Follow-up") })
+        if (session.on("bookings")) add(Q("Bookings", Icons.Outlined.EventAvailable) { nav.web("/bookings", "Bookings") })
+        add(Q("Leads", Icons.Outlined.Groups) { nav.leads(null) })
+    } else buildList {
+        if (!session.viewOnly && session.on("dialer")) add(Q("Start calling", Icons.Outlined.PhoneInTalk, nav.calls))
+        add(Q("My leads", Icons.Outlined.Groups) { nav.leads(if (session.user.role in Session.LEAD_ROLES) QuickFilter.Mine else null) })
+        add(Q("Follow-ups", Icons.Outlined.AlarmOn, nav.followUps))
+        val ask = nav.askAi
+        if (ask != null && HomeRules.askAiShown(session.aiEnabled, session.can("ai.use"))) add(Q("Ask AI", Icons.Outlined.AutoAwesome, ask))
+    }
+    val c = Crm.colors
+    // One label size for the row: "Follow-ups" is the longest word and must stay whole on a small phone with large text.
+    val scale = LocalDensity.current.fontScale
+    val slot = (LocalConfiguration.current.screenWidthDp - 32f - 8f * (actions.size - 1)) / actions.size.coerceAtLeast(1) - 4f
+    val labelSize = (minOf(12f * scale.coerceAtMost(1.15f), slot / 5.9f) / scale).sp
+    Row(modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 4.dp).height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        actions.forEach { q ->
+            val press = remember { MutableInteractionSource() }
+            Column(
+                Modifier.weight(1f).fillMaxHeight().heightIn(min = 72.dp).pressScale(press).clip(CrmShape.card).background(c.surface)
+                    .focusRing(press, CrmShape.card).clickable(press, LocalIndication.current, role = Role.Button, onClick = q.go).padding(horizontal = 2.dp, vertical = 10.dp),
+                horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
+            ) {
+                Icon(q.icon, null, Modifier.size(22.dp), tint = c.brandInk)
+                Spacer(Modifier.height(4.dp))
+                Text(q.label, style = CrmText.badge.copy(fontSize = labelSize, lineHeight = labelSize * 1.3f), color = c.body, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
@@ -511,20 +580,16 @@ private fun BriefCard(items: List<String>) {
 }
 
 @Composable
-private fun TaskLine(t: DashboardTask, now: Instant, onOpen: () -> Unit, onDone: () -> Unit) {
+private fun TaskLine(t: DashboardTask, now: Instant, first: Boolean, last: Boolean, onOpen: () -> Unit, onDone: () -> Unit) {
     val c = Crm.colors
     val due = CrmTime.parse(t.dueAt)
     val overdue = due != null && due.isBefore(now)
-    CrmCard(Modifier.padding(horizontal = 16.dp, vertical = 4.dp), onClick = onOpen, padding = PaddingValues(start = 14.dp, end = 4.dp, top = 10.dp, bottom = 10.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(10.dp).clip(CircleShape).background(if (overdue) c.danger else c.accent))
-            Spacer(Modifier.width(12.dp))
-            Column(Modifier.weight(1f)) {
-                Text(t.leadName ?: "Lead", style = CrmText.rowTitle, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text("${t.type} · ${Domain.dueLabel(due, now)}", style = CrmText.hint, color = if (overdue) c.dangerInk else c.muted)
-            }
-            IconAction(Icons.Outlined.CheckCircle, "Mark done", onDone, tint = c.ok)
+    GroupRow(first, last, onOpen, endPadding = 4.dp) {
+        Column(Modifier.weight(1f)) {
+            Text(t.leadName ?: "Lead", style = CrmText.rowTitle, color = c.ink, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text("${t.type} · ${Domain.dueLabel(due, now)}", style = CrmText.hint, color = if (overdue) c.dangerInk else c.muted)
         }
+        IconAction(Icons.Outlined.CheckCircle, "Mark done", onDone, tint = c.muted)
     }
 }
 
@@ -572,7 +637,7 @@ private fun TodayBoardCard(rows: List<com.archstone.connect.ui.shell.TodayRow>, 
                         if (me) "${r.name} (you)" else r.name, style = CrmText.rowTitle, color = if (me) Crm.colors.brandInk else Crm.colors.ink,
                         maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
                     )
-                    Text("${r.callsToday}", style = CrmText.statValue, color = if (me) Crm.colors.brandInk else Crm.colors.ink)
+                    Text("${r.callsToday}", style = CrmText.barTitle.copy(fontFeatureSettings = "tnum"), color = if (me) Crm.colors.brandInk else Crm.colors.ink)
                 }
             }
         }

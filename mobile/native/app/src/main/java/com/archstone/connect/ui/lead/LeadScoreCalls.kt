@@ -146,7 +146,7 @@ fun ScoreCard(graph: AppGraph, leadId: Long, canEdit: Boolean) {
         }
     }
     val d = data
-    SectionCard(if (d != null) "Score ${d.long("score")}" else "Score", icon = CrmIcons.Gauge, iconTone = Tone.Gold, tone = Tone.Gold,
+    SectionCard(if (d != null) "Score ${d.long("score")}" else "Score", icon = CrmIcons.Gauge, iconTone = Tone.Slate,
         hint = d?.obj("lines")?.let { "Hot from ${it.long("hot")}, Warm from ${it.long("warm")}. Every point below has a reason." }) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when {
@@ -261,7 +261,7 @@ fun CallHistoryCard(graph: AppGraph, session: Session, leadId: Long, numbersHidd
         "$total ${if (total == 1) "call" else "calls"}", "${counts.int("answered")} answered", if (counts.int("missed") > 0) "${counts.int("missed")} missed" else "",
         "${counts.int("recorded")} recorded", if (counts.long("talk_seconds") > 0) "${CallRules.talk(counts.long("talk_seconds"))} talk time" else "",
     ).filter { it.isNotBlank() }.joinToString(" · ") else "Calls and recordings from the company phones"
-    SectionCard("Call history", icon = CrmIcons.Phone, iconTone = Tone.Ok, tone = Tone.Ok, hint = summary,
+    SectionCard("Call history", icon = CrmIcons.Phone, iconTone = Tone.Slate, hint = summary,
         action = if (total > 0) (if (showFilters) "Hide filters" else "Filter and search") else null, onAction = { showFilters = !showFilters }) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             if (d == null) { if (error != null) ErrorNote(error!!, onRetry = { key++ }) else InlineLoader(); return@Column }

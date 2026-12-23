@@ -3,7 +3,6 @@ package com.archstone.connect.ui.design
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -57,6 +56,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.archstone.connect.ui.theme.Crm
@@ -67,7 +67,7 @@ fun crmFieldColors(): TextFieldColors {
     val c = Crm.colors
     return OutlinedTextFieldDefaults.colors(
         focusedContainerColor = c.surface, unfocusedContainerColor = c.surface, disabledContainerColor = c.surface2,
-        focusedBorderColor = c.brand, unfocusedBorderColor = c.line, errorBorderColor = c.danger,
+        focusedBorderColor = c.brand, unfocusedBorderColor = mix(c.muted, 0.7f, c.line), errorBorderColor = c.danger,
         focusedLabelColor = c.brandInk, unfocusedLabelColor = c.muted, cursorColor = c.brand,
         focusedLeadingIconColor = c.brandInk, unfocusedLeadingIconColor = c.muted,
         focusedTrailingIconColor = c.body, unfocusedTrailingIconColor = c.muted,
@@ -158,11 +158,11 @@ fun SearchField(value: String, onChange: (String) -> Unit, placeholder: String, 
     )
 }
 
-/** An on/off switch (web Switch): brand gradient track when on, line grey when off, white thumb. 48dp target. */
+/** An on/off switch (web Switch): solid brand track when on, grey when off, white thumb. 48dp target. */
 @Composable
 fun CrmSwitch(checked: Boolean, onChange: (Boolean) -> Unit, label: String, modifier: Modifier = Modifier, enabled: Boolean = true) {
     val c = Crm.colors
-    val x by animateDpAsState(if (checked) 20.dp else 0.dp, tween(Motion.base, easing = Motion.out), label = "thumb")
+    val x = animateDpAsState(if (checked) 20.dp else 0.dp, tween(Motion.base, easing = Motion.out), label = "thumb")
     Box(
         modifier.size(width = 52.dp, height = 48.dp)
             .semantics { this.selected = checked; contentDescription = label }
@@ -172,9 +172,9 @@ fun CrmSwitch(checked: Boolean, onChange: (Boolean) -> Unit, label: String, modi
     ) {
         Box(
             Modifier.size(width = 44.dp, height = 24.dp).clip(CrmShape.chip)
-                .then(if (checked) Modifier.background(brandGradient()) else Modifier.background(c.line)),
+                .background(if (checked) c.brand else mix(c.muted, 0.75f, c.surface)),
         ) {
-            Box(Modifier.padding(2.dp).offset(x = x).size(20.dp).shadow(2.dp, CircleShape).clip(CircleShape).background(Color.White))
+            Box(Modifier.padding(2.dp).offset { IntOffset(x.value.roundToPx(), 0) }.size(20.dp).shadow(2.dp, CircleShape).clip(CircleShape).background(Color.White))
         }
     }
 }
@@ -213,24 +213,25 @@ fun CheckRow(title: String, checked: Boolean, onChange: (Boolean) -> Unit, modif
 /** One option of a [Segmented] switcher. */
 data class SegmentOption<T>(val value: T, val label: String, val count: Int? = null, val icon: ImageVector? = null)
 
-/** A switcher with a sliding pill for two to four choices (web Segmented). 44dp tall. */
+/** A switcher with a sliding pill for two to four choices (web Segmented). 50dp tall with 44dp options. */
 @Composable
 fun <T> Segmented(options: List<SegmentOption<T>>, value: T, onChange: (T) -> Unit, modifier: Modifier = Modifier) {
     val c = Crm.colors
     val index = options.indexOfFirst { it.value == value }.coerceAtLeast(0)
-    val shape = RoundedCornerShape(14.dp)
-    BoxWithConstraints(modifier.fillMaxWidth().clip(shape).background(c.surface2).border(1.dp, c.line, shape).padding(3.dp)) {
+    val dark = crmDark()
+    val shape = RoundedCornerShape(16.dp)
+    BoxWithConstraints(modifier.fillMaxWidth().clip(shape).background(mix(c.ink, if (dark) 0.05f else 0.07f, c.surface)).padding(3.dp)) {
         val w = maxWidth / options.size.coerceAtLeast(1)
-        val x by animateDpAsState(w * index, tween(Motion.base, easing = Motion.out), label = "seg")
+        val x = animateDpAsState(w * index, tween(Motion.base, easing = Motion.out), label = "seg")
         Box(
-            Modifier.offset(x = x).width(w).height(42.dp).shadow(2.dp, RoundedCornerShape(11.dp)).clip(RoundedCornerShape(11.dp)).background(c.surface)
-                .border(1.dp, c.line.copy(alpha = 0.6f), RoundedCornerShape(11.dp)),
+            Modifier.offset { IntOffset(x.value.roundToPx(), 0) }.width(w).height(44.dp).shadow(if (dark) 0.dp else 2.dp, RoundedCornerShape(13.dp)).clip(RoundedCornerShape(13.dp))
+                .background(if (dark) mix(c.ink, 0.17f, c.surface) else c.surface),
         )
-        Row(Modifier.fillMaxWidth().height(42.dp)) {
+        Row(Modifier.fillMaxWidth().height(44.dp)) {
             options.forEach { o ->
                 val on = o.value == value
                 Row(
-                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(11.dp))
+                    Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(13.dp))
                         .semantics { selected = on }
                         .clickable(role = Role.RadioButton) { onChange(o.value) },
                     horizontalArrangement = androidx.compose.foundation.layout.Arrangement.Center,
@@ -238,7 +239,7 @@ fun <T> Segmented(options: List<SegmentOption<T>>, value: T, onChange: (T) -> Un
                 ) {
                     if (o.icon != null) { Icon(o.icon, null, Modifier.size(16.dp), tint = if (on) c.ink else c.muted); Spacer(Modifier.width(6.dp)) }
                     Text(o.label, style = CrmText.chip.copy(fontWeight = if (on) androidx.compose.ui.text.font.FontWeight.SemiBold else androidx.compose.ui.text.font.FontWeight.Normal), color = if (on) c.ink else c.muted, maxLines = 1)
-                    if (o.count != null) { Spacer(Modifier.width(5.dp)); Text(o.count.toString(), style = CrmText.count, color = c.muted) }
+                    if (o.count != null) { Spacer(Modifier.width(5.dp)); Text(o.count.toString(), style = CrmText.count, color = if (on) c.ink else c.muted) }
                 }
             }
         }

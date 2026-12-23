@@ -293,7 +293,7 @@ function Inventory({ project, onEdit }: { project: any; onEdit: () => void }) {
                   <span className="w-14 shrink-0 text-xs text-muted">Floor {floor}</span>
                   {units.map((u: any) => (
                     <button key={u.id} onClick={() => setUnit(u)} aria-label={`Unit ${u.number}, ${u.status}`} title={`${u.configuration} · ${lakhs(u.price_lakhs)}`}
-                      className={cx('flex h-12 min-w-16 flex-col items-center justify-center rounded-lg border px-2 text-[13px] font-medium tabular-nums leading-tight transition-colors', UNIT_STYLE[u.status])}>{u.number}<span className="text-[10px] font-normal opacity-75">{u.configuration?.replace(' BHK', 'B')}</span></button>
+                      className={cx('flex h-12 min-w-16 flex-col items-center justify-center rounded-lg border px-2 text-[13px] font-medium tabular-nums leading-tight transition-colors', UNIT_STYLE[u.status])}>{u.number}<span className="text-[10px] font-normal">{u.configuration?.replace(' BHK', 'B')}</span></button>
                   ))}
                 </div>
               ))}

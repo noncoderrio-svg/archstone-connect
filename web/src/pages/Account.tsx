@@ -485,7 +485,7 @@ export default function Account() {
         <Card tone="muted" className="p-4">
           <h2 className="flex items-center gap-2 text-[15px] font-semibold"><IconChip icon={<History size={16} />} tone="muted" size="sm" />Sign-in history</h2>
           <p className="mt-1 text-sm text-muted">{history?.sessions ?? 0} active session{history?.sessions === 1 ? '' : 's'}. Report anything you do not recognise.</p>
-          <ul className="mt-2 divide-y divide-line text-sm">{history?.logins.map((l: any) => <li key={l.created_at} className="flex justify-between py-1"><span>{dateTime(l.created_at)}</span><span className="text-muted">{l.ip}</span></li>)}</ul>
+          <ul className="mt-2 divide-y divide-line text-sm">{history?.logins.map((l: any, i: number) => <li key={`${l.created_at}-${i}`} className="flex justify-between py-1"><span>{dateTime(l.created_at)}</span><span className="text-muted">{l.ip}</span></li>)}</ul>
         </Card>
       </div>
       {disabling && (

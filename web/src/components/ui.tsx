@@ -6,21 +6,22 @@
  *   IconChip({ icon, tone, size, solid })   coloured square holding an icon.  <IconChip icon={<Users size={18} />} tone="info" />
  *   SectionIcon                 the same as IconChip, named for section headers.
  *   Skyline({ variant, className })         decorative city skyline with lit windows and a crane ('brand' on light cards, 'light' on dark or brand surfaces).
- *   PageHeader({ ..., icon, tone, band })   band = rich header with brand wash, blueprint grid and skyline.  <PageHeader band icon={<Users />} title="Leads" />
- *   Card({ ..., tone })         thin glowing top line and a faint wash in that tone.  <Card tone="ok">
- *   CardHeader({ ..., tone })   tone of the icon chip.
- *   Stat({ ..., tone, variant: 'hero' })     icon shows as a chip in the stat's colour; tone pins the colour; hero = big brand number with skyline.
+ *   PageHeader({ ..., icon, tone, band })   band = main screens: bigger icon and title, and the skyline when there are no actions beside it.
+ *   Card({ ..., tone })         sets --t, --t-soft, --t-ink for its children. The card itself stays calm.
+ *   CardHeader({ ..., tone })   tone of the icon.
+ *   Stat({ ..., tone, variant: 'hero' })     big number, small quiet label. Only ok, warn, danger and 'alert' colour the icon; hero = brand tile.
+ *   Menu({ ..., size, variant })  with children ("More") it looks like a quiet button with a small arrow. MenuItem takes hint and section.
  *   Badge({ tone: + 'info' | 'violet', dot })  soft pill; coloured tones show a dot unless they hold an icon or dot={false}.
  *   StatusDot / Ring / Progress accept every Accent tone.
  *   Empty({ art: + 'building' | 'keys' | 'phone' | 'chat' | 'files' })  friendly real-estate drawings.
  *   ToastTick                   the success tick used by toasts (also fine inline after a save).
  *   toneClass(tone)             the CSS class that sets --t, --t-soft, --t-ink for your own markup.
  * CSS classes (styles.css): brand-grad (gradient fill), text-grad (gradient text), tone-<accent>, icon-chip, card-accent,
- *   page-band, pattern-arch (line pattern for dark surfaces), press (tap squeeze), dot-halo, stat-hero, nav-active.
+ *   pattern-arch (line pattern for dark surfaces), press (tap squeeze), dot-halo, stat-hero, nav-active.
  */
-import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, ChevronLeft, Ellipsis, Eye, EyeOff, Flame, LoaderCircle, RotateCw, Snowflake, Sun, TriangleAlert, X } from 'lucide-react';
+import { ArrowDownRight, ArrowRight, ArrowUpRight, Check, ChevronDown, ChevronLeft, Ellipsis, Eye, EyeOff, Flame, LoaderCircle, RotateCw, Snowflake, Sun, TriangleAlert, X } from 'lucide-react';
 import {
-  Children, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useCallback,
+  Children, Fragment, createContext, isValidElement, useContext, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, useCallback,
   type ButtonHTMLAttributes, type CSSProperties, type HTMLAttributes, type InputHTMLAttributes, type KeyboardEvent as ReactKeyboardEvent, type MouseEventHandler,
   type ReactNode, type RefObject, type SelectHTMLAttributes, type TextareaHTMLAttributes,
 } from 'react';
@@ -47,14 +48,14 @@ const vars = (o: Record<string, string | number>) => o as CSSProperties;
 type Variant = 'primary' | 'secondary' | 'ghost' | 'danger' | 'whatsapp';
 const VARIANTS: Record<Variant, string> = {
   primary: 'btn-primary bg-brand text-white hover:bg-brand-strong dark:text-slate-950',
-  secondary: 'btn-secondary bg-surface text-ink border border-line shadow-[0_1px_1px_rgb(27_31_39/4%)] hover:bg-surface-2',
+  secondary: 'btn-secondary border border-line bg-surface-2 text-ink hover:bg-surface-3',
   ghost: 'text-body hover:bg-surface-2',
   danger: 'bg-danger-solid text-white hover:bg-[color-mix(in_srgb,var(--danger-solid)_86%,#000)]',
   whatsapp: 'bg-[var(--wa-solid)] text-white hover:bg-[color-mix(in_srgb,var(--wa-solid)_86%,#000)]',
 };
 const buttonClass = (variant: Variant, size: 'sm' | 'md', className?: string) => cx(
   'btn inline-flex items-center justify-center gap-1.5 rounded-[22px] font-medium whitespace-nowrap disabled:opacity-50',
-  size === 'sm' ? 'h-8 px-2.5 text-[13px] max-sm:h-10 max-sm:px-3' : 'h-10 px-3.5 text-sm max-sm:h-11',
+  size === 'sm' ? 'h-9 px-3 text-[13px] max-sm:h-11 max-sm:px-3.5 pointer-coarse:h-11' : 'h-10 px-4 text-sm max-sm:h-11 pointer-coarse:h-11',
   VARIANTS[variant],
   className,
 );
@@ -102,7 +103,7 @@ export function IconButton({ label, className, children, ...rest }: ButtonHTMLAt
       type="button"
       aria-label={label}
       title={label}
-      className={cx('inline-flex size-10 items-center justify-center rounded-xl text-body hover:bg-surface-2 disabled:opacity-50', className)}
+      className={cx('press inline-flex size-10 items-center justify-center rounded-xl text-body hover:bg-surface-2 disabled:opacity-50 max-sm:size-11 pointer-coarse:size-11', className)}
       {...rest}
     >
       {children}
@@ -111,9 +112,9 @@ export function IconButton({ label, className, children, ...rest }: ButtonHTMLAt
 }
 
 // ---------- Layout pieces ----------
-const CARD = 'card rounded-2xl border border-line/80 bg-surface';
+const CARD = 'card rounded-2xl border bg-surface';
 
-/** `tone` adds a thin glowing line along the top and a faint wash in that colour. */
+/** `tone` sets the tone colours for what is inside. The card itself stays one calm surface. */
 export function Card({ className, children, id, to, tone }: { className?: string; children: ReactNode; id?: string; to?: string; tone?: Accent }) {
   const toned = tone && cx('card-accent', toneClass(tone));
   if (to !== undefined) return <Link id={id} to={to} className={cx(CARD, 'tile block', toned, className)}>{children}</Link>;
@@ -208,7 +209,7 @@ const ROOFLINE = `M0 100${TOWERS.map(([x, w, h]) => `H${x}V${100 - h}H${x + w}V1
 /**
  * A city skyline with lit windows, a crane and a low sun. Purely decorative and hidden from screen readers.
  * `brand` suits light cards (buildings in a brand tint); `light` suits dark menus, banners and the hero stat.
- * The roofline and the crane draw themselves once; nothing loops.
+ * The roofline and the crane draw themselves once; nothing loops. Give it its own space: never put it behind text or buttons.
  */
 export function Skyline({ variant = 'brand', className, sun = true }: { variant?: 'brand' | 'light'; className?: string; sun?: boolean }) {
   const light = variant === 'light';
@@ -232,17 +233,17 @@ export function Skyline({ variant = 'brand', className, sun = true }: { variant?
   );
 }
 
-const MORE_LINK = 'group/more inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[13px] font-medium text-brand-ink hover:bg-brand-soft max-sm:min-h-10';
+const MORE_LINK = 'group/more inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-1.5 text-[13px] font-medium text-brand-ink hover:bg-brand-soft max-sm:min-h-11';
 
 export function CardHeader({ title, hint, action, icon, count, more, tone = 'brand' }: {
   title: string; hint?: string; action?: ReactNode; icon?: ReactNode; count?: number; more?: { to: string; label: string }; tone?: Accent;
 }) {
   return (
-    <div className="flex items-center justify-between gap-3 px-4 pt-3.5 pb-2.5">
+    <div className="flex items-center justify-between gap-3 px-4 pt-4 pb-2.5">
       <div className="flex min-w-0 items-center gap-2.5">
         {icon && <IconChip icon={icon} tone={tone} size="sm" />}
         <div className="min-w-0">
-          <h2 className="flex items-center gap-2 text-[15px] font-semibold">
+          <h2 className="flex items-center gap-2 text-base font-semibold tracking-[-0.01em]">
             <span className="truncate">{title}</span>
             {count != null && <span className="num rounded-full bg-surface-2 px-1.5 py-px text-[11px] font-semibold text-body">{count}</span>}
           </h2>
@@ -264,7 +265,7 @@ export function SectionHeader({ title, hint, action }: { title: string; hint?: s
   return (
     <div className="mt-6 mb-2 flex items-end justify-between gap-3 first:mt-0">
       <div className="min-w-0">
-        <h2 className="text-[13px] font-semibold tracking-wide text-muted uppercase">{title}</h2>
+        <h2 className="text-base font-semibold tracking-[-0.01em]">{title}</h2>
         {hint && <p className="text-[13px] text-muted">{hint}</p>}
       </div>
       {action}
@@ -273,41 +274,30 @@ export function SectionHeader({ title, hint, action }: { title: string; hint?: s
 }
 
 /**
- * The title of a page. `icon` puts a coloured chip beside the title. `band` turns the header into a soft brand band
- * with a blueprint grid and the skyline, for the main screens. Everything else works as before.
+ * The title of a page. `icon` puts a chip beside the title. `band` is for the main screens: a bigger icon and title,
+ * and, when there are no actions, the skyline in the free space on the right. The art is never behind a button or text.
  */
 export function PageHeader({ title, subtitle, actions, back, meta, icon, tone = 'brand', band }: {
   title: string; subtitle?: string; actions?: ReactNode; back?: { to: string; label: string }; meta?: ReactNode;
   icon?: ReactNode; tone?: Accent; band?: boolean;
 }) {
-  const heading = (
-    <div className="min-w-0">
-      {back && <Link to={back.to} className="-ml-1 mb-1 inline-flex min-h-8 items-center gap-0.5 rounded-lg pr-2 text-[13px] font-medium text-muted hover:text-ink max-sm:min-h-10"><ChevronLeft size={16} />{back.label}</Link>}
-      <div className="flex min-w-0 items-center gap-3 max-sm:gap-2.5">
-        {icon && <IconChip icon={icon} tone={tone} size={band ? 'lg' : 'md'} solid={band} className="max-sm:size-10 max-sm:rounded-xl" />}
-        <div className="min-w-0">
-          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
-            <h1 className={cx('page-title leading-tight font-bold max-sm:text-[22px]', band ? 'text-[28px]' : 'text-[26px]')}>{title}</h1>
-            {meta && <span className="flex flex-wrap items-center gap-1.5">{meta}</span>}
+  return (
+    <header className={cx('mb-5 flex flex-wrap items-end justify-between gap-x-6 gap-y-3 max-sm:mb-3', band && 'page-band')}>
+      <div className="min-w-0 max-w-full">
+        {back && <Link to={back.to} className="-ml-1 mb-1 inline-flex min-h-8 items-center gap-0.5 rounded-lg pr-2 text-[13px] font-medium text-muted hover:text-ink max-sm:min-h-11 pointer-coarse:min-h-11"><ChevronLeft size={16} />{back.label}</Link>}
+        <div className="flex min-w-0 items-center gap-3.5 max-sm:gap-3">
+          {icon && <IconChip icon={icon} tone={tone} size={band ? 'lg' : 'md'} className="max-sm:size-10 max-sm:rounded-xl" />}
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+              <h1 className={cx('page-title leading-tight font-bold max-sm:text-[22px]', band ? 'text-[28px]' : 'text-[26px]')}>{title}</h1>
+              {meta && <span className="flex flex-wrap items-center gap-1.5">{meta}</span>}
+            </div>
+            {subtitle && <p className="mt-0.5 text-sm text-muted">{subtitle}</p>}
           </div>
-          {subtitle && <p className="mt-0.5 text-muted max-sm:text-[13px]">{subtitle}</p>}
         </div>
       </div>
-    </div>
-  );
-  const tools = actions && <div className="scroll-thin flex flex-wrap items-center gap-2 max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:pb-0.5">{actions}</div>;
-  if (band) {
-    return (
-      <header className="page-band mb-5 px-6 py-5 max-sm:mb-3 max-sm:px-4 max-sm:py-4">
-        <Skyline className="page-band-art" />
-        <div className="flex flex-wrap items-end justify-between gap-3 max-sm:gap-2.5">{heading}{tools}</div>
-      </header>
-    );
-  }
-  return (
-    <header className="mb-5 flex flex-wrap items-end justify-between gap-3 max-sm:mb-3 max-sm:gap-2">
-      {heading}
-      {tools}
+      {band && !actions && <Skyline className="page-band-art" />}
+      {actions && <div className="scroll-thin flex flex-wrap items-center gap-2 max-sm:-mx-4 max-sm:w-[calc(100%+2rem)] max-sm:flex-nowrap max-sm:overflow-x-auto max-sm:px-4 max-sm:py-1">{actions}</div>}
     </header>
   );
 }
@@ -337,7 +327,7 @@ export function Reveal({ children, className }: { children: ReactNode; className
 }
 
 /** A number that counts up the first time it is seen, and moves from the old number to the new one when it changes. */
-export function CountUp({ value, duration = 800, format }: { value: number; duration?: number; format?: (n: number) => string }) {
+export function CountUp({ value, duration = 320, format }: { value: number; duration?: number; format?: (n: number) => string }) {
   const ref = useRef<HTMLSpanElement>(null);
   const [shown, setShown] = useState(() => (prefersReducedMotion() ? value : 0));
   const at = useRef(shown);
@@ -378,7 +368,7 @@ export function CountUp({ value, duration = 800, format }: { value: number; dura
 export function StatusDot({ tone, label }: { tone: Tone; label?: string }) {
   return (
     <span className="inline-flex items-center gap-1.5 text-[13px] text-body">
-      <span className="dot-halo size-2 shrink-0 rounded-full" style={{ background: TONE_VAR[tone], color: TONE_VAR[tone] }} aria-hidden="true" />
+      <span className="size-2 shrink-0 rounded-full" style={{ background: TONE_VAR[tone], color: TONE_VAR[tone] }} aria-hidden="true" />
       {label}
     </span>
   );
@@ -404,10 +394,10 @@ export function Progress({ value, max = 100, tone = 'brand', size = 'md', label 
   value: number; max?: number; tone?: Accent; size?: 'sm' | 'md'; label: string;
 }) {
   const v = max > 0 ? Math.max(0, Math.min(100, (value / max) * 100)) : 0;
-  const fill = tone === 'brand' ? 'linear-gradient(90deg, var(--brand-2), var(--brand))' : `linear-gradient(90deg, color-mix(in srgb, ${TONE_VAR[tone]} 55%, var(--surface)), ${TONE_VAR[tone]})`;
+  const fill = tone === 'brand' ? 'linear-gradient(90deg, var(--brand-2), var(--brand))' : TONE_VAR[tone];
   return (
     <div role="progressbar" aria-label={label} aria-valuemin={0} aria-valuemax={max} aria-valuenow={Math.max(0, Math.min(max, value))}
-      className={cx('bar-track rounded-full bg-surface-2 shadow-[inset_0_1px_2px_rgb(0_0_0/8%)]', size === 'sm' ? 'h-1.5' : 'h-2.5')}>
+      className={cx('bar-track rounded-full bg-surface-3', size === 'sm' ? 'h-1.5' : 'h-2')}>
       <div className="grow-x meter-fill h-full rounded-full" style={vars({ background: fill, '--v': v })} />
     </div>
   );
@@ -472,7 +462,7 @@ export function Avatar({ name, size = 'md' }: { name: string; size?: 'sm' | 'md'
   let hash = 0;
   for (const ch of name) hash = (hash * 31 + ch.charCodeAt(0)) % 997;
   return (
-    <span aria-hidden="true" className={cx('inline-grid shrink-0 place-items-center rounded-full font-semibold ring-2 ring-surface shadow-[0_4px_10px_-6px_rgb(0_0_0/40%)]', AVATAR_TONES[hash % AVATAR_TONES.length],
+    <span aria-hidden="true" className={cx('inline-grid shrink-0 place-items-center rounded-full font-semibold', AVATAR_TONES[hash % AVATAR_TONES.length],
       size === 'sm' ? 'size-7 text-[11px]' : size === 'lg' ? 'size-11 text-[15px]' : 'size-9 text-[13px]')}>
       {initials(name) || '?'}
     </span>
@@ -504,13 +494,13 @@ export function ToastTick({ size = 22 }: { size?: number }) {
 }
 
 export const Kbd = ({ children }: { children: ReactNode }) => (
-  <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-line bg-surface-2 px-1 font-sans text-[11px] font-medium text-muted">{children}</kbd>
+  <kbd className="inline-flex h-5 min-w-5 items-center justify-center rounded-md border border-line bg-surface-2 px-1.5 font-sans text-[11px] font-medium text-muted">{children}</kbd>
 );
 
 // ---------- Stat ----------
 /**
- * A number tile. `icon` shows as a chip in the stat's colour. `tone` pins the colour ('alert' is the old red warning).
- * `variant="hero"` is the big brand tile for the one number that matters most, with the skyline behind it.
+ * A number tile: a small quiet label and a large number. Colour is kept for meaning: 'alert' and 'danger' for late or wrong,
+ * 'warn' for soon, 'ok' for good. Other tones stay neutral. `variant="hero"` is the brand tile for the one number that matters most.
  */
 export function Stat({ label, value, hint, tone, to, onClick, active, icon, delta, spark, variant }: {
   label: string; value: ReactNode; hint?: string; tone?: 'alert' | Accent; to?: string; onClick?: () => void; active?: boolean; icon?: ReactNode;
@@ -520,25 +510,24 @@ export function Stat({ label, value, hint, tone, to, onClick, active, icon, delt
   const alert = tone === 'alert';
   const hero = variant === 'hero';
   const toned = tone && !alert ? cx('stat-toned', toneClass(tone)) : '';
-  const cls = cx(CARD, 'stat', hero ? 'stat-hero px-5 py-4.5' : 'px-4 py-3.5', alert && 'stat-alert', toned, opens && 'tile block w-full text-left', active && 'tile-active');
+  const cls = cx(CARD, 'stat', hero ? 'stat-hero px-5 py-4.5' : 'px-4 py-4', 'flex flex-col items-stretch', alert && 'stat-alert', toned, opens && 'tile w-full text-left', active && 'tile-active');
   const plain = typeof value === 'number' || typeof value === 'string';
   const body = (
     <>
-      {hero && <Skyline variant="light" className="hero-skyline" />}
       <span className="flex items-start justify-between gap-2">
-        <span className={cx('stat-label flex min-w-0 items-center gap-1 text-muted', hero ? 'text-sm font-medium' : 'text-[13px]')}>
+        <span className={cx('stat-label flex min-w-0 items-center gap-1 text-muted', hero ? 'text-sm font-medium' : 'text-[13px] font-medium')}>
           <span className="min-w-0">{label}</span>
           {icon && opens && to !== undefined && <ArrowRight size={14} className="tile-go shrink-0" aria-hidden="true" />}
         </span>
         {icon
-          ? <IconChip icon={icon} size={hero ? 'md' : 'sm'} className="stat-chip -mt-0.5 -mr-0.5" />
+          ? <span aria-hidden="true" className={cx('stat-chip -mt-0.5 -mr-0.5 inline-grid shrink-0 place-items-center', CHIP_SIZE[hero ? 'md' : 'sm'])}>{icon}</span>
           : opens && to !== undefined && <ArrowRight size={15} className="tile-go mt-0.5 text-muted" aria-hidden="true" />}
       </span>
-      <span className="mt-0.5 flex items-end justify-between gap-2">
-        <span className={cx('num block leading-tight font-bold tracking-[-0.02em]', hero ? 'text-[36px] max-sm:text-[30px]' : 'text-[28px]', plain && 'stat-value', alert ? 'text-danger' : 'text-ink')}>
+      <span className="mt-1 flex items-end justify-between gap-2">
+        <span className={cx('num block min-w-0 leading-[1.1] font-bold tracking-[-0.03em]', hero ? 'text-[40px] max-sm:text-[34px]' : typeof value === 'string' && value.length > 9 ? 'text-[22px]' : 'text-[32px] max-sm:text-[28px]', plain && 'stat-value', alert ? 'text-danger' : 'text-ink')}>
           {typeof value === 'number' ? <CountUp value={value} /> : value}
         </span>
-        {spark && spark.length > 1 && <Sparkline points={spark} label={`${label}, last ${spark.length} days`} tone={alert ? 'danger' : 'brand'} color={alert || hero ? undefined : 'var(--stat, var(--brand))'} width={hero ? 96 : 72} height={hero ? 32 : 26} />}
+        {spark && spark.length > 1 && <Sparkline points={spark} label={`${label}, last ${spark.length} days`} tone={alert ? 'danger' : 'brand'} color={alert || hero ? undefined : 'var(--muted)'} width={hero ? 96 : 72} height={hero ? 32 : 26} />}
       </span>
       {(hint || delta) && (
         <span className="stat-sub mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] text-muted">
@@ -559,9 +548,9 @@ const bars = (n: number, cls: string, step = 120) => Array.from({ length: n }, (
 /** Placeholder bars in the shape of a page, shown while it loads. It carries the page padding, so return it alone. */
 export function Spinner({ shape = 'page' }: { shape?: 'page' | 'list' | 'board' | 'detail' }) {
   return (
-    <div className="page-skeleton mx-auto w-full max-w-7xl space-y-3 px-4 py-5 lg:px-6" role="status" aria-label="Loading">
-      <div className="skeleton h-8 w-56" />
-      {shape === 'page' && <><div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{bars(4, 'h-20')}</div>{bars(3, 'h-14', 150)}</>}
+    <div className="page-skeleton mx-auto w-full max-w-[88rem] space-y-3 px-4 py-5 lg:px-6" role="status" aria-label="Loading">
+      <div className="flex items-center gap-3.5 pb-2"><div className="skeleton size-12" /><div className="space-y-2"><div className="skeleton h-6 w-44" /><div className="skeleton h-3.5 w-28" /></div></div>
+      {shape === 'page' && <><div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{bars(4, 'h-28')}</div>{bars(3, 'h-14', 150)}</>}
       {shape === 'list' && <><div className="skeleton h-11 w-full max-w-xl" />{bars(8, 'h-12', 70)}</>}
       {shape === 'board' && <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">{bars(4, 'h-72')}</div>}
       {shape === 'detail' && <><div className="flex gap-2">{bars(3, 'h-10 w-28')}</div><div className="grid gap-3 lg:grid-cols-3"><div className="skeleton h-80 lg:col-span-2" /><div className="skeleton h-80" /></div></>}
@@ -574,7 +563,7 @@ export function Skeleton({ kind, rows = 4, className }: { kind: 'line' | 'tiles'
   if (kind === 'line') return <div className={cx('skeleton h-4 w-40', className)} role="status" aria-label="Loading" />;
   return (
     <div className={cx(kind === 'tiles' ? 'grid grid-cols-2 gap-3 lg:grid-cols-4' : 'space-y-2', className)} role="status" aria-label="Loading">
-      {kind === 'tiles' && bars(rows, 'h-20')}
+      {kind === 'tiles' && bars(rows, 'h-28')}
       {kind === 'list' && bars(rows, 'h-11', 80)}
       {kind === 'card' && <div className="skeleton h-32" />}
       {kind === 'chart' && <div className="skeleton h-44" />}
@@ -793,7 +782,7 @@ export function ErrorNote({ children, onRetry }: { children: ReactNode; onRetry?
     <div role="alert" className="flex items-start gap-2 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-ink">
       <TriangleAlert size={16} className="mt-0.5 shrink-0" />
       <span className="min-w-0 flex-1">{children}</span>
-      {onRetry && <button type="button" onClick={onRetry} className="-my-1 inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2 font-medium underline-offset-2 hover:underline max-sm:min-h-10"><RotateCw size={14} />Try again</button>}
+      {onRetry && <button type="button" onClick={onRetry} className="-my-1 inline-flex min-h-8 shrink-0 items-center gap-1 rounded-lg px-2 font-semibold underline-offset-2 hover:underline max-sm:min-h-11"><RotateCw size={14} />Try again</button>}
     </div>
   );
 }
@@ -808,20 +797,20 @@ export function Notice({ children }: { children: ReactNode }) {
 }
 
 const BADGES = {
-  neutral: 'bg-surface-2 text-body border-line',
-  brand: 'bg-brand-soft text-brand-ink border-brand/20',
-  green: 'bg-ok-soft text-ok-ink border-ok/20',
-  amber: 'bg-warn-soft text-warn-ink border-warn/25',
-  red: 'bg-danger-soft text-danger-ink border-danger/20',
-  info: 'bg-accent-soft text-accent-ink border-accent/20',
-  violet: 'bg-violet-soft text-violet-ink border-violet/20',
+  neutral: 'bg-surface-3 text-body',
+  brand: 'bg-brand-soft text-brand-ink',
+  green: 'bg-ok-soft text-ok-ink',
+  amber: 'bg-warn-soft text-warn-ink',
+  red: 'bg-danger-soft text-danger-ink',
+  info: 'bg-accent-soft text-accent-ink',
+  violet: 'bg-violet-soft text-violet-ink',
 };
 const BADGE_DOT: Record<keyof typeof BADGES, string> = { neutral: 'bg-muted', brand: 'bg-brand', green: 'bg-ok', amber: 'bg-warn', red: 'bg-danger', info: 'bg-accent', violet: 'bg-violet' };
 /** A soft status pill. Coloured tones show a small dot, unless the badge already holds an icon or `dot` is false. */
 export const Badge = ({ tone = 'neutral', children, dot }: { tone?: keyof typeof BADGES; children: ReactNode; dot?: boolean }) => {
   const showDot = dot ?? (tone !== 'neutral' && !Children.toArray(children).some(isValidElement));
   return (
-    <span className={cx('inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-xs font-medium whitespace-nowrap', BADGES[tone])}>
+    <span className={cx('inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs leading-[1.125rem] font-medium whitespace-nowrap', BADGES[tone])}>
       {showDot && <span className={cx('size-1.5 shrink-0 rounded-full', BADGE_DOT[tone])} aria-hidden="true" />}
       {children}
     </span>
@@ -851,23 +840,23 @@ export const TempBadge = ({ value, score }: { value: string; score?: number | nu
 };
 
 // ---------- Forms ----------
-const FIELD = 'field rounded-xl border border-line bg-surface px-3 text-sm text-ink placeholder:text-muted focus:border-brand focus:ring-2 focus:ring-brand/15 focus:outline-none';
+const FIELD = 'field rounded-xl border px-3 text-sm text-ink placeholder:text-muted focus:border-brand focus:ring-3 focus:ring-brand/25 focus:outline-none';
 const fieldWidth = (className?: string) => (/(^|\s)w-/.test(className ?? '') ? '' : 'w-full');
 
 export function Field({ label, hint, children }: { label: string; hint?: string; children: (id: string) => ReactNode }) {
   const id = useId();
   return (
     <div>
-      <label htmlFor={id} className="mb-1 block text-[13px] font-medium text-body">{label}</label>
+      <label htmlFor={id} className="mb-1.5 block text-[13px] font-medium text-body">{label}</label>
       {children(id)}
       {hint && <p className="mt-1 text-xs text-muted">{hint}</p>}
     </div>
   );
 }
 
-export const Input = ({ className, ...p }: InputHTMLAttributes<HTMLInputElement>) => <input className={cx(FIELD, fieldWidth(className), 'h-10', className)} {...p} />;
+export const Input = ({ className, ...p }: InputHTMLAttributes<HTMLInputElement>) => <input className={cx(FIELD, fieldWidth(className), 'h-10 max-sm:h-11 pointer-coarse:h-11', className)} {...p} />;
 export const Select = ({ className, children, ...p }: SelectHTMLAttributes<HTMLSelectElement>) => (
-  <select className={cx(FIELD, fieldWidth(className), 'h-10', className)} {...p}>{children}</select>
+  <select className={cx(FIELD.replace('px-3', 'pl-3'), fieldWidth(className), 'h-10 max-sm:h-11 pointer-coarse:h-11', className)} {...p}>{children}</select>
 );
 export const Textarea = ({ className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea className={cx(FIELD, fieldWidth(className), 'py-2', className)} rows={3} {...p} />;
 
@@ -876,9 +865,9 @@ function PasswordInput({ className, ...p }: InputHTMLAttributes<HTMLInputElement
   const label = shown ? 'Hide password' : 'Show password';
   return (
     <div className="relative">
-      <Input {...p} type={shown ? 'text' : 'password'} className={cx('pr-11', className)} />
+      <Input {...p} type={shown ? 'text' : 'password'} className={cx('pr-12', className)} />
       <button type="button" aria-label={label} title={label} aria-pressed={shown} onClick={() => setShown((v) => !v)}
-        className="absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-r-xl text-muted hover:text-ink">
+        className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-xl text-muted hover:text-ink">
         {shown ? <EyeOff size={17} /> : <Eye size={17} />}
       </button>
     </div>
@@ -900,8 +889,8 @@ export const TextareaField = ({ label, hint, ...p }: TextareaHTMLAttributes<HTML
 export function Switch({ checked, onChange, label, disabled, busy }: { checked: boolean; onChange: (next: boolean) => void; label: string; disabled?: boolean; busy?: boolean }) {
   return (
     <button type="button" role="switch" aria-checked={checked} aria-label={label} title={label} disabled={disabled || busy} onClick={() => onChange(!checked)}
-      className="inline-flex h-10 w-12 shrink-0 items-center justify-center disabled:opacity-50">
-      <span className={cx('relative block h-6 w-11 rounded-full transition-colors', checked ? 'brand-grad shadow-[0_4px_12px_-6px_var(--brand)]' : 'bg-line')}>
+      className="inline-flex h-11 w-12 shrink-0 items-center justify-center rounded-xl disabled:opacity-50">
+      <span className={cx('relative block h-6 w-11 rounded-full transition-colors', checked ? 'brand-grad' : 'bg-[var(--field-line)]')}>
         <span className={cx('seg-thumb absolute top-0.5 left-0.5 grid size-5 place-items-center rounded-full bg-white shadow-sm', checked && 'translate-x-5')}>
           {busy && <LoaderCircle size={12} className="animate-spin text-slate-500" />}
         </span>
@@ -930,11 +919,11 @@ export function Segmented<T extends string>({ label, value, onChange, options }:
   const index = Math.max(0, options.findIndex((o) => o.value === value));
   return (
     <div role="radiogroup" aria-label={label} className="seg" onKeyDown={(e) => arrowMove(e, '[role="radio"]')?.click()}>
-      <span aria-hidden="true" className="seg-thumb absolute inset-y-[3px] left-[3px] rounded-[0.65rem] bg-surface shadow-[0_1px_2px_rgb(0_0_0/12%),0_4px_10px_-6px_rgb(0_0_0/25%)] ring-1 ring-line/60"
+      <span aria-hidden="true" className="seg-thumb absolute inset-y-[3px] left-[3px] rounded-[0.65rem] bg-[var(--thumb)] shadow-[0_1px_2px_rgb(0_0_0/14%)]"
         style={{ width: `calc((100% - 6px) / ${options.length || 1})`, transform: `translateX(${index * 100}%)` }} />
       {options.map((o) => (
         <button key={o.value} type="button" role="radio" aria-checked={o.value === value} tabIndex={o.value === value ? 0 : -1} onClick={() => onChange(o.value)}
-          className={cx('relative z-[1] inline-flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-[0.65rem] px-3 text-[13px] whitespace-nowrap max-sm:h-10', o.value === value ? 'font-semibold text-ink' : 'text-muted hover:text-ink')}>
+          className={cx('relative z-[1] inline-flex h-9 min-w-0 items-center justify-center gap-1.5 rounded-[0.65rem] px-3 text-[13px] whitespace-nowrap max-sm:h-11 pointer-coarse:h-11', o.value === value ? 'font-semibold text-ink' : 'text-muted hover:text-ink')}>
           {o.icon}<span className="truncate">{o.label}</span>
           {o.count != null && <span className="num text-[11px] font-medium text-muted">{o.count}</span>}
         </button>
@@ -971,7 +960,7 @@ export function Tabs<T extends string>({ label, value, onChange, tabs }: {
             {t.alert && t.count == null && <span className="size-2 rounded-full bg-danger" aria-label="Needs attention" />}
           </button>
         ))}
-        <span aria-hidden="true" className="tab-ink brand-grad pointer-events-none absolute bottom-[-1px] left-0 h-[3px] w-[100px] origin-left shadow-[0_2px_8px_-2px_var(--brand)]"
+        <span aria-hidden="true" className="tab-ink pointer-events-none absolute bottom-[-1px] left-0 h-[3px] w-[100px] origin-left bg-brand"
           style={{ transform: `translateX(${ink?.x ?? 0}px) scaleX(${(ink?.w ?? 0) / 100})`, opacity: ink ? 1 : 0 }} />
       </div>
     </div>
@@ -1000,7 +989,7 @@ export function useTabParam<T extends string>(valid: readonly T[], fallback: T, 
 export function Chip({ children, to, onClick, pressed, count, icon, onRemove }: {
   children: ReactNode; to?: string; onClick?: () => void; pressed?: boolean; count?: number; icon?: ReactNode; onRemove?: () => void;
 }) {
-  const inner = <>{icon}{children}{count != null && <span className="num text-[11px] font-semibold opacity-75">{count}</span>}</>;
+  const inner = <>{icon}{children}{count != null && <span className="num text-[11px] font-semibold">{count}</span>}</>;
   const cls = cx('chip', pressed && 'chip-on');
   const main = to !== undefined
     ? <Link to={to} className={onRemove ? 'inline-flex items-center gap-1.5 self-stretch' : cls} aria-current={pressed ? 'true' : undefined}>{inner}</Link>
@@ -1026,7 +1015,7 @@ export function Stepper({ steps, current, onPick, disabled }: { steps: string[];
         const off = !onPick || !!disabled?.(i);
         const mark = (
           <>
-            <span className={cx('grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold', now ? 'brand-grad text-white shadow-[0_6px_14px_-8px_var(--brand)] dark:text-slate-950' : done ? 'bg-ok-soft text-ok-ink' : 'bg-surface-2 text-muted')}>
+            <span className={cx('grid size-6 shrink-0 place-items-center rounded-full text-[11px] font-semibold', now ? 'brand-grad text-white dark:text-slate-950' : done ? 'bg-ok-soft text-ok-ink' : 'bg-surface-2 text-muted')}>
               {done ? <Check size={13} /> : i + 1}
             </span>
             <span className={cx('text-[13px] whitespace-nowrap', now ? 'font-semibold text-ink' : done ? 'text-body' : 'text-muted')}>{s}</span>
@@ -1049,9 +1038,9 @@ export function Stepper({ steps, current, onPick, disabled }: { steps: string[];
 export function ActionBar({ count, onClear, children }: { count?: number; onClear?: () => void; children: ReactNode }) {
   return (
     <div className="action-bar pt-2 pb-2">
-      <div className="frost flex flex-wrap items-center gap-2 rounded-2xl border border-line px-3 py-2 shadow-[0_10px_30px_-12px_rgb(0_0_0/0.35)]">
+      <div className="frost flex flex-wrap items-center gap-2 rounded-2xl border border-line px-3 py-2 shadow-[var(--shadow-pop)]">
         {count != null && <span className="num text-sm font-semibold text-ink">{count} selected</span>}
-        {onClear && <button type="button" onClick={onClear} className="inline-flex min-h-8 items-center rounded-lg px-1.5 text-[13px] text-muted hover:text-ink max-sm:min-h-10">Clear</button>}
+        {onClear && <button type="button" onClick={onClear} className="inline-flex min-h-8 items-center rounded-lg px-1.5 text-[13px] text-muted hover:text-ink max-sm:min-h-11">Clear</button>}
         <span className="flex-1" />
         <div className="flex flex-wrap items-center gap-2">{children}</div>
       </div>
@@ -1104,17 +1093,17 @@ export function useDialog(onClose: () => void) {
 export function Modal({ title, onClose, children, wide, footer }: { title: string; onClose: () => void; children: ReactNode; wide?: boolean; footer?: ReactNode }) {
   const ref = useDialog(onClose);
   return createPortal(
-    <div className="dialog-backdrop fixed inset-0 z-50 flex items-end justify-center bg-slate-950/55 sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+    <div className="dialog-backdrop fixed inset-0 z-50 flex items-end justify-center bg-black/60 sm:items-center sm:p-4" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
       <div ref={ref} tabIndex={-1} role="dialog" aria-modal="true" aria-label={title}
         className={cx('dialog scroll-thin max-h-[92dvh] w-full overflow-y-auto rounded-t-3xl bg-surface pb-[env(safe-area-inset-bottom)] shadow-2xl ring-1 ring-line/60 outline-none sm:rounded-3xl sm:pb-0', wide ? 'sm:max-w-2xl' : 'sm:max-w-md')}>
-        <div className="sticky top-0 z-10 border-b border-line bg-surface">
+        <div className="sticky top-0 z-10 bg-surface">
           <span className="mx-auto mt-2 block h-1 w-9 rounded-full bg-line sm:hidden" aria-hidden="true" />
-          <div className="flex items-center justify-between px-5 py-3 max-sm:pt-2">
-            <h2 className="text-base font-semibold">{title}</h2>
+          <div className="flex items-center justify-between gap-3 px-5 pt-4 pb-2 max-sm:pt-2">
+            <h2 className="min-w-0 text-lg leading-snug font-bold tracking-[-0.01em]">{title}</h2>
             <IconButton label="Close" onClick={onClose} className="-mr-2"><X size={18} /></IconButton>
           </div>
         </div>
-        <div className="px-5 py-4">{children}</div>
+        <div className="px-5 pt-2 pb-5">{children}</div>
         {footer && <div className="sticky bottom-0 z-10 flex flex-wrap items-center justify-end gap-2 border-t border-line bg-surface px-5 py-3">{footer}</div>}
       </div>
     </div>,
@@ -1122,7 +1111,8 @@ export function Modal({ title, onClose, children, wide, footer }: { title: strin
   );
 }
 
-interface MenuItem { label: string; icon?: ReactNode; to?: string; href?: string; onClick?: () => void; danger?: boolean; disabled?: boolean }
+/** `hint` is a small second line. `section` starts a group: give the same word to each item of the group and its name shows once above it. */
+interface MenuItem { label: string; icon?: ReactNode; to?: string; href?: string; onClick?: () => void; danger?: boolean; disabled?: boolean; hint?: string; section?: string }
 
 function MenuList({ label, items, anchor, align, onClose }: { label: string; items: MenuItem[]; anchor: HTMLElement; align: 'left' | 'right'; onClose: () => void }) {
   const phone = useMemo(() => window.matchMedia('(max-width: 639px)').matches, []);
@@ -1146,18 +1136,25 @@ function MenuList({ label, items, anchor, align, onClose }: { label: string; ite
     return () => { main?.removeEventListener('scroll', onClose); window.removeEventListener('resize', onClose); };
   }, [phone, onClose]);
   const row = (danger?: boolean) => cx('flex min-h-10 w-full items-center gap-2.5 rounded-xl px-3 text-left text-sm hover:bg-surface-2 disabled:opacity-50 max-sm:min-h-12 max-sm:text-[15px]', danger ? 'text-danger-ink' : 'text-ink');
-  const list = items.map((it) => {
-    const inner = <>{it.icon && <span className="shrink-0 text-muted" aria-hidden="true">{it.icon}</span>}<span className="min-w-0 flex-1">{it.label}</span></>;
+  const one = (it: MenuItem) => {
+    const inner = <>{it.icon && <span className={cx('shrink-0', !it.danger && 'text-muted')} aria-hidden="true">{it.icon}</span>}<span className="min-w-0 flex-1 py-1">{it.label}{it.hint && <span className="block text-xs text-muted">{it.hint}</span>}</span></>;
     const pick = () => { onClose(); it.onClick?.(); };
-    if (it.to !== undefined && !it.disabled) return <Link key={it.label} role="menuitem" to={it.to} onClick={pick} className={row(it.danger)}>{inner}</Link>;
-    if (it.href !== undefined && !it.disabled) return <a key={it.label} role="menuitem" href={it.href} target={/^https?:/.test(it.href) ? '_blank' : undefined} rel="noreferrer" onClick={pick} className={row(it.danger)}>{inner}</a>;
-    return <button key={it.label} type="button" role="menuitem" disabled={it.disabled} onClick={pick} className={row(it.danger)}>{inner}</button>;
-  });
+    if (it.to !== undefined && !it.disabled) return <Link role="menuitem" to={it.to} onClick={pick} className={row(it.danger)}>{inner}</Link>;
+    if (it.href !== undefined && !it.disabled) return <a role="menuitem" href={it.href} target={/^https?:/.test(it.href) ? '_blank' : undefined} rel="noreferrer" onClick={pick} className={row(it.danger)}>{inner}</a>;
+    return <button type="button" role="menuitem" disabled={it.disabled} onClick={pick} className={row(it.danger)}>{inner}</button>;
+  };
+  const list = items.map((it, i) => (
+    <Fragment key={it.label}>
+      {it.section !== items[i - 1]?.section && i > 0 && <span className="mx-3 my-1 block h-px bg-line" aria-hidden="true" />}
+      {it.section && it.section !== items[i - 1]?.section && <span className="block px-3 pt-1.5 pb-0.5 text-xs font-medium text-muted">{it.section}</span>}
+      {one(it)}
+    </Fragment>
+  ));
   const keys = (e: ReactKeyboardEvent<HTMLElement>) => { if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') arrowMove(e, '[role="menuitem"]'); };
   return createPortal(
     phone ? (
-      <div className="dialog-backdrop fixed inset-0 z-[55] flex items-end bg-slate-950/55" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
-        <div ref={ref} tabIndex={-1} role="menu" aria-label={label} onKeyDown={keys} className="dialog w-full rounded-t-3xl bg-surface px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] shadow-2xl outline-none">
+      <div className="dialog-backdrop fixed inset-0 z-[55] flex items-end bg-black/60" onMouseDown={(e) => e.target === e.currentTarget && onClose()}>
+        <div ref={ref} tabIndex={-1} role="menu" aria-label={label} onKeyDown={keys} className="dialog scroll-thin max-h-[85dvh] w-full overflow-y-auto rounded-t-3xl bg-surface px-2 pt-2 pb-[calc(env(safe-area-inset-bottom)+0.5rem)] shadow-2xl outline-none">
           <span className="mx-auto mb-1 block h-1 w-9 rounded-full bg-line" aria-hidden="true" />
           <p className="px-3 py-1.5 text-[13px] font-medium text-muted">{label}</p>
           {list}
@@ -1166,7 +1163,7 @@ function MenuList({ label, items, anchor, align, onClose }: { label: string; ite
     ) : (
       <>
         <div className="fixed inset-0 z-[55]" onMouseDown={onClose} />
-        <div ref={ref} tabIndex={-1} role="menu" aria-label={label} onKeyDown={keys} style={place} className="pop fixed z-[56] max-h-[70dvh] min-w-48 overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-[var(--shadow-pop)] outline-none">{list}</div>
+        <div ref={ref} tabIndex={-1} role="menu" aria-label={label} onKeyDown={keys} style={place} className="pop scroll-thin fixed z-[56] max-h-[70dvh] min-w-52 overflow-y-auto rounded-2xl border border-line bg-surface p-1.5 shadow-[var(--shadow-pop)] outline-none">{list}</div>
       </>
     ),
     document.body,
@@ -1174,7 +1171,9 @@ function MenuList({ label, items, anchor, align, onClose }: { label: string; ite
 }
 
 /** A button that opens a short list of actions: a small floating list on desktop, a bottom sheet on phones. */
-export function Menu({ label, icon, children, align = 'right', items }: { label: string; icon?: ReactNode; children?: ReactNode; align?: 'left' | 'right'; items: MenuItem[] }) {
+export function Menu({ label, icon, children, align = 'right', items, size = 'md', variant = 'secondary', className }: {
+  label: string; icon?: ReactNode; children?: ReactNode; align?: 'left' | 'right'; items: MenuItem[]; size?: 'sm' | 'md'; variant?: 'secondary' | 'ghost'; className?: string;
+}) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const close = useCallback(() => setOpen(false), []);
@@ -1182,8 +1181,8 @@ export function Menu({ label, icon, children, align = 'right', items }: { label:
   return (
     <>
       <button ref={trigger} type="button" aria-haspopup="menu" aria-expanded={open} aria-label={children ? undefined : label} title={children ? undefined : label} onClick={() => setOpen((o) => !o)}
-        className={cx('inline-flex h-10 shrink-0 items-center justify-center gap-1.5 rounded-xl text-body hover:bg-surface-2', children ? 'border border-line bg-surface px-3 text-sm font-medium text-ink' : 'w-10')}>
-        {icon ?? (!children && <Ellipsis size={18} />)}{children}
+        className={children ? buttonClass(variant, size, cx('shrink-0', className)) : cx('press inline-flex size-10 shrink-0 items-center justify-center rounded-xl text-body hover:bg-surface-2 max-sm:size-11 pointer-coarse:size-11', className)}>
+        {icon ?? (!children && <Ellipsis size={18} />)}{children}{children && <ChevronDown size={15} className="-mr-0.5 opacity-70" aria-hidden="true" />}
       </button>
       {open && trigger.current && <MenuList label={label} items={items} anchor={trigger.current} align={align} onClose={close} />}
     </>
@@ -1330,7 +1329,7 @@ export function useRowAction<K = number>() {
  * "Done" with Undo. The row leaves at once, and the save is sent only when the Undo time is over.
  * Put `.row-out` on rows in `leaving` and stop rendering rows in `gone`.
  */
-export function useDeferredDone<K = number>(o: { send: (id: K) => Promise<unknown>; doneText: string; onSettled?: () => void; delay?: number }) {
+export function useDeferredDone<K = number>(o: { send: (id: K) => Promise<unknown>; doneText: string; onSettled?: () => unknown; delay?: number }) {
   const host = useContext(HostCtx);
   const toast = useToast();
   const [leaving, setLeaving] = useState<ReadonlySet<K>>(() => new Set());

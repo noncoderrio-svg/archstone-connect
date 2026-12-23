@@ -26,7 +26,7 @@ before(async () => {
     meta.push({ method, url: u, body: new URLSearchParams(String(init?.body ?? '')) });
     const reply = (o: object) => new Response(JSON.stringify(o), { status: 200 });
     if (u.includes('/search')) return reply({ data: [{ key: '1018367', type: 'neighborhood', name: 'Andheri East', primary_city_id: 1035921 }] });
-    if (u.includes('/insights')) return reply({ data: [{ date_start: '2026-11-20', campaign_id: '900', campaign_name: 'Live one', spend: '5000', impressions: '40000', reach: '30000', inline_link_clicks: '400', actions: [{ action_type: 'lead', value: '10' }] }] });
+    if (u.includes('/insights')) return reply({ data: [{ date_start: new Date(Date.now() - 5 * 86_400_000).toISOString().slice(0, 10), campaign_id: '900', campaign_name: 'Live one', spend: '5000', impressions: '40000', reach: '30000', inline_link_clicks: '400', actions: [{ action_type: 'lead', value: '10' }] }] });
     if (method === 'GET') return reply({ status: meta.filter((m) => m.method === 'POST' && m.body.get('status')).at(-1)?.body.get('status') ?? 'PAUSED', daily_budget: '100000' });
     return reply({ id: String(700 + meta.length) });
   }) as typeof fetch;

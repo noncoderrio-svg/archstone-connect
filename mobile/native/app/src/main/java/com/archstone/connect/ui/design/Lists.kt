@@ -24,7 +24,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
@@ -90,7 +89,7 @@ fun MoreLink(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
 
 /**
  * One row of a list (web tile-row): a leading slot (icon chip or avatar), a title, an optional line under it, a
- * trailing slot and a chevron when it opens something. 64dp+ tall. Put rows inside a [CrmCard] with [Hairline]s.
+ * trailing slot and a chevron when it opens something. 60dp+ tall. Put rows inside a [CrmCard] with [Hairline]s.
  */
 @Composable
 fun ListRow(
@@ -106,9 +105,9 @@ fun ListRow(
     onClick: (() -> Unit)? = null,
 ) {
     Row(
-        modifier.fillMaxWidth().heightIn(min = 64.dp)
+        modifier.fillMaxWidth().heightIn(min = 60.dp)
             .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
-            .padding(horizontal = 16.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         when {
@@ -117,7 +116,7 @@ fun ListRow(
         }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text(title, style = CrmText.rowTitle, color = titleColor ?: Crm.colors.ink, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            if (subtitle != null) Text(subtitle, style = CrmText.hint, color = Crm.colors.muted, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            if (subtitle != null) Text(subtitle, style = CrmText.hint, color = Crm.colors.muted, maxLines = 3, overflow = TextOverflow.Ellipsis)
         }
         if (trailing != null) { Spacer(Modifier.width(8.dp)); trailing() }
         if (chevron) { Spacer(Modifier.width(4.dp)); Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, tint = Crm.colors.muted) }
@@ -139,7 +138,7 @@ fun InfoRow(label: String, value: String?, modifier: Modifier = Modifier) {
 fun Avatar(name: String, t: Tone = Tone.Brand, size: Dp = 44.dp) {
     val p = tone(t)
     Box(
-        Modifier.size(size).clip(CircleShape).background(Brush.linearGradient(listOf(mix(p.dot, 0.22f, Crm.colors.surface), p.bg))),
+        Modifier.size(size).clip(CircleShape).background(p.bg),
         contentAlignment = Alignment.Center,
     ) {
         Text(Domain.initials(name), style = if (size >= 56.dp) CrmText.barTitle else CrmText.cardTitle.copy(fontSize = CrmText.cardTitle.fontSize.times(0.9f)), color = p.fg)

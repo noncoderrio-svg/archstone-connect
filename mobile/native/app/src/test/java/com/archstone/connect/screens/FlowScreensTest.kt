@@ -1,5 +1,6 @@
 package com.archstone.connect.screens
 
+import com.archstone.connect.waitUntilDrawn
 import android.content.ComponentName
 import android.content.Intent
 import androidx.activity.ComponentActivity
@@ -78,7 +79,7 @@ import java.util.TimeZone
  * FakeCrm plus what the flow screens read: the managers' team strip and the month's target progress. Sales screens
  * (visits, calendar, projects, bookings, payments) answer from [SalesFake], so the site and payment roles' tabs load.
  */
-private class FlowCrm(private val base: FakeCrm) : Dispatcher() {
+internal class FlowCrm(private val base: FakeCrm) : Dispatcher() {
     private val sales = SalesFake()
     private val salesPaths = listOf("/api/visits", "/api/calendar", "/api/projects", "/api/bookings", "/api/payments")
 
@@ -175,12 +176,12 @@ class FlowScreensTest(private val dark: Boolean) {
         }
     }
 
-    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntil(20_000) {
+    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntilDrawn(20_000) {
         compose.onAllNodesWithText(text, substring = substring, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
 
     /** Home is a lazy list: bring a section into view (and so into the tree) before checking it. */
-    private fun scrollTo(text: String) = compose.waitUntil(20_000) {
+    private fun scrollTo(text: String) = compose.waitUntilDrawn(20_000) {
         runCatching { compose.onAllNodes(hasScrollToNodeAction()).onFirst().performScrollToNode(hasText(text, ignoreCase = true)) }
             .isSuccess
     }

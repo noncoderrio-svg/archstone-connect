@@ -2,8 +2,8 @@ import { CalendarCheck, Clock, IndianRupee, PhoneCall, Users } from 'lucide-reac
 import { Link } from 'react-router-dom';
 import { ROLE_LABELS } from '../../../shared/domain.ts';
 import { useApi } from '../lib/api.ts';
-import { lakhs } from '../lib/format.ts';
-import { Card, CardHeader, Delta, Empty, ErrorNote, Spinner, Stat, cx } from './ui.tsx';
+import { lakhs } from './Charts.tsx';
+import { Card, CardHeader, Delta, ErrorNote, Skeleton, Stat, cx } from './ui.tsx';
 
 /** Change against the period before, as a percentage of the earlier number (or points, for percentages). */
 const change = (now: number | null | undefined, before: number | null | undefined, points = false) => {
@@ -12,16 +12,16 @@ const change = (now: number | null | undefined, before: number | null | undefine
   if (!before) return null;
   return Math.round(((now - before) / before) * 100);
 };
-const pct = (v: number | null) => (v == null ? '—' : `${v}%`);
+const pct = (v: number | null) => (v == null ? '–' : `${v}%`);
 const day = (d: string) => new Date(`${d}T00:00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' });
 
-function Cell({ now, before, points, format = (v: number | null) => (v == null ? '—' : String(v)), goodWhen = 'up' }: {
+function Cell({ now, before, points, format = (v: number | null) => (v == null ? '–' : String(v)), goodWhen = 'up' }: {
   now: number | null; before?: number | null; points?: boolean; format?: (v: number | null) => string; goodWhen?: 'up' | 'down';
 }) {
   const c = change(now, before, points);
   return (
     <td className="px-3 py-2 text-right tabular-nums">
-      <span className="font-medium text-ink">{format(now)}</span>
+      <span className={now || (points && now != null) ? 'font-semibold text-ink' : 'text-muted'}>{format(now)}</span>
       {c != null && c !== 0 && <span className="ml-1.5 inline-block align-middle"><Delta value={c} goodWhen={goodWhen} unit={points ? ' pts' : '%'} /></span>}
     </td>
   );
@@ -34,7 +34,7 @@ function Table({ title, hint, head, children, empty }: { title: string; hint: st
   return (
     <Card className="lg:col-span-3">
       <CardHeader title={title} hint={hint} />
-      {empty ? <Empty art="chart" title="Nothing in this period">Try a longer period or another project.</Empty> : (
+      {empty ? <p className="px-4 pb-5 text-[13px] text-muted">Nothing in this period. Try a longer period or another project.</p> : (
         <div className="overflow-x-auto pb-1">
           <table className="w-full min-w-[44rem] text-sm">
             <thead><tr className="border-b border-line text-left text-[13px] text-muted">
@@ -59,7 +59,14 @@ export function ManagementView({ from, to, project }: { from?: string; to?: stri
   if (project) q.set('project', project);
   const { data, error } = useApi(`/reports/management?${q}`, ['leads', 'visits']);
   if (error) return <ErrorNote>{error}</ErrorNote>;
-  if (!data) return <Spinner />;
+  if (!data) {
+    return (
+      <div className="space-y-4">
+        <Skeleton kind="tiles" rows={4} />
+        <Card className="p-4"><Skeleton kind="line" className="mb-4" /><Skeleton kind="list" rows={6} /></Card>
+      </div>
+    );
+  }
   const c = data.current;
   const p = data.previous;
   const vs = p ? `vs ${day(data.previous_period.first)}–${day(data.previous_period.last)}` : undefined;
@@ -76,14 +83,14 @@ export function ManagementView({ from, to, project }: { from?: string; to?: stri
         If the period runs to today, today is still in progress.
       </p>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        <Stat label="New enquiries" value={c.totals.new_leads} tone="info" icon={<Users size={16} />} delta={d(c.totals.new_leads, p?.totals.new_leads)} hint="Came in" />
-        <Stat label="Customers reached" value={c.totals.unique_contacts} tone="brand" icon={<PhoneCall size={16} />} delta={d(c.totals.unique_contacts, p?.totals.unique_contacts)}
-          hint={`${c.totals.attempts} calls; a repeat call is not a new contact`} />
-        <Stat label="First call on time" value={pct(c.totals.sla_percent)} tone={c.totals.sla_percent != null && c.totals.sla_percent < 70 ? 'alert' : 'ok'} icon={<Clock size={16} />}
-          delta={d(c.totals.sla_percent, p?.totals.sla_percent, true)} hint={`${c.totals.sla.missed} never called · ${rule}`} />
+        <Stat label="New enquiries" value={c.totals.new_leads} tone="muted" icon={<Users size={16} />} delta={d(c.totals.new_leads, p?.totals.new_leads)} hint="Came in" />
+        <Stat label="Customers reached" value={c.totals.unique_contacts} tone="muted" icon={<PhoneCall size={16} />} delta={d(c.totals.unique_contacts, p?.totals.unique_contacts)}
+          hint={`From ${c.totals.attempts} calls. Repeat calls count once.`} />
+        <Stat label="First call on time" value={pct(c.totals.sla_percent)} tone={c.totals.sla_percent != null && c.totals.sla_percent < 70 ? 'alert' : 'muted'} icon={<Clock size={16} />}
+          delta={d(c.totals.sla_percent, p?.totals.sla_percent, true)} hint={`${c.totals.sla.missed} never called. Limit ${data.sla_rule.minutes} min.`} />
         {c.totals.bookings != null
-          ? <Stat label="Bookings" value={c.totals.bookings} tone="ok" icon={<IndianRupee size={16} />} delta={d(c.totals.bookings, p?.totals.bookings)} hint={c.totals.booking_lakhs ? `${lakhs(c.totals.booking_lakhs)} · done` : 'Done'} />
-          : <Stat label="Spoke to" value={c.totals.unique_connected} tone="ok" icon={<CalendarCheck size={16} />} delta={d(c.totals.unique_connected, p?.totals.unique_connected)} />}
+          ? <Stat label="Bookings" value={c.totals.bookings} tone="muted" icon={<IndianRupee size={16} />} delta={d(c.totals.bookings, p?.totals.bookings)} hint={c.totals.booking_lakhs ? `${lakhs(c.totals.booking_lakhs)} · done` : 'Done'} />
+          : <Stat label="Spoke to" value={c.totals.unique_connected} tone="muted" icon={<CalendarCheck size={16} />} delta={d(c.totals.unique_connected, p?.totals.unique_connected)} />}
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
@@ -94,7 +101,7 @@ export function ManagementView({ from, to, project }: { from?: string; to?: stri
             const b = twin(p?.employees, 'id', e.id);
             return (
               <tr key={e.id}>
-                <td className="px-4 py-2"><Link className="font-medium text-ink hover:underline" to={`/performance?owner=${e.id}`}>{e.name}</Link><span className="ml-2 text-xs text-muted">{ROLE_LABELS[e.role as keyof typeof ROLE_LABELS]}</span></td>
+                <td className="px-4 py-2"><Link className="inline-flex min-h-7 items-center font-medium text-ink underline-offset-2 hover:underline" to={`/performance?owner=${e.id}`}>{e.name}</Link><span className="ml-2 text-xs text-muted max-sm:ml-0 max-sm:block">{ROLE_LABELS[e.role as keyof typeof ROLE_LABELS]}</span></td>
                 <Cell now={e.attempts} before={b?.attempts} />
                 <Cell now={e.unique_contacts} before={b?.unique_contacts} />
                 <Cell now={e.unique_connected} before={b?.unique_connected} />
@@ -114,7 +121,7 @@ export function ManagementView({ from, to, project }: { from?: string; to?: stri
             const b = twin(p?.by_source, 'key', s.key);
             return (
               <tr key={s.key}>
-                <td className="px-4 py-2 font-medium text-ink"><Link className="hover:underline" to={`/leads?source=${encodeURIComponent(s.source)}`}>{s.source}</Link></td>
+                <td className="px-4 py-2 font-medium text-ink"><Link className="inline-flex min-h-7 items-center underline-offset-2 hover:underline" to={`/leads?source=${encodeURIComponent(s.source)}`}>{s.source}</Link></td>
                 <Cell now={s.leads} before={b?.leads} />
                 <Cell now={s.contacted} />
                 <Cell now={s.sla_percent} before={b?.sla_percent} points format={pct} />
@@ -133,7 +140,7 @@ export function ManagementView({ from, to, project }: { from?: string; to?: stri
             const b = twin(p?.by_campaign, 'key', s.key);
             return (
               <tr key={s.key}>
-                <td className="px-4 py-2"><span className="font-medium text-ink">{s.campaign}</span><span className="ml-2 text-xs text-muted">{s.source}</span></td>
+                <td className="px-4 py-2"><span className="font-medium text-ink">{s.campaign}</span><span className="ml-2 text-xs text-muted max-sm:ml-0 max-sm:block">{s.source}</span></td>
                 <Cell now={s.leads} before={b?.leads} />
                 <Cell now={s.contacted} />
                 <Cell now={s.sla_percent} before={b?.sla_percent} points format={pct} />
@@ -151,7 +158,7 @@ export function ManagementView({ from, to, project }: { from?: string; to?: stri
             const b = twin(p?.lists, 'id', l.id);
             return (
               <tr key={l.id}>
-                <td className="px-4 py-2"><span className="font-medium text-ink">{l.name}</span><span className="ml-2 text-xs text-muted">{l.kind === 'CP' ? 'CP list' : l.kind}</span></td>
+                <td className="px-4 py-2"><span className="font-medium text-ink">{l.name}</span><span className="ml-2 text-xs text-muted max-sm:ml-0 max-sm:block">{l.kind === 'CP' ? 'CP list' : l.kind}</span></td>
                 <Cell now={l.handed_out} before={b?.handed_out} />
                 <Cell now={l.unique_contacts} before={b?.unique_contacts} />
                 <td className="px-3 py-2 text-right font-medium tabular-nums text-ink">{l.interested}</td>

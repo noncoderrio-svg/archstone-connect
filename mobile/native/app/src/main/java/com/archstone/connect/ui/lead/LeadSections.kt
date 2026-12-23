@@ -7,6 +7,7 @@ import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -58,7 +59,7 @@ import com.archstone.connect.ui.theme.Crm
 fun AiCard(session: Session, summary: String?, busy: Boolean, onSummarize: () -> Unit, onAsk: (() -> Unit)?) {
     val c = Crm.colors
     val enabled = session.aiEnabled && session.can("ai.use")
-    SectionCard("AI assistant", icon = Icons.Outlined.AutoAwesome, iconTone = Tone.Violet, hint = "A short summary from this lead's own history", tone = Tone.Violet) {
+    SectionCard("AI assistant", icon = Icons.Outlined.AutoAwesome, iconTone = Tone.Slate, hint = "A short summary from this lead's own history") {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             when {
                 busy -> InlineLoader("Reading this lead's history")
@@ -67,8 +68,8 @@ fun AiCard(session: Session, summary: String?, busy: Boolean, onSummarize: () ->
                 else -> Text("AI is off until a Claude or Gemini key is added in Settings, Integrations.", style = CrmText.hint, color = c.muted)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CrmButton("Summarise", onSummarize, Modifier.weight(1f), ButtonVariant.Soft, ButtonSize.Sm, icon = Icons.Outlined.AutoAwesome, enabled = enabled && !busy)
-                if (onAsk != null) CrmButton("What should I say?", onAsk, Modifier.weight(1.3f), ButtonVariant.Secondary, ButtonSize.Sm, enabled = session.aiEnabled)
+                CrmButton("Summarise", onSummarize, Modifier.weight(1f).heightIn(min = 48.dp), ButtonVariant.Soft, ButtonSize.Sm, icon = Icons.Outlined.AutoAwesome, enabled = enabled && !busy)
+                if (onAsk != null) CrmButton("What should I say?", onAsk, Modifier.weight(1.3f).heightIn(min = 48.dp), ButtonVariant.Secondary, ButtonSize.Sm, enabled = session.aiEnabled)
             }
         }
     }
@@ -80,7 +81,7 @@ fun RequirementCard(d: LeadDetail, x: LeadExtras, canEdit: Boolean, canAssign: B
     val l = d.lead
     val c = Crm.colors
     val buyer = profileFields(l.profile)
-    SectionCard("Requirement", icon = Icons.Outlined.Groups, tone = Tone.Brand, action = if (canEdit) "Edit" else null, onAction = if (canEdit) onEdit else null) {
+    SectionCard("Requirement", icon = Icons.Outlined.Groups, iconTone = Tone.Slate, action = if (canEdit) "Edit" else null, onAction = if (canEdit) onEdit else null) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 12.dp)) {
             InfoRow("Project", d.project?.name ?: "—")
             InfoRow("Configuration", l.configuration?.takeIf { it.isNotBlank() } ?: "—")
@@ -113,7 +114,7 @@ fun RequirementCard(d: LeadDetail, x: LeadExtras, canEdit: Boolean, canAssign: B
 @Composable
 fun VisitsCard(leadName: String, visits: List<VisitRow>, onCalendar: (String) -> Unit) {
     val c = Crm.colors
-    SectionCard("Site visits", icon = Icons.Outlined.EventAvailable, iconTone = Tone.Violet, count = visits.size, tone = Tone.Violet) {
+    SectionCard("Site visits", icon = Icons.Outlined.EventAvailable, iconTone = Tone.Slate, count = visits.size) {
         visits.forEachIndexed { i, v ->
             if (i > 0) Hairline()
             Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp)) {
@@ -136,7 +137,7 @@ fun VisitsCard(leadName: String, visits: List<VisitRow>, onCalendar: (String) ->
 /** Web "Requests": booking and discount approvals for this lead. */
 @Composable
 fun RequestsCard(approvals: List<LeadApproval>) {
-    SectionCard("Requests", icon = Icons.Outlined.CurrencyRupee, iconTone = Tone.Gold, count = approvals.size, tone = Tone.Gold) {
+    SectionCard("Requests", icon = Icons.Outlined.CurrencyRupee, iconTone = Tone.Slate, count = approvals.size) {
         approvals.forEachIndexed { i, a ->
             if (i > 0) Hairline()
             ListRow(LeadRules.approvalLine(a), subtitle = CrmTime.friendly(a.createdAt).ifBlank { null }, trailing = { Pill(a.status, LeadRules.approvalTone(a.status)) })
@@ -147,7 +148,7 @@ fun RequestsCard(approvals: List<LeadApproval>) {
 /** Web "Matching homes": up to 6 available homes that fit this requirement. */
 @Composable
 fun MatchingHomesCard(m: MatchesResponse, onOpenProject: ((Long) -> Unit)?) {
-    SectionCard("Matching homes", icon = Icons.Outlined.Place, iconTone = Tone.Ok, hint = LeadRules.matchesHint(m.total), tone = Tone.Ok) {
+    SectionCard("Matching homes", icon = Icons.Outlined.Place, iconTone = Tone.Slate, hint = LeadRules.matchesHint(m.total)) {
         m.homes.forEachIndexed { i, h ->
             if (i > 0) Hairline()
             ListRow(
@@ -184,7 +185,7 @@ fun DocumentsCard(
     val numbers = LeadRules.showKycNumbers(s)
     if (!files && !numbers) return
     SectionCard(
-        if (files) "KYC and documents" else "KYC numbers", icon = Icons.Outlined.FolderOpen, iconTone = Tone.Gold, tone = Tone.Gold,
+        if (files) "KYC and documents" else "KYC numbers", icon = Icons.Outlined.FolderOpen, iconTone = Tone.Slate,
         hint = if (files) "Stored encrypted. PDF, JPG or PNG, up to 10 MB." else null,
     ) {
         if (numbers) Column(Modifier.padding(start = 16.dp, end = 8.dp, bottom = 10.dp)) {
@@ -206,7 +207,7 @@ fun DocumentsCard(
                         kyc.aadhaarAlsoOn.forEach { id -> GhostButton("Lead $id", { onOpenLead(id) }, color = c.warnInk) }
                     }
                 }
-                CrmButton("Add or change", onEditKyc, variant = ButtonVariant.Secondary, size = ButtonSize.Sm)
+                CrmButton("Add or change", onEditKyc, variant = ButtonVariant.Secondary, size = ButtonSize.Md)
             }
         }
         if (files) {
@@ -244,8 +245,8 @@ private fun DocumentRow(
         if (!canOpen) Text("You do not have permission to open KYC documents.", style = CrmText.caption, color = c.muted, modifier = Modifier.padding(start = 16.dp))
         FlowRow(Modifier.padding(start = 12.dp, end = 12.dp, bottom = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             if (LeadRules.canReviewDocument(s, d)) {
-                CrmButton("Verify", { onReview(d, "verified") }, variant = ButtonVariant.Soft, size = ButtonSize.Sm, enabled = !busy)
-                CrmButton("Reject", { onReview(d, "rejected") }, variant = ButtonVariant.Secondary, size = ButtonSize.Sm, enabled = !busy)
+                CrmButton("Verify", { onReview(d, "verified") }, variant = ButtonVariant.Soft, size = ButtonSize.Md, enabled = !busy)
+                CrmButton("Reject", { onReview(d, "rejected") }, variant = ButtonVariant.Secondary, size = ButtonSize.Md, enabled = !busy)
             }
             if (!d.inDrive) GhostButton("Drive", { onDrive(d) }, enabled = !busy, icon = Icons.Outlined.CloudUpload)
             if (LeadRules.canDeleteDocument(s)) GhostButton("Delete file", { onDelete(d) }, enabled = !busy, color = c.dangerInk, icon = Icons.Outlined.Delete)
@@ -257,7 +258,7 @@ private fun DocumentRow(
 @Composable
 fun PartnerCard(s: Session, partnerId: Long?, partnerName: String?, partners: List<PartnerRow>?, busy: Boolean, onPick: (Long?) -> Unit) {
     if (!LeadRules.showPartner(s, partnerName)) return
-    SectionCard("Channel partner", icon = Icons.Outlined.Handshake, iconTone = Tone.Violet, tone = Tone.Violet) {
+    SectionCard("Channel partner", icon = Icons.Outlined.Handshake, iconTone = Tone.Slate) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp)) {
             if (LeadRules.canChangePartner(s, partnerId) && !busy) {
                 val current = partners?.firstOrNull { it.id == partnerId } ?: partnerId?.let { PartnerRow(it, partnerName ?: "Partner $it") }
@@ -273,13 +274,13 @@ fun PartnerCard(s: Session, partnerId: Long?, partnerName: String?, partners: Li
 @Composable
 fun ConsentCard(readOnly: Boolean, dnc: Boolean, masked: Boolean, more: LeadMore, busy: Boolean, onDnc: () -> Unit, onSaveContact: () -> Unit, onGoogle: () -> Unit) {
     val c = Crm.colors
-    SectionCard("Consent", icon = Icons.Outlined.Shield, iconTone = Tone.Ok, tone = Tone.Ok) {
+    SectionCard("Consent", icon = Icons.Outlined.Shield, iconTone = Tone.Slate) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(LeadRules.consentLine(more), style = CrmText.body, color = if (more.waOptIn) c.ink else c.muted)
             if (!readOnly) {
-                CrmButton(if (dnc) "Remove do not contact" else "Mark do not contact", onDnc, size = ButtonSize.Sm, enabled = !busy)
+                CrmButton(if (dnc) "Remove do not contact" else "Mark do not contact", onDnc, size = ButtonSize.Md, enabled = !busy)
                 if (!masked) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CrmButton("Save contact", onSaveContact, size = ButtonSize.Sm, icon = Icons.Outlined.ContactPhone)
+                    CrmButton("Save contact", onSaveContact, size = ButtonSize.Md, icon = Icons.Outlined.ContactPhone)
                     GhostButton("To Google", onGoogle, enabled = !busy)
                 }
             }

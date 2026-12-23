@@ -1,21 +1,21 @@
 import { AlarmClock, ArrowRight, CalendarCheck, ChartColumn, Clock, Flame, Handshake, IndianRupee, ListChecks, MessageCircle, Phone, PhoneCall, Plus, Sparkles, Trophy, Users, Wallet, Zap } from 'lucide-react';
-import { Fragment, useState, type ReactNode } from 'react';
+import { Fragment, useState, type CSSProperties, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { DISPOSITIONS, ROLE_LABELS, isLeadRole, isManager } from '../../../shared/domain.ts';
-import { AreaChart, BarList, Donut, Funnel } from '../components/Charts.tsx';
+import { AreaChart, BarList, Donut, Funnel, lakhs } from '../components/Charts.tsx';
 import { NightSkyline } from '../components/NightSkyline.tsx';
 import { DatePill, FilterBar, FilterPill, dateBounds, useFilters } from '../components/Filters.tsx';
 import { Page, useCanOpen } from '../components/Layout.tsx';
 import { openAssistant } from '../components/Assistant.tsx';
 import { EraseBooking, EraseButton } from '../components/Erase.tsx';
 import {
-  Avatar, Badge, Button, Card, CardHeader, CountUp, Empty, ErrorNote, IconChip, Input, LinkButton, Menu, Modal, Progress, Ring, Skeleton, Spinner, Stat,
-  StatusDot, SuccessTick, Tabs, TempBadge, cx, toneClass, useCardLink, useDeferredDone, useRowAction, type Accent,
+  Avatar, Badge, Button, Card, CardHeader, CountUp, Empty, ErrorNote, IconChip, Input, LinkButton, Menu, Modal, Progress, Ring, Skeleton, Stat,
+  StatusDot, SuccessTick, Tabs, TempBadge, cx, toneClass, useCardLink, useDeferredDone, useRowAction,
 } from '../components/ui.tsx';
 import { AddLeadModal } from './Leads.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
-import { ago, delta, dueLabel, lakhs, localToUtc, pct, timeOnly, timeUntil, visitLate, visitToConfirm } from '../lib/format.ts';
+import { ago, delta, dueLabel, localToUtc, pct, timeOnly, timeUntil, visitLate, visitToConfirm } from '../lib/format.ts';
 
 const STATS: Record<string, (s: any) => { label: string; value: any; hint?: string; alert?: boolean }[]> = {
   telecaller: (s) => [
@@ -48,55 +48,26 @@ const STATS: Record<string, (s: any) => { label: string; value: any; hint?: stri
   ],
 };
 
-// ---------- Layout: twelve columns, cards keep their order ----------
-type Span = 4 | 6 | 8 | 12;
-const SPAN: Record<number, string> = { 4: 'lg:col-span-4', 6: 'lg:col-span-6', 8: 'lg:col-span-8', 12: 'lg:col-span-12' };
-
-/** Widens the last card of each row so no row is left with a gap. Cards never change order. */
-function fitSpans(base: Span[]): number[] {
-  const out: number[] = [...base];
-  let row = 0;
-  for (let i = 0; i < out.length; i++) {
-    if (row + out[i] > 12) { out[i - 1] += 12 - row; row = 0; }
-    row = (row + out[i]) % 12;
-  }
-  if (row > 0) out[out.length - 1] += 12 - row;
-  return out;
-}
-
-/** The icon and colour of each headline number, so every tile reads at a glance. */
-const KPI_LOOK: Record<string, { icon: ReactNode; tone: Accent }> = {
-  'Awaiting first call': { icon: <Phone size={16} />, tone: 'warn' },
-  'Awaiting first response': { icon: <Phone size={16} />, tone: 'warn' },
-  'Calls today': { icon: <PhoneCall size={16} />, tone: 'info' },
-  'Unread WhatsApp': { icon: <MessageCircle size={16} />, tone: 'ok' },
-  'Overdue follow-ups': { icon: <AlarmClock size={16} />, tone: 'danger' },
-  'My leads': { icon: <Users size={16} />, tone: 'brand' },
-  'Project leads': { icon: <Users size={16} />, tone: 'brand' },
-  Buyers: { icon: <Users size={16} />, tone: 'brand' },
-  'New leads today': { icon: <Users size={16} />, tone: 'brand' },
-  'Hot leads': { icon: <Flame size={16} />, tone: 'gold' },
-  'Booked this month': { icon: <CalendarCheck size={16} />, tone: 'ok' },
-  'Revenue this month': { icon: <IndianRupee size={16} />, tone: 'gold' },
-  'Approvals waiting': { icon: <ListChecks size={16} />, tone: 'violet' },
-  'Overdue payments': { icon: <Wallet size={16} />, tone: 'danger' },
-  'Due in 7 days': { icon: <Clock size={16} />, tone: 'warn' },
+/** The icon of each headline number. Colour is kept for numbers that need attention. */
+const KPI_ICON: Record<string, ReactNode> = {
+  'Awaiting first call': <Phone size={16} />, 'Awaiting first response': <Phone size={16} />, 'Calls today': <PhoneCall size={16} />,
+  'Unread WhatsApp': <MessageCircle size={16} />, 'Overdue follow-ups': <AlarmClock size={16} />, 'My leads': <Users size={16} />,
+  'Project leads': <Users size={16} />, Buyers: <Users size={16} />, 'New leads today': <Users size={16} />, 'Hot leads': <Flame size={16} />,
+  'Booked this month': <CalendarCheck size={16} />, 'Revenue this month': <IndianRupee size={16} />, 'Approvals waiting': <ListChecks size={16} />,
+  'Overdue payments': <Wallet size={16} />, 'Due in 7 days': <Clock size={16} />,
 };
-/** A small picture for each "needs you now" tile. */
+/** A small picture for each "needs you now" row. */
 const ATTENTION_ICON: Record<string, ReactNode> = {
   'Overdue follow-ups': <AlarmClock size={16} />, 'Due today': <ListChecks size={16} />, 'Awaiting first call': <Phone size={16} />,
   'Awaiting first response': <Phone size={16} />, 'Unread WhatsApp': <MessageCircle size={16} />, 'Unassigned leads': <Users size={16} />,
   'Visits to confirm today': <CalendarCheck size={16} />, 'Visits running late': <Clock size={16} />, 'Approvals waiting': <ListChecks size={16} />,
   'Ad approvals': <Sparkles size={16} />, 'Team missed follow-ups': <AlarmClock size={16} />,
 };
-const CHANNEL_TONES: Accent[] = ['brand', 'info', 'violet', 'gold', 'ok', 'warn'];
-const RANK_TONES: Accent[] = ['gold', 'muted', 'warn'];
-
 const goalValue = (g: any, v: number) => (g.unit === 'lakhs' ? lakhs(v) : v);
 const ROW_BASE = 'flex min-w-0 items-center gap-3 rounded-xl px-2 py-2';
 const ROW_LINK = 'tile-row hover:bg-surface-2';
 const ROW = `${ROW_BASE} ${ROW_LINK}`;
-const CELL = 'num tile-row inline-flex min-h-9 min-w-9 items-center justify-end rounded-lg px-1.5 hover:bg-surface-2 hover:text-brand-ink max-sm:min-h-10';
+const CELL = 'num tile-row inline-flex min-h-9 min-w-9 items-center justify-end rounded-lg px-1.5 hover:bg-surface-2 hover:text-brand-ink max-sm:min-h-11 max-sm:min-w-11';
 
 /** A list row that opens `to` when tapped anywhere. Buttons and links inside it keep their own action. Plain when `to` is empty. */
 function RowLink({ to, label, className, children }: { to?: string; label: string; className?: string; children: ReactNode }) {
@@ -109,66 +80,88 @@ function Go({ to, className, linkClass, children, label }: { to?: string; classN
   return to ? <Link to={to} aria-label={label} className={cx(className, linkClass)}>{children}</Link> : <span className={className}>{children}</span>;
 }
 
-/** The animated night city behind the greeting: windows light up, the crane swings, the sun glows. */
-const Skyline = () => <NightSkyline className="banner-skyline" />;
+/** The banner is dark in light mode too, so the parts inside it use dark neutral tokens. The brand still follows the colour theme. */
+const HERO_STYLE = {
+  '--surface': 'rgb(255 255 255 / 9%)', '--surface-2': 'rgb(255 255 255 / 15%)', '--surface-3': 'rgb(255 255 255 / 20%)', '--line': 'rgb(255 255 255 / 18%)', '--ink': '#fff', '--body': '#e6e8ec', '--muted': '#c3c8d0',
+  background: 'radial-gradient(44rem 22rem at 88% 115%, color-mix(in srgb, var(--banner-from) 78%, transparent), transparent 72%), linear-gradient(105deg, #15171c 20%, color-mix(in srgb, var(--banner-to) 62%, #15171c))',
+} as CSSProperties;
 
-/** The greeting banner: the date, the day's key numbers, the month's score and the quick actions this person can take. */
-function Hero({ greeting, name, role, numbers, score, scoreTo, waiting, onAddLead }: {
-  greeting: string; name: string; role: string; numbers: { label: string; value: number; to?: string }[];
-  score: number | null; scoreTo?: string; waiting: number; onAddLead?: () => void;
+interface HeroAction { label: string; icon: ReactNode; to?: string; onClick?: () => void }
+
+/** The top of the page: what is going on, in one line, and the one thing to do next. The rest of the actions sit beside it or under More. */
+function Hero({ greeting, name, role, headline, numbers, ring, actions, busy }: {
+  greeting: string; name: string; role: string; headline?: string; numbers: { label: string; value: number; to?: string }[];
+  ring?: { value: number; label: string; to?: string }; actions: HeroAction[]; busy?: boolean;
 }) {
-  const { can, on } = useAuth();
   const canOpen = useCanOpen();
   const date = new Date().toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata', weekday: 'long', day: 'numeric', month: 'long' });
-  const action = 'btn inline-flex h-10 items-center gap-1.5 rounded-xl bg-white/15 px-3.5 text-sm font-medium whitespace-nowrap text-white ring-1 ring-white/25 hover:bg-white/25 max-sm:h-11';
-  const main = 'btn inline-flex h-10 items-center gap-1.5 rounded-xl bg-white px-3.5 text-sm font-semibold whitespace-nowrap text-slate-900 shadow-[0_8px_20px_-10px_rgb(0_0_0/0.6)] hover:bg-white/90 max-sm:h-11';
-  const works = isLeadRole(role);
+  const quiet = 'btn inline-flex h-11 items-center gap-1.5 rounded-[22px] border border-line bg-surface px-3.5 text-sm font-medium whitespace-nowrap text-ink hover:bg-surface-2 max-sm:px-2.5 max-sm:text-[13px]';
+  const [first, ...others] = actions;
+  // Up to three quiet actions fit beside the main one. With more than that, two stay and the rest move under More.
+  const beside = others.length <= 3 ? others : others.slice(0, 2);
+  const rest = others.slice(beside.length);
+  const button = (a: HeroAction, cls: string, icon?: ReactNode) => (a.to
+    ? <Link key={a.label} to={a.to} className={cls}>{icon}{a.label}</Link>
+    : <button key={a.label} type="button" className={cls} onClick={a.onClick}>{icon}{a.label}</button>);
   return (
-    <section className="banner mb-4 rounded-3xl px-5 py-5 shadow-[0_18px_40px_-22px_rgb(0_0_0/0.6)] sm:px-7 sm:py-6">
-      <Skyline />
-      <div className="flex items-start justify-between gap-4">
-        <div className="min-w-0">
-          <p className="text-[13px] font-medium text-white/80">
-            {canOpen('/calendar') ? <Link to="/calendar" className="rounded underline-offset-2 hover:text-white hover:underline" title="Open the calendar">{date}</Link> : date} · {ROLE_LABELS[role as keyof typeof ROLE_LABELS]}
-          </p>
-          <h1 className="page-title mt-0.5 text-[28px] leading-tight font-bold text-white sm:text-[34px]">{greeting}, {name}</h1>
+    <section style={HERO_STYLE} aria-busy={busy || undefined} className={cx('banner mb-4 rounded-3xl px-5 py-5 shadow-[0_18px_40px_-26px_rgb(0_0_0/0.7)] sm:px-7 sm:py-6', busy && 'min-h-[15.5rem]')}>
+      {/* The skyline has its own space on wide screens. On smaller ones there is no room beside the text, so it stays away. */}
+      <NightSkyline className="banner-skyline !w-[38%] max-xl:hidden" />
+      <div className="xl:max-w-[58%]">
+        <div className="flex items-center justify-between gap-4 max-sm:gap-2">
+          <div className="min-w-0">
+            <h1 className="text-[15px] font-semibold text-white">{greeting}, {name}</h1>
+            <p className="text-[13px] text-muted">
+              {canOpen('/calendar') ? <Link to="/calendar" className="-my-1.5 inline-block rounded py-1.5 underline-offset-2 max-sm:-my-3 max-sm:py-3 hover:text-white hover:underline" title="Open the calendar">{date}</Link> : date} · {ROLE_LABELS[role as keyof typeof ROLE_LABELS]}
+            </p>
+            {headline
+              ? <p className="page-title mt-2.5 text-[22px] leading-[1.15] font-bold text-balance text-white sm:text-[32px]">
+                  {/* "follow-ups" must not be cut in two at its hyphen. */}
+                  {headline.split(' ').map((w, i) => <Fragment key={i}>{i > 0 && ' '}{w.includes('-') ? <span className="whitespace-nowrap">{w}</span> : w}</Fragment>)}
+                </p>
+              : <span className="mt-3 block h-8 w-72 max-w-full rounded-lg bg-white/10" role="status" aria-label="Loading" />}
+          </div>
+          {ring && (
+            <Go to={ring.to} label={`${ring.label}: ${ring.value}%. Open performance.`} className="flex shrink-0 flex-col items-center gap-1 rounded-2xl p-1 text-white" linkClass="tile-row hover:bg-white/10">
+              <Ring value={ring.value} size={76} label={ring.label} />
+              <span className="text-xs font-medium text-body">{ring.label}</span>
+            </Go>
+          )}
         </div>
-        {score != null && (
-          <Go to={scoreTo} label={`Target met this month: ${score}%. Open performance.`} className="flex shrink-0 flex-col items-center gap-1 rounded-2xl p-1 text-white" linkClass="tile-row hover:bg-white/10">
-            <Ring value={score} size={72} label="Target met this month" />
-            <span className="text-[11px] font-medium text-white/80">Target met</span>
-          </Go>
+        {!!numbers.length && (
+          <ul className="-mx-2 mt-2 flex flex-wrap gap-x-2">
+            {numbers.map((n) => (
+              <li key={n.label}>
+                <Go to={n.to} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg px-2 text-[13px] text-body max-sm:min-h-11" linkClass="tile-row hover:bg-white/10">
+                  <span className="num text-[17px] font-bold text-white"><CountUp value={n.value} /></span>{n.value === 1 ? n.label.toLowerCase().replace(/^(calls|site visits|new leads)\b/, (w) => w.slice(0, -1)) : n.label.toLowerCase()}
+                </Go>
+              </li>
+            ))}
+          </ul>
         )}
-      </div>
-      {!!numbers.length && (
-        <ul className="-mx-2 mt-3 flex flex-wrap gap-x-3 gap-y-1">
-          {numbers.map((n) => (
-            <li key={n.label}>
-              <Go to={n.to} className="block rounded-xl px-2 py-1" linkClass="tile-row hover:bg-white/12">
-                <span className="block text-[12px] text-white/75">{n.label}</span>
-                <span className="num block text-2xl font-semibold text-white"><CountUp value={n.value} /></span>
-              </Go>
-            </li>
-          ))}
-        </ul>
-      )}
-      <div className="mt-4 flex flex-wrap gap-2 lg:max-w-[64%]">
-        {works && canOpen('/dial') && <Link to="/dial?start=1" className={main}><Phone size={15} />Start calling{waiting > 0 ? ` · ${waiting} waiting` : ''}</Link>}
-        {onAddLead && <button type="button" className={action} onClick={onAddLead}><Plus size={15} />Add lead</button>}
-        {works && <Link to="/followups" className={action}><AlarmClock size={15} />Follow-ups</Link>}
-        {canOpen('/payments') && <Link to="/payments" className={action}><Wallet size={15} />Payment follow-up</Link>}
-        {canOpen('/partners') && <Link to="/partners" className={action}><Handshake size={15} />Partners</Link>}
-        {on('ai') && can('ai.use') && <button type="button" className={action} onClick={() => openAssistant('Give me a plan for today based on my priorities.')}><Sparkles size={15} />Plan my day</button>}
+        <div className="mt-4 flex min-h-12 flex-wrap items-center gap-2 max-sm:gap-1.5">
+          {first && button(first, 'btn btn-primary brand-grad inline-flex h-12 items-center justify-center gap-2 rounded-[22px] px-5 text-[15px] font-semibold whitespace-nowrap text-white dark:text-slate-950 max-sm:w-full', first.icon)}
+          {beside.map((a) => button(a, quiet))}
+          {!!rest.length && <Menu label="More actions" className="h-11 max-sm:px-2.5 max-sm:text-[13px]" items={rest}>More</Menu>}
+        </div>
       </div>
     </section>
   );
 }
 
+/** A short "all clear" line. An empty list should not take more room than a full one. */
+const Quiet = ({ title, children }: { title: string; children?: ReactNode }) => (
+  <div className="flex items-center gap-3 px-4 pt-1 pb-4">
+    <SuccessTick size={30} />
+    <p className="min-w-0 text-[13px] text-muted"><span className="block text-sm font-medium text-ink">{title}</span>{children}</p>
+  </div>
+);
+
 /** This month's goals for the person's own role, and how much of the target is met. */
 function Targets({ p, to, className }: { p: any; to?: string; className?: string }) {
   return (
-    <Card tone="gold" className={className}>
-      <CardHeader tone="gold" title="This month" icon={<Trophy size={16} />} more={to ? { to, label: 'Performance' } : undefined} />
+    <Card className={className}>
+      <CardHeader tone="muted" title="This month" icon={<Trophy size={16} />} more={to ? { to, label: 'Performance' } : undefined} />
       <div className="flex items-start gap-4 px-4">
         {p.score != null && (
           <Go to={to} label={`Target met ${p.score}%. Open performance.`} className="flex shrink-0 flex-col items-center gap-1 rounded-2xl p-1 text-ink" linkClass="tile-row hover:bg-surface-2">
@@ -178,7 +171,7 @@ function Targets({ p, to, className }: { p: any; to?: string; className?: string
         )}
         <div className="min-w-0 flex-1 space-y-1">
           {p.goals.map((g: any) => (
-            <Go key={g.key} to={to} className="block rounded-xl px-2 py-1.5 text-[13px]" linkClass="tile-row hover:bg-surface-2">
+            <Go key={g.key} to={to} className="block rounded-xl px-2 py-1.5 text-[13px] max-sm:py-3" linkClass="tile-row hover:bg-surface-2">
               <span className="flex justify-between gap-2"><span className="truncate">{g.label}</span><span className="num shrink-0 font-medium text-ink">{goalValue(g, g.actual)}{g.target ? ` / ${goalValue(g, g.target)}` : ''}</span></span>
               {g.target > 0 && <span className="mt-1.5 block"><Progress value={g.progress} size="sm" tone={g.progress >= 100 ? 'ok' : 'brand'} label={`${g.label}: ${Math.round(g.progress)}% of target`} /></span>}
             </Go>
@@ -207,12 +200,14 @@ function MyFollowUps({ tasks, reload, className }: { tasks: any[]; reload: () =>
   const [custom, setCustom] = useState<any>(null);
   const [when, setWhen] = useState('');
   const snooze = async (id: number, body: object) => { if (await run(id, () => api.post(`/tasks/${id}/snooze`, body), 'Follow-up moved')) void reload(); };
-  const shown = tasks.filter((t) => !done.gone.has(t.id));
+  // Earliest due first, whichever of the two date formats the time was saved in.
+  const at = (t: any) => new Date(t.due_at.includes('T') ? t.due_at : `${t.due_at.replace(' ', 'T')}Z`).getTime();
+  const shown = tasks.filter((t) => !done.gone.has(t.id)).sort((a, b) => at(a) - at(b));
   const whenOk = Boolean(when) && new Date(when).getTime() > Date.now();
   return (
-    <Card tone="brand" className={className}>
-      <CardHeader title="My follow-ups" icon={<ListChecks size={16} />} count={shown.length || undefined} more={{ to: '/followups', label: 'View all' }} />
-      {!shown.length && <Empty title="Nothing due" art="done">You have no open follow-ups.</Empty>}
+    <Card className={className}>
+      <CardHeader tone="muted" title="My follow-ups" icon={<ListChecks size={16} />} count={shown.length || undefined} more={{ to: '/followups', label: 'View all' }} />
+      {!shown.length && <Quiet title="Nothing due">You have no open follow-ups.</Quiet>}
       <ul className="divide-y divide-line">
         {shown.map((t) => {
           const due = dueLabel(t.due_at);
@@ -221,12 +216,14 @@ function MyFollowUps({ tasks, reload, className }: { tasks: any[]; reload: () =>
               <Link to={`/leads/${t.lead_id}`} className={cx(ROW, 'flex-1')}>
                 <Clock size={16} className={cx('shrink-0', due.tone === 'danger' ? 'text-danger' : due.tone === 'warn' ? 'text-warn' : 'text-muted')} />
                 <span className="min-w-0 flex-1">
-                  <span className="line-clamp-2 font-medium text-ink">{t.type}: {t.lead_name}</span>
-                  <span className={cx('block text-[13px]', due.tone === 'danger' ? 'font-medium text-danger-ink' : due.tone === 'warn' ? 'font-medium text-warn-ink' : 'text-muted')}>{due.text}</span>
+                  <span className="line-clamp-2 font-semibold text-ink">{t.lead_name}</span>
+                  <span className="block text-[13px] text-body sm:truncate"><span className={due.tone === 'danger' ? 'font-semibold text-danger-ink' : due.tone === 'warn' ? 'font-semibold text-warn-ink' : 'text-muted'}>{due.text}</span> · {t.type}
+                    {t.notes && <span className="text-muted max-sm:line-clamp-1"><span className="max-sm:hidden"> · </span>{t.notes}</span>}
+                  </span>
                 </span>
               </Link>
-              <span className="flex shrink-0 items-center gap-1 pr-2 max-sm:pl-2">
-                <Link to={`/inbox/${t.lead_id}`} aria-label={`WhatsApp chat with ${t.lead_name}`} title="Open WhatsApp chat" className="tile-row grid size-10 place-items-center rounded-xl text-wa hover:bg-wa-soft"><MessageCircle size={17} /></Link>
+              <span className="flex shrink-0 items-center gap-1 pr-2 max-sm:w-full max-sm:pl-7">
+                <Link to={`/inbox/${t.lead_id}`} aria-label={`WhatsApp chat with ${t.lead_name}`} title="Open WhatsApp chat" className="tile-row grid size-10 place-items-center rounded-xl text-wa hover:bg-wa-soft max-sm:size-11 dark:text-ok"><MessageCircle size={17} /></Link>
                 <Menu label={`Snooze the follow-up for ${t.lead_name}`} icon={<AlarmClock size={17} />} items={[
                   { label: '30 minutes', onClick: () => void snooze(t.id, { minutes: 30 }) },
                   { label: '1 hour', onClick: () => void snooze(t.id, { minutes: 60 }) },
@@ -234,7 +231,7 @@ function MyFollowUps({ tasks, reload, className }: { tasks: any[]; reload: () =>
                   { label: 'Tomorrow 10 am', onClick: () => void snooze(t.id, { due_at: tomorrowMorning() }) },
                   { label: 'Choose date and time', onClick: () => { setWhen(''); setCustom(t); } },
                 ]} />
-                <Button size="sm" busy={busyId === t.id} onClick={() => done.start([t.id])}>Done</Button>
+                <Button size="sm" className="max-sm:ml-auto max-sm:px-5" busy={busyId === t.id} onClick={() => done.start([t.id])}>Done</Button>
               </span>
             </RowLink>
           );
@@ -257,9 +254,9 @@ function MyFollowUps({ tasks, reload, className }: { tasks: any[]; reload: () =>
 function LatestBookings({ rows, onChange, canBook, className }: { rows: any[]; onChange: () => void; canBook: boolean; className?: string }) {
   const [erasing, setErasing] = useState<number | null>(null);
   return (
-    <Card tone="ok" className={className}>
-      <CardHeader tone="ok" title="Latest bookings" icon={<IndianRupee size={16} />} more={canBook ? { to: '/bookings', label: 'All bookings' } : undefined} />
-      {!rows.length ? <Empty title="No bookings yet" art="money" /> : (
+    <Card className={className}>
+      <CardHeader tone="muted" title="Latest bookings" icon={<IndianRupee size={16} />} more={canBook ? { to: '/bookings', label: 'All bookings' } : undefined} />
+      {!rows.length ? <p className="px-4 pb-4 text-[13px] text-muted">No bookings yet. New ones show here.</p> : (
         <ul className="divide-y divide-line">
           {rows.map((b) => (
             <RowLink key={b.id} to={`/leads/${b.lead_id}`} label={`Open booking of ${b.lead_name}`} className="flex flex-wrap items-center gap-2 px-2 py-1 pr-6 text-sm">
@@ -284,14 +281,14 @@ function LatestBookings({ rows, onChange, canBook, className }: { rows: any[]; o
 /** Admins and Site Heads: this month's best telecallers. Leads they own and leads they passed on both count. */
 function TopTelecallers({ rows, canPerf, className }: { rows: any[]; canPerf: boolean; className?: string }) {
   return (
-    <Card tone="gold" className={className}>
-      <CardHeader tone="gold" title="Top telecallers" icon={<Trophy size={16} />} hint="This month, by bookings, then site visits, qualified leads and calls" />
-      {!rows.length ? <Empty title="No telecaller results yet this month" art="people" /> : (
+    <Card className={className}>
+      <CardHeader tone="muted" title="Top telecallers" icon={<Trophy size={16} />} hint="This month, by bookings, then site visits, qualified leads and calls" />
+      {!rows.length ? <p className="px-4 pb-4 text-[13px] text-muted">No telecaller results yet this month.</p> : (
         <ol className="divide-y divide-line">
           {rows.map((t, i) => (
             <RowLink key={t.id} to={canPerf ? `/performance?owner=${t.id}` : undefined} label={`Open performance of ${t.name}`} className="flex items-center gap-2 px-2 py-1 pr-6 text-sm">
               <Go to={canPerf ? `/performance?owner=${t.id}` : undefined} className={cx(ROW_BASE, 'flex-1')} linkClass={ROW_LINK}>
-                <span className={cx('grid size-7 shrink-0 place-items-center rounded-full bg-[var(--t-soft)] text-xs font-bold text-[var(--t-ink)] ring-1 ring-[color-mix(in_srgb,var(--t)_35%,transparent)]', toneClass(i < 3 ? RANK_TONES[i] : 'brand'))}>{i + 1}</span>
+                <span className={cx('grid size-7 shrink-0 place-items-center rounded-full bg-[var(--t-soft)] text-xs font-bold text-[var(--t-ink)]', toneClass(i === 0 ? 'gold' : 'muted'))}>{i + 1}</span>
                 <span className="min-w-0 flex-1 truncate font-medium text-ink">{t.name}</span>
               </Go>
               <span className="num flex shrink-0 gap-3 pr-2 text-xs text-muted">
@@ -316,34 +313,43 @@ function LeadSources({ channels, sources, leadsTo, className }: { channels: any[
   const tabs = [...(channels.length ? [{ value: 'channels' as const, label: 'Channels' }] : []), ...(sources.length ? [{ value: 'sources' as const, label: 'Sources' }] : [])];
   const [picked, setPicked] = useState<'channels' | 'sources'>('channels');
   const tab = tabs.some((t) => t.value === picked) ? picked : tabs[0]?.value ?? 'sources';
+  const top = Math.max(...channels.map((c: any) => c.value), 0);
   const sourceLink = (source: string) => leadsTo(`source=${encodeURIComponent(source)}`);
   return (
-    <Card tone="violet" className={className}>
-      <CardHeader tone="violet" title="Where leads come from" icon={<Users size={16} />} hint="Tap a source to see its leads" />
+    <Card className={className}>
+      <CardHeader tone="muted" title="Where leads come from" icon={<Users size={16} />} hint="Tap a source to see its leads" />
       {tabs.length > 1 && <div className="mb-3 px-4"><Tabs label="Lead source view" value={tab} onChange={setPicked} tabs={tabs} /></div>}
       {tab === 'channels' && (
-        <div className="grid grid-cols-2 gap-2.5 px-4 pb-4 sm:grid-cols-3">
-          {channels.map((c: any, ci: number) => {
+        <div className="grid grid-cols-2 gap-2 px-4 pb-4 sm:grid-cols-4 lg:grid-cols-2">
+          {channels.map((c: any) => {
             const members = CHANNEL_GROUPS[c.label];
             const source = c.label === 'Sheets' ? 'Sheet Upload' : c.label;
+            const today = c.today > 0 ? `+${c.today} today` : 'None today';
+            const bar = (
+              <span className="bar-track mt-1.5 block h-1 rounded-full bg-line" aria-hidden="true">
+                <span className="bar-in brand-grad block h-full rounded-full" style={{ width: `${top ? (c.value / top) * 100 : 0}%` }} />
+              </span>
+            );
             return (
-              <div key={c.label} className={cx('relative overflow-hidden rounded-2xl border border-t-2 border-line border-t-[var(--t)] bg-[linear-gradient(180deg,var(--t-soft),transparent_70%)] px-3.5 py-3', toneClass(CHANNEL_TONES[ci % CHANNEL_TONES.length]))}>
+              <div key={c.label} className="relative rounded-2xl bg-surface-2 px-3.5 py-3">
                 {members ? (
                   <>
                     <p className="truncate text-[13px] text-muted">{c.label}</p>
-                    <p className="num text-xl font-semibold text-ink">{c.value}</p>
-                    <div className="mt-1 flex items-center justify-between gap-2">
-                      <span className="text-xs text-muted">{c.today} today</span>
-                      <Menu label={`Sources in ${c.label}`} align="left" items={members.map((m) => ({ label: m, to: sourceLink(m) }))}><span className="text-[13px]">Open</span></Menu>
+                    <p className="num text-2xl leading-tight font-bold text-ink">{c.value}</p>
+                    {bar}
+                    <div className="mt-1 flex items-center justify-between gap-1">
+                      <span className="text-xs text-muted">{today}</span>
+                      <span className="-mr-2 [&>button]:h-8 [&>button]:border-0 [&>button]:bg-transparent [&>button]:px-2 [&>button]:max-sm:h-11"><Menu label={`Sources in ${c.label}`} align="left" items={members.map((m) => ({ label: m, to: sourceLink(m) }))}><span className="text-[13px] text-brand-ink">Open</span></Menu></span>
                     </div>
                   </>
                 ) : (
                   <>
                     <Link to={sourceLink(source)} className="tile-row block rounded-lg after:absolute after:inset-0 after:rounded-2xl hover:text-brand-ink">
                       <span className="flex items-center justify-between gap-2"><span className="truncate text-[13px] text-muted">{c.label}</span><ArrowRight size={13} className="tile-go text-muted" aria-hidden="true" /></span>
-                      <span className="num block text-xl font-semibold text-ink">{c.value}</span>
+                      <span className="num block text-2xl leading-tight font-bold text-ink">{c.value}</span>
+                      {bar}
                     </Link>
-                    <Link to={leadsTo(`source=${encodeURIComponent(source)}&date=today`)} className="relative z-[1] mt-1 inline-flex min-h-8 items-center rounded-lg text-xs text-muted underline-offset-2 hover:text-brand-ink hover:underline max-sm:min-h-10">{c.today} today</Link>
+                    <Link to={leadsTo(`source=${encodeURIComponent(source)}&date=today`)} className="relative z-[1] mt-1 inline-flex min-h-8 items-center rounded-lg text-xs text-muted underline-offset-2 hover:text-brand-ink hover:underline max-sm:min-h-11">{today}</Link>
                   </>
                 )}
               </div>
@@ -378,13 +384,24 @@ export default function Dashboard() {
   const { data: bookings } = useApi(canOpen('/bookings') ? '/bookings' : null, ['bookings']);
   const { data: payments } = useApi(user!.role === 'payment_followup' && canOpen('/payments') ? '/payments/dashboard' : null, ['bookings']);
   const { data: marketing } = useApi(canOpen('/marketing') ? '/marketing/team' : null, ['marketing']);
-  if (loading && !data) return <Spinner />;
-  if (error || !data) return <Page><ErrorNote onRetry={() => void reload()}>{error || 'The dashboard could not load.'}</ErrorNote></Page>;
-
   const role = user!.role;
   const hour = Number(new Date().toLocaleString('en-US', { timeZone: 'Asia/Kolkata', hour: 'numeric', hour12: false }));
   const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
   const firstName = user!.name.split(' ')[0];
+  if (loading && !data) {
+    // The greeting is there at once and the rest keeps its shape, so the page never looks empty while it loads.
+    return (
+      <Page>
+        <Hero key="hero" greeting={greeting} name={firstName} role={role} numbers={[]} actions={[]} busy />
+        <Skeleton kind="tiles" rows={4} />
+        <div className="mt-4 grid gap-4 lg:grid-cols-12">
+          {[8, 4].map((n) => <Card key={n} className={cx('p-4', n === 8 ? 'lg:col-span-8' : 'lg:col-span-4')}><Skeleton kind="line" className="mb-4" /><Skeleton kind="list" rows={5} /></Card>)}
+        </div>
+      </Page>
+    );
+  }
+  if (error || !data) return <Page><ErrorNote onRetry={() => void reload()}>{error || 'The dashboard could not load.'}</ErrorNote></Page>;
+
   const worker = !manager && isLeadRole(role);
   const s = data.stats;
   const trend: { leads: number[]; calls: number[]; visits: number[]; bookings: number[] } | undefined = data.trend;
@@ -411,7 +428,7 @@ export default function Dashboard() {
   const perfMine = open(manager && isLeadRole(role) ? `/performance?owner=${user!.id}` : '/performance');
   const payProject = payments?.project_id ? `&project=${payments.project_id}` : '';
   const DEST: Record<string, string | undefined> = {
-    'Overdue follow-ups': open(scoped('/followups', { date: false })),
+    'Overdue follow-ups': open(scoped('/followups?view=overdue', { date: false })),
     'Due today': open('/followups?view=today'),
     'Awaiting first call': waitingTo,
     'Awaiting first response': waitingTo,
@@ -474,12 +491,12 @@ export default function Dashboard() {
   const visits: any[] = data.visitsToday;
   type Tone = 'danger' | 'warn' | 'brand';
   const attention = ([
-    ['Overdue follow-ups', s.overdueTasks, true, 'Past their time. Clear these first.', 'danger'],
+    ['Overdue follow-ups', s.overdueTasks, true, 'Past their time. Clear first.', 'danger'],
     ['Due today', summary?.today ?? 0, true, 'Still to do before the day ends.', 'warn'],
     [role === 'telecaller' ? 'Awaiting first call' : 'Awaiting first response', s.awaitingResponse, role !== 'payment_followup', 'New leads nobody has called yet.', 'brand'],
     ['Unread WhatsApp', s.unread, true, 'Customers waiting for a reply.', 'brand'],
     ['Unassigned leads', s.unassigned, can('lead.reassign'), 'No owner yet. Assign them.', 'warn'],
-    ['Visits to confirm today', visits.filter((v) => visitToConfirm(v.status, v.scheduled_at)).length, on('visits'), 'The customer has not confirmed yet.', 'warn'],
+    ['Visits to confirm today', visits.filter((v) => visitToConfirm(v.status, v.scheduled_at)).length, on('visits'), 'Customer not confirmed yet.', 'warn'],
     ['Visits running late', visits.filter((v) => visitLate(v.status, v.scheduled_at)).length, on('visits'), 'The customer has not arrived.', 'danger'],
     ['Approvals waiting', s.pendingApprovals, can('approval.review') && on('approvals'), on('discounts') ? 'Bookings and discounts waiting for your decision.' : 'Bookings waiting for your decision.', 'warn'],
     ['Ad approvals', marketing?.pending ?? 0, canOpen('/marketing'), 'Ads waiting for your go-ahead.', 'warn'],
@@ -503,16 +520,55 @@ export default function Dashboard() {
   const canPerf = canOpen('/performance');
   const reportsTo = open('/reports');
 
-  const cards: { key: string; span: Span; show: boolean; render: (cls: string) => ReactNode }[] = [
-    { key: 'tasks', span: worker ? 8 : 4, show: true, render: (cls) => <MyFollowUps tasks={data.myTasks} reload={reload} className={cls} /> },
-    { key: 'month', span: 4, show: !!brief?.progress?.goals?.length, render: (cls) => <Targets p={brief.progress} to={perfMine} className={cls} /> },
+  // ---------- The banner: one line on how things stand, then the one thing to do next ----------
+  const works = isLeadRole(role);
+  const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
+  const teamMissed = performance?.totals.missed ?? 0;
+  // Someone who works leads hears about their own work first. An admin hears about the team.
+  const news = (manager && !works
+    ? [
+        teamMissed > 0 && count(teamMissed, 'follow-up missed', 'follow-ups missed'),
+        s.awaitingResponse > 0 && count(s.awaitingResponse, 'lead waiting', 'leads waiting'),
+      ]
+    : role === 'payment_followup'
+      ? [payments?.summary.overdue_lakhs > 0 && `${lakhs(payments.summary.overdue_lakhs)} overdue from buyers`]
+      : [
+          s.awaitingResponse > 0 && count(s.awaitingResponse, 'new lead to call', 'new leads to call'),
+          s.overdueTasks > 0 && count(s.overdueTasks, 'follow-up is late', 'follow-ups are late'),
+          !s.awaitingResponse && !s.overdueTasks && (summary?.today ?? 0) > 0 && `${count(summary.today, 'follow-up', 'follow-ups')} left for today`,
+          !s.awaitingResponse && !s.overdueTasks && !summary?.today && s.unread > 0 && count(s.unread, 'customer is waiting on WhatsApp', 'customers are waiting on WhatsApp'),
+        ]).filter(Boolean) as string[];
+  // Wait for the team numbers, so the sentence does not change a moment after it appears.
+  const headline = showTeamPerformance && perfLoading && !performance ? undefined
+    : news.length ? news.join(', ') : manager && !works ? 'The team is on top of everything' : 'You are all caught up';
+  const onTime = showTeamPerformance ? performance?.totals.on_time_rate : null;
+  const myScore = brief?.progress?.score;
+  const ring = onTime != null ? { value: onTime, label: (performance?.agents.length ?? 0) > 1 ? 'Team on time' : 'On time', to: open(scoped('/performance')) }
+    : myScore != null ? { value: myScore, label: 'Target met', to: perfMine } : undefined;
+  const canReview = manager && can('approval.review') && on('approvals') && s.pendingApprovals > 0 && Boolean(DEST['Approvals waiting']);
+  const actions: HeroAction[] = [
+    ...(canReview ? [{ label: `Review approvals · ${s.pendingApprovals}`, icon: <ListChecks size={17} />, to: DEST['Approvals waiting'] }] : []),
+    ...(works && canOpen('/dial') ? [{ label: `Start calling${s.awaitingResponse > 0 ? ` · ${s.awaitingResponse} waiting` : ''}`, icon: <Phone size={17} />, to: '/dial?start=1' }] : []),
+    ...(manager && !works && !canReview && s.awaitingResponse > 0 ? [{ label: `See waiting leads · ${s.awaitingResponse}`, icon: <Phone size={17} />, to: waitingTo }] : []),
+    ...(works ? [{ label: 'Follow-ups', icon: <AlarmClock size={16} />, to: '/followups' }] : []),
+    ...(can('lead.create') ? [{ label: 'Add lead', icon: <Plus size={16} />, onClick: () => setAdding(true) }] : []),
+    ...(canOpen('/payments') ? [{ label: 'Payment follow-up', icon: <Wallet size={16} />, to: '/payments' }] : []),
+    ...(canOpen('/partners') ? [{ label: 'Partners', icon: <Handshake size={16} />, to: '/partners' }] : []),
+    ...(on('ai') && can('ai.use') ? [{ label: 'Plan my day', icon: <Sparkles size={16} />, onClick: () => openAssistant('Give me a plan for today based on my priorities.') }] : []),
+  ];
+
+  /** Work and team results go in the wide column, short lists and links in the narrow one. Each column keeps its own height, so no card is stretched. */
+  const cards: { key: string; side?: boolean; show: boolean; render: () => ReactNode }[] = [
+    { key: 'tasks', side: !works, show: true, render: () => <MyFollowUps tasks={data.myTasks} reload={reload} /> },
+    { key: 'month', side: true, show: !!brief?.progress?.goals?.length, render: () => <Targets p={brief.progress} to={perfMine} /> },
     {
-      key: 'queue', span: 8, show: worker || data.queue.length > 0, render: (cls) => (
-        <Card tone="brand" className={cls}>
-          <CardHeader title={queueTitle} icon={<Phone size={16} />} hint="New leads first, then highest score"
-            action={canOpen('/dial') ? <LinkButton to="/dial?start=1" size="sm" variant="primary"><Phone size={14} />Start calling</LinkButton> : undefined}
+      key: 'queue', show: worker || data.queue.length > 0, render: () => (
+        <Card>
+          <CardHeader tone="muted" title={queueTitle} icon={<Phone size={16} />} hint="New leads first, then highest score"
+            action={canOpen('/dial') ? <LinkButton to="/dial?start=1" size="sm" className="max-sm:hidden"><Phone size={14} />Start calling</LinkButton> : undefined}
             more={{ to: `/leads?owner=${user!.id}`, label: 'All leads' }} />
-          {!data.queue.length && <Empty title="Your queue is clear" art="done" />}
+          {!data.queue.length && <Quiet title="Your queue is clear">New leads show here as they come in.</Quiet>}
+          {canOpen('/dial') && <div className="px-4 pb-2 sm:hidden"><LinkButton to="/dial?start=1" className="w-full"><Phone size={15} />Start calling</LinkButton></div>}
           <ul className="divide-y divide-line">
             {data.queue.map((l: any) => (
               <li key={l.id} className="px-2 py-1">
@@ -531,18 +587,51 @@ export default function Dashboard() {
       ),
     },
     {
-      key: 'funnel', span: 8, show: !worker, render: (cls) => (
-        <Card tone="info" className={cls}>
-          <CardHeader tone="info" title="Sales funnel" icon={<ChartColumn size={16} />} hint="Leads currently in each stage. Tap a stage to open it." />
+      key: 'team', show: showTeamPerformance && (!!performance || perfLoading), render: () => (
+        <Card>
+          <CardHeader tone="muted" title="Team follow-ups" icon={<Users size={16} />} hint={`${f.date ? 'For the selected period' : 'Last 30 days'}${performance ? ` · ${performance.totals.due} due` : ''}`}
+            more={canPerf ? { to: scoped('/performance'), label: 'Full performance' } : undefined} />
+          {!performance ? <div className="px-4 pb-4"><Skeleton kind="chart" /></div> : (
+            <div className={cx('grid items-center', !!missedAgents.length && 'md:grid-cols-2')}>
+              <div className="px-4 pb-4">
+                <Donut label="Team follow-ups: on time, done late and missed" size={128}
+                  center={<span><span className="num block text-2xl leading-none font-semibold text-ink">{performance.totals.on_time_rate == null ? '–' : `${performance.totals.on_time_rate}%`}</span><span className="text-[11px] text-muted">on time</span></span>}
+                  segments={[
+                    { label: 'On time', value: performance.totals.on_time, tone: 'ok', to: canPerf ? scoped('/performance?sort=on_time') : undefined },
+                    { label: 'Done late', value: performance.totals.late, tone: 'warn', to: canPerf ? scoped('/performance') : undefined },
+                    { label: 'Missed', value: performance.totals.missed, tone: 'danger', to: canPerf ? scoped('/performance?sort=missed') : undefined },
+                  ]} />
+              </div>
+              {!!missedAgents.length && (
+                <ul className="px-2 pb-3 max-md:border-t max-md:border-line max-md:pt-2">
+                  <li className="px-2 pb-1 text-[13px] text-muted">Needs a nudge</li>
+                  {missedAgents.map((a: any) => (
+                    <li key={a.id}>
+                      <Go to={open(`/followups?view=overdue&owner=${a.id}`)} className={cx(ROW_BASE, 'text-sm')} linkClass={ROW_LINK}>
+                        <Avatar name={a.name} size="sm" /><span className="min-w-0 flex-1 truncate text-ink">{a.name}</span><Badge tone="red">{a.missed} missed</Badge>
+                      </Go>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          )}
+        </Card>
+      ),
+    },
+    {
+      key: 'funnel', show: !worker, render: () => (
+        <Card>
+          <CardHeader tone="muted" title="Sales funnel" icon={<ChartColumn size={16} />} hint="Leads currently in each stage. Tap a stage to open it." />
           <Funnel rows={data.funnel} conversion href={(r) => scoped(`/leads?stage=${encodeURIComponent(r.stage)}`)} />
         </Card>
       ),
     },
     {
-      key: 'visits', span: 4, show: on('visits'), render: (cls) => (
-        <Card tone="violet" className={cls}>
-          <CardHeader tone="violet" title="Today's site visits" icon={<CalendarCheck size={16} />} count={visits.length || undefined} more={{ to: '/visits?view=list&date=today', label: 'View all' }} />
-          {!visits.length && <Empty title="No visits today" art="calendar" />}
+      key: 'visits', side: true, show: on('visits'), render: () => (
+        <Card>
+          <CardHeader tone="muted" title="Today's site visits" icon={<CalendarCheck size={16} />} count={visits.length || undefined} more={{ to: '/visits?view=list&date=today', label: 'View all' }} />
+          {!visits.length && <p className="px-4 pb-4 text-[13px] text-muted">No visits planned for today.</p>}
           <ul className="divide-y divide-line">
             {visits.map((v) => {
               const late = visitLate(v.status, v.scheduled_at);
@@ -556,7 +645,7 @@ export default function Dashboard() {
                       {['Scheduled', 'Confirmed'].includes(v.status) && <span className={cx('block text-xs font-medium', late ? 'text-danger-ink' : until.tone === 'warn' ? 'text-warn-ink' : 'text-muted')}>{late ? `Running late · ${until.text}` : until.text}</span>}
                     </span>
                   </Link>
-                  <Link to={`/visits?view=list&date=today&q=${encodeURIComponent(v.lead_name)}`} aria-label={`${v.status}. Open this visit in Site Visits.`} className="tile-row mr-2 inline-flex min-h-9 shrink-0 items-center rounded-full max-sm:min-h-10">
+                  <Link to={`/visits?view=list&date=today&q=${encodeURIComponent(v.lead_name)}`} aria-label={`${v.status}. Open this visit in Site Visits.`} className="tile-row mr-2 inline-flex min-h-9 shrink-0 items-center rounded-full max-sm:min-h-11">
                     <Badge tone={late ? 'red' : ['Scheduled', 'Confirmed'].includes(v.status) ? 'brand' : 'green'}>{v.status}</Badge>
                   </Link>
                 </RowLink>
@@ -567,18 +656,18 @@ export default function Dashboard() {
       ),
     },
     {
-      key: 'trend', span: 8, show: !!trend, render: (cls) => (
-        <Card tone="info" className={cls}>
-          <CardHeader tone="info" title="Last 14 days" icon={<ChartColumn size={16} />} hint="New leads and calls, day by day" more={reportsTo ? { to: reportsTo, label: 'Reports' } : undefined} />
+      key: 'trend', side: works, show: !!trend, render: () => (
+        <Card>
+          <CardHeader tone="muted" title="Last 14 days" icon={<ChartColumn size={16} />} hint="New leads and calls, day by day" more={reportsTo ? { to: reportsTo, label: 'Reports' } : undefined} />
           <AreaChart label="New leads and calls over the last 14 days" labels={days}
             series={[{ label: 'New leads', points: trend!.leads, tone: 1 }, { label: 'Calls', points: trend!.calls, tone: 'muted' }]} />
         </Card>
       ),
     },
     {
-      key: 'money', span: 4, show: canOpen('/bookings') && !!bookings?.bookings.length, render: (cls) => (
-        <Card tone="ok" className={cls}>
-          <CardHeader tone="ok" title="Money" icon={<IndianRupee size={16} />} hint="From active bookings" more={{ to: '/bookings', label: 'All bookings' }} />
+      key: 'money', side: true, show: canOpen('/bookings') && !!bookings?.bookings.length, render: () => (
+        <Card>
+          <CardHeader tone="muted" title="Money" icon={<IndianRupee size={16} />} hint="From active bookings" more={{ to: '/bookings', label: 'All bookings' }} />
           <div className="space-y-1 px-2 pb-3">
             <Link to="/bookings?status=active" className={cx(ROW, 'justify-between')}>
               <span className="text-[13px] text-body">Active bookings</span>
@@ -598,65 +687,33 @@ export default function Dashboard() {
       ),
     },
     {
-      key: 'sources', span: 8, show: (!worker && data.channels.length > 0) || data.bySource.length > 0,
-      render: (cls) => <LeadSources channels={worker ? [] : data.channels} sources={data.bySource} leadsTo={(q) => scoped(`/leads?${q}`)} className={cls} />,
+      key: 'sources', side: true, show: (!worker && data.channels.length > 0) || data.bySource.length > 0,
+      render: () => <LeadSources channels={worker ? [] : data.channels} sources={data.bySource} leadsTo={(q) => scoped(`/leads?${q}`)} />,
     },
     {
-      key: 'outcomes', span: 4, show: data.callOutcomes.length > 0, render: (cls) => (
-        <Card tone="warn" className={cls}>
-          <CardHeader tone="warn" title="Call outcomes" icon={<PhoneCall size={16} />} hint="Leads by the result of their last call" />
+      key: 'outcomes', side: true, show: data.callOutcomes.length > 0, render: () => (
+        <Card>
+          <CardHeader tone="muted" title="Call outcomes" icon={<PhoneCall size={16} />} hint="Leads by the result of their last call" />
           <BarList rows={data.callOutcomes} tone={3} href={(r: any) => ((DISPOSITIONS as readonly string[]).includes(r.label) ? scoped(`/leads?disposition=${encodeURIComponent(r.label)}`) : undefined)} />
         </Card>
       ),
     },
     {
-      key: 'calls', span: 4, show: canOpen('/calls'), render: (cls) => (
-        <Card to="/calls" tone="info" className={cx(cls, 'px-4 py-4')}>
-          <span className="flex items-center justify-between gap-2">
-            <IconChip icon={<PhoneCall size={19} />} tone="info" solid />
-            <ArrowRight size={16} className="tile-go text-muted" aria-hidden="true" />
+      key: 'calls', side: true, show: canOpen('/calls'), render: () => (
+        <Card to="/calls" className="flex items-center gap-3 px-4 py-3.5">
+          <IconChip icon={<PhoneCall size={16} />} tone="muted" size="sm" />
+          <span className="min-w-0 flex-1">
+            <span className="block text-[15px] font-semibold text-ink">Calls and recordings</span>
+            <span className="block text-[13px] text-muted">See every call, listen to recordings and clear the review list.</span>
           </span>
-          <span className="mt-3 block text-[15px] font-semibold text-ink">Calls and recordings</span>
-          <span className="mt-0.5 block text-[13px] text-muted">See every call, listen to recordings and clear the review list.</span>
+          <ArrowRight size={16} className="tile-go text-muted" aria-hidden="true" />
         </Card>
       ),
     },
     {
-      key: 'team', span: 8, show: showTeamPerformance && (!!performance || perfLoading), render: (cls) => (
-        <Card tone="info" className={cls}>
-          <CardHeader tone="info" title="Team follow-ups" icon={<Users size={16} />} hint={`${f.date ? 'For the selected period' : 'Last 30 days'}${performance ? ` · ${performance.totals.due} due` : ''}`}
-            more={canPerf ? { to: scoped('/performance'), label: 'Full performance' } : undefined} />
-          {!performance ? <div className="px-4 pb-4"><Skeleton kind="chart" /></div> : (
-            <>
-              <div className="px-4 pb-3">
-                <Donut label="Team follow-ups: on time, done late and missed" size={128}
-                  center={<span><span className="num block text-2xl leading-none font-semibold text-ink">{performance.totals.on_time_rate == null ? '—' : `${performance.totals.on_time_rate}%`}</span><span className="text-[11px] text-muted">on time</span></span>}
-                  segments={[
-                    { label: 'On time', value: performance.totals.on_time, tone: 'ok', to: canPerf ? scoped('/performance?sort=on_time') : undefined },
-                    { label: 'Done late', value: performance.totals.late, tone: 'warn', to: canPerf ? scoped('/performance') : undefined },
-                    { label: 'Missed', value: performance.totals.missed, tone: 'danger', to: canPerf ? scoped('/performance?sort=missed') : undefined },
-                  ]} />
-              </div>
-              {!!missedAgents.length && (
-                <ul className="divide-y divide-line border-t border-line">
-                  {missedAgents.map((a: any) => (
-                    <li key={a.id} className="px-2 py-1">
-                      <Go to={open(`/followups?owner=${a.id}`)} className={cx(ROW_BASE, 'text-sm')} linkClass={ROW_LINK}>
-                        <Avatar name={a.name} size="sm" /><span className="min-w-0 flex-1 truncate text-ink">{a.name}</span><Badge tone="red">{a.missed} missed</Badge>
-                      </Go>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </>
-          )}
-        </Card>
-      ),
-    },
-    {
-      key: 'board', span: 8, show: data.leaderboard.length > 0, render: (cls) => (
-        <Card tone="gold" className={cls}>
-          <CardHeader tone="gold" title="Team leaderboard" icon={<Trophy size={16} />} hint="This month's results. Tap a number to open the list." />
+      key: 'board', show: data.leaderboard.length > 0, render: () => (
+        <Card>
+          <CardHeader tone="muted" title="Team leaderboard" icon={<Trophy size={16} />} hint="This month's results. Tap a number to open the list." />
           <div className="grid grid-cols-4 gap-x-2 border-b border-line px-4 pb-2 text-right text-[13px] font-medium text-muted max-sm:hidden sm:grid-cols-[minmax(0,1fr)_repeat(4,4.75rem)]" aria-hidden="true">
             <span className="text-left">Name</span><span>Leads</span><span>Calls today</span><span>Visits</span><span>Booked</span>
           </div>
@@ -688,16 +745,15 @@ export default function Dashboard() {
         </Card>
       ),
     },
-    { key: 'tele', span: 6, show: !!data.top_telecallers, render: (cls) => <TopTelecallers rows={data.top_telecallers} canPerf={canPerf} className={cls} /> },
-    { key: 'latest', span: 6, show: !!data.latest_bookings, render: (cls) => <LatestBookings rows={data.latest_bookings} onChange={() => void reload()} canBook={canOpen('/bookings')} className={cls} /> },
+    { key: 'tele', show: !!data.top_telecallers, render: () => <TopTelecallers rows={data.top_telecallers} canPerf={canPerf} /> },
+    { key: 'latest', side: true, show: !!data.latest_bookings, render: () => <LatestBookings rows={data.latest_bookings} onChange={() => void reload()} canBook={canOpen('/bookings')} /> },
   ];
   const visible = cards.filter((c) => c.show);
-  const spans = fitSpans(visible.map((c) => c.span));
+  const side = visible.filter((c) => c.side);
 
   return (
     <Page>
-      <Hero greeting={greeting} name={firstName} role={role} numbers={dayNumbers} score={brief?.progress?.score ?? null} scoreTo={perfMine}
-        waiting={s.awaitingResponse} onAddLead={can('lead.create') ? () => setAdding(true) : undefined} />
+      <Hero key="hero" greeting={greeting} name={firstName} role={role} headline={headline} numbers={dayNumbers} ring={ring} actions={actions} />
       {manager && (
         <FilterBar activeCount={activeCount} onClear={clear}>
           <DatePill label="Leads created" preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => set({ date, from, to })} />
@@ -706,51 +762,59 @@ export default function Dashboard() {
         </FilterBar>
       )}
 
-      <Card tone="warn" className="mb-4">
-        <CardHeader tone="warn" title="Needs you now" icon={<Zap size={16} />} hint={attention.length ? 'Tap a number to open its list' : undefined}
-          action={can('ai.use') ? <Button size="sm" onClick={() => openAssistant('Give me a plan for today based on my priorities.')}><Sparkles size={14} />Ask AI</Button> : undefined} />
-        {attention.length ? (
-          <div className="grid grid-cols-2 gap-2.5 px-4 pb-4 sm:grid-cols-3 lg:grid-cols-[repeat(auto-fit,minmax(9.25rem,1fr))]">
-            {attention.map(([label, count, , reason, tone]) => (
-              <Go key={label} to={DEST[label]} className={cx('block rounded-2xl border border-[color-mix(in_srgb,var(--t)_22%,var(--line))] bg-[linear-gradient(160deg,var(--t-soft),transparent_75%)] px-3.5 py-3', toneClass(tone))} linkClass="tile">
-                <span className="flex items-center justify-between gap-2"><IconChip icon={ATTENTION_ICON[label] ?? <Zap size={16} />} tone={tone} size="sm" />{DEST[label] && <ArrowRight size={14} className="tile-go text-muted" aria-hidden="true" />}</span>
-                <span className={cx('num mt-2 block text-[28px] leading-tight font-bold', tone === 'danger' ? 'text-danger' : 'text-ink')}><CountUp value={count} /></span>
-                <span className="block text-[13px] font-medium text-ink">{label}</span>
-                <span className="mt-0.5 block text-xs text-muted">{reason}</span>
-              </Go>
-            ))}
-          </div>
-        ) : (
-          <div className="flex items-center gap-3 px-4 pb-4"><SuccessTick size={36} /><p className="font-medium text-ink">You are all caught up</p></div>
-        )}
-        <div className="border-t border-line px-2 pt-2.5 pb-2">
-          <h3 className="px-2 pb-1 text-[13px] font-semibold text-muted">Suggested next steps</h3>
-          {!brief ? <div className="px-2 pb-2"><Skeleton kind="list" rows={2} /></div> : (
-            <ul>
-              {brief.items.map((text: string, i: number) => {
-                const link = brief.links?.[i];
-                const to = typeof link === 'string' && link.startsWith('/') && canOpen(link) ? link : undefined;
-                return (
-                  <li key={text}>
-                    <Go to={to} className={cx(ROW_BASE, 'text-sm')} linkClass={ROW_LINK}>
-                      <span className="mt-0.5 size-1.5 shrink-0 rounded-full bg-brand" aria-hidden="true" />
-                      <span className="min-w-0 flex-1 text-body">{text}</span>
-                      {to && <ArrowRight size={14} className="tile-go text-muted" aria-hidden="true" />}
-                    </Go>
-                  </li>
-                );
-              })}
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
+        {kpis.map((k) => <Stat key={k.label} label={k.label} value={k.value} hint={k.hint} tone={k.alert ? 'alert' : 'muted'} icon={KPI_ICON[k.label]} to={DEST[k.label]} spark={k.spark} delta={k.delta} />)}
+      </div>
+
+      <Card className="mt-4">
+        <CardHeader title="Needs you now" icon={<Zap size={16} />} hint={attention.length ? 'Tap a line to open its list' : undefined}
+          action={can('ai.use') ? <Button size="sm" variant="ghost" className="max-sm:h-11" onClick={() => openAssistant('Give me a plan for today based on my priorities.')}><Sparkles size={14} />Ask AI</Button> : undefined} />
+        <div className="grid gap-x-4 gap-y-3 px-4 pb-4 lg:grid-cols-12">
+          {attention.length ? (
+            <ul className={cx('grid content-start gap-2 lg:col-span-7', attention.length > 1 && 'sm:grid-cols-2')}>
+              {attention.map(([label, count, , reason, tone], i) => (
+                <li key={label} className={cx(i === attention.length - 1 && attention.length % 2 === 1 && 'sm:col-span-full')}>
+                  <Go to={DEST[label]} className="flex min-h-16 items-center gap-3 rounded-2xl bg-surface-2 px-4 py-2.5" linkClass="tile-row hover:bg-[color-mix(in_srgb,var(--ink)_7%,var(--surface-2))]">
+                    <span className={cx('num min-w-9 text-[30px] leading-none font-bold tracking-tight', tone === 'danger' ? 'text-danger' : 'text-ink')}><CountUp value={count} /></span>
+                    <span className="min-w-0 flex-1">
+                      <span className="flex items-center gap-1.5 text-sm font-semibold text-ink"><span className={cx('shrink-0', tone === 'danger' ? 'text-danger' : 'text-muted')} aria-hidden="true">{ATTENTION_ICON[label] ?? <Zap size={16} />}</span>{label}</span>
+                      <span className="block text-[13px] text-muted">{reason}</span>
+                    </span>
+                    {DEST[label] && <ArrowRight size={15} className="tile-go text-muted" aria-hidden="true" />}
+                  </Go>
+                </li>
+              ))}
             </ul>
+          ) : (
+            <div className="flex items-center gap-3 lg:col-span-7"><SuccessTick size={36} /><p className="font-medium text-ink">You are all caught up</p></div>
           )}
+          <div className="lg:col-span-5">
+            <h3 className="px-2 pb-1 text-[13px] font-semibold text-muted">Suggested next steps</h3>
+            {!brief ? <div className="px-2"><Skeleton kind="list" rows={2} /></div> : (
+              <ol>
+                {brief.items.map((text: string, i: number) => {
+                  const link = brief.links?.[i];
+                  const to = typeof link === 'string' && link.startsWith('/') && canOpen(link) ? link : undefined;
+                  return (
+                    <li key={text}>
+                      <Go to={to} className={cx(ROW_BASE, 'min-h-10 text-sm max-sm:min-h-11')} linkClass={ROW_LINK}>
+                        <span className="num w-4 shrink-0 text-center text-[13px] font-bold text-brand-ink" aria-hidden="true">{i + 1}</span>
+                        <span className="min-w-0 flex-1 text-body">{text}</span>
+                        {to && <ArrowRight size={14} className="tile-go text-muted" aria-hidden="true" />}
+                      </Go>
+                    </li>
+                  );
+                })}
+              </ol>
+            )}
+          </div>
         </div>
       </Card>
 
-      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {kpis.map((k) => <Stat key={k.label} label={k.label} value={k.value} hint={k.hint} tone={k.alert ? 'alert' : KPI_LOOK[k.label]?.tone} icon={KPI_LOOK[k.label]?.icon} to={DEST[k.label]} spark={k.spark} delta={k.delta} />)}
-      </div>
-
-      <div className="mt-4 grid gap-4 lg:grid-cols-12">
-        {visible.map((c, i) => <Fragment key={c.key}>{c.render(SPAN[spans[i]])}</Fragment>)}
+      <div className="mt-4 grid items-start gap-4 lg:grid-cols-12">
+        {[{ list: visible.filter((c) => !c.side), cls: side.length ? 'lg:col-span-8' : 'lg:col-span-12' }, { list: side, cls: 'lg:col-span-4' }].filter((c) => c.list.length).map((c) => (
+          <div key={c.cls} className={cx('grid gap-4', c.cls)}>{c.list.map((card) => <Fragment key={card.key}>{card.render()}</Fragment>)}</div>
+        ))}
       </div>
       {adding && <AddLeadModal onClose={() => { setAdding(false); void reload(); }} />}
     </Page>

@@ -1,5 +1,5 @@
 import { CalendarDays, Check, ChevronDown, RotateCcw, Search, SlidersHorizontal, X } from 'lucide-react';
-import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
+import { useEffect, useId, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { Button, cx } from './ui.tsx';
 
@@ -158,29 +158,31 @@ function SheetHead({ label, onClose }: { label: string; onClose: () => void }) {
   return (
     <div className="mb-1 flex items-center justify-between px-2 sm:hidden">
       <span className="text-sm font-semibold text-ink">{label}</span>
-      <button type="button" aria-label={`Close ${label}`} onClick={onClose} className="grid size-10 place-items-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"><X size={18} /></button>
+      <button type="button" aria-label={`Close ${label}`} onClick={onClose} className="grid size-11 place-items-center rounded-xl text-muted hover:bg-surface-2 hover:text-ink"><X size={18} /></button>
     </div>
   );
 }
 
-function PillButton({ label, value, active, open, onClick, onClear, icon }: { label: string; value?: string; active: boolean; open: boolean; onClick: () => void; onClear?: () => void; icon?: ReactNode }) {
+function PillButton({ label, value, active, open, onClick, onClear, icon, quiet }: { label: string; value?: string; active: boolean; open: boolean; onClick: () => void; onClear?: () => void; icon?: ReactNode; quiet?: boolean }) {
+  // A filter that is not in use shows only its name, so the ones in use stand out. Screen readers still hear "Project: All".
+  const showValue = value && !quiet;
   return (
-    <span className={cx('filter-pill inline-flex h-9 items-center rounded-lg border text-[13px] transition-colors max-sm:h-10', active ? 'border-accent bg-accent-soft text-accent-ink shadow-[0_6px_14px_-10px_var(--accent)]' : 'border-line bg-surface text-body hover:border-brand/40 hover:bg-surface-2')}>
-      <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={onClick} className="flex h-full items-center gap-1.5 rounded-lg pr-1 pl-2.5 whitespace-nowrap">
+    <span className={cx('filter-pill inline-flex h-9 items-center rounded-full border text-[13px] transition-colors duration-150 max-sm:h-11', active ? 'border-brand/30 bg-brand-soft text-brand-ink' : 'border-line bg-surface text-body hover:border-brand/40 hover:bg-surface-2', open && !active && 'border-brand/50 bg-surface-2')}>
+      <button type="button" aria-haspopup="listbox" aria-expanded={open} aria-label={value ? `${label}: ${value}` : label} onClick={onClick} className={cx('flex h-full items-center gap-1.5 rounded-full pl-3 whitespace-nowrap', active && onClear ? 'pr-1' : 'pr-2.5')}>
         {icon}
-        <span className={active ? 'opacity-80' : 'text-muted'}>{label}{value ? ':' : ''}</span>
-        {value && <span className="max-w-36 truncate font-semibold">{value}</span>}
-        {!(active && onClear) && <ChevronDown size={14} className={cx('transition-transform', open && 'rotate-180')} />}
+        <span className={active || !showValue ? undefined : 'text-muted'}>{label}{showValue ? ':' : ''}</span>
+        {showValue && <span className="max-w-36 truncate font-semibold">{value}</span>}
+        {!(active && onClear) && <ChevronDown size={14} className={cx('text-muted transition-transform duration-150 motion-reduce:transition-none', open && 'rotate-180')} />}
       </button>
       {active && onClear && (
-        <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="mr-1 flex size-6 items-center justify-center rounded-md hover:bg-black/8 max-sm:size-8 dark:hover:bg-white/10"><X size={13} /></button>
+        <button type="button" aria-label={`Clear ${label}`} onClick={onClear} className="mr-1 flex size-7 items-center justify-center rounded-full hover:bg-black/8 max-sm:size-10 dark:hover:bg-white/10"><X size={14} /></button>
       )}
     </span>
   );
 }
 
 // On a phone, menus rise from the bottom like a sheet, within reach of the thumb and never cut off.
-const PANEL = 'fade-in absolute top-full z-30 mt-1.5 w-60 max-w-[calc(100vw-2rem)] rounded-xl border border-line bg-surface p-1.5 shadow-xl max-sm:fixed max-sm:inset-x-3 max-sm:top-auto max-sm:bottom-[calc(var(--tabbar-h)+0.75rem)] max-sm:z-50 max-sm:mt-0 max-sm:w-auto max-sm:max-w-none max-sm:rounded-2xl max-sm:p-2 max-sm:shadow-2xl';
+const PANEL = 'fade-in absolute top-full z-30 mt-1.5 w-60 max-w-[calc(100vw-2rem)] rounded-2xl border border-line bg-surface p-1.5 shadow-[var(--shadow-pop)] max-sm:fixed max-sm:inset-x-3 max-sm:top-auto max-sm:bottom-[calc(var(--tabbar-h)+0.75rem)] max-sm:z-50 max-sm:mt-0 max-sm:w-auto max-sm:max-w-none max-sm:rounded-2xl max-sm:p-2 max-sm:shadow-2xl';
 
 /** One choice from a list. */
 export function FilterPill({ label, value, options, onChange, all = 'All', clearable = true }: { label: string; value: string; options: Option[]; onChange: (value: string) => void; all?: string; clearable?: boolean }) {
@@ -191,12 +193,12 @@ export function FilterPill({ label, value, options, onChange, all = 'All', clear
   const pick = (v: string) => { onChange(v); d.setOpen(false); setFind(''); };
   return (
     <div ref={d.box} onKeyDown={d.keys} className="relative">
-      <PillButton label={label} value={chosen?.label ?? (clearable ? all : undefined)} active={clearable && Boolean(value)} open={d.open} onClick={d.toggle} onClear={clearable ? () => onChange('') : undefined} />
+      <PillButton label={label} value={chosen?.label ?? (clearable ? value || all : undefined)} active={clearable && Boolean(value)} quiet={clearable && !value && all === 'All'} open={d.open} onClick={d.toggle} onClear={clearable ? () => onChange('') : undefined} />
       {d.open && <Scrim onClose={() => d.setOpen(false)} />}
       {d.open && (
         <div role="listbox" aria-label={label} className={cx(PANEL, d.alignRight ? 'right-0' : 'left-0')}>
           <SheetHead label={label} onClose={() => d.setOpen(false)} />
-          {options.length > 8 && <input autoFocus aria-label={`Find ${label}`} placeholder="Find…" value={find} onChange={(e) => setFind(e.target.value)} className="mb-1 h-8 w-full rounded-md border border-line bg-surface px-2 text-[13px] text-ink focus:border-brand focus:outline-none" />}
+          {options.length > 8 && <input autoFocus aria-label={`Find ${label}`} placeholder="Find…" value={find} onChange={(e) => setFind(e.target.value)} className="mb-1 h-9 w-full rounded-xl border border-line bg-surface px-2.5 text-[13px] max-sm:h-11 text-ink focus:border-brand focus:outline-none" />}
           <div className="scroll-thin max-h-64 overflow-y-auto">
             {clearable && <Choice selected={!value} onClick={() => pick('')}>{all}</Choice>}
             {shown.map((o) => <Choice key={o.value} selected={o.value === value} count={o.count} onClick={() => pick(o.value)}>{o.label}</Choice>)}
@@ -210,7 +212,7 @@ export function FilterPill({ label, value, options, onChange, all = 'All', clear
 
 function Choice({ selected, count, onClick, children }: { selected: boolean; count?: number; onClick: () => void; children: ReactNode }) {
   return (
-    <button type="button" role="option" aria-selected={selected} onClick={onClick} className={cx('flex min-h-8 w-full items-center gap-2 rounded-md px-2 py-1 text-left text-[13px] max-sm:min-h-11 max-sm:text-sm', selected ? 'bg-brand-soft font-medium text-brand-ink' : 'text-body hover:bg-surface-2')}>
+    <button type="button" role="option" aria-selected={selected} onClick={onClick} className={cx('flex min-h-9 w-full items-center gap-2 rounded-xl px-2.5 py-1 text-left text-[13px] max-sm:min-h-11 max-sm:text-sm', selected ? 'bg-brand-soft font-medium text-brand-ink' : 'text-body hover:bg-surface-2')}>
       <span className="min-w-0 flex-1 truncate">{children}</span>
       {count != null && <span className="text-xs text-muted tabular-nums">{count}</span>}
       {selected && <Check size={14} />}
@@ -228,13 +230,13 @@ export function MultiPill({ label, value, options, onChange, all = 'All' }: { la
   const text = applied.length === 1 ? options.find((o) => o.value === applied[0])?.label : applied.length ? `${applied.length} selected` : all;
   return (
     <div ref={d.box} onKeyDown={d.keys} className="relative">
-      <PillButton label={label} value={text} active={applied.length > 0} open={d.open} onClick={d.toggle} onClear={() => onChange('')} />
+      <PillButton label={label} value={text} active={applied.length > 0} quiet={!applied.length && all === 'All'} open={d.open} onClick={d.toggle} onClear={() => onChange('')} />
       {d.open && <Scrim onClose={() => d.setOpen(false)} />}
       {d.open && (
         <div aria-label={label} className={cx(PANEL, d.alignRight ? 'right-0' : 'left-0')}>
           <SheetHead label={label} onClose={() => d.setOpen(false)} />
           {options.map((o) => (
-            <label key={o.value} className="flex min-h-8 cursor-pointer items-center gap-2 rounded-md px-2 text-[13px] text-body hover:bg-surface-2 max-sm:min-h-11 max-sm:text-sm">
+            <label key={o.value} className="flex min-h-9 cursor-pointer items-center gap-2 rounded-xl px-2.5 text-[13px] text-body hover:bg-surface-2 max-sm:min-h-11 max-sm:text-sm">
               <input type="checkbox" className="accent-[var(--brand)]" checked={draft.includes(o.value)} onChange={() => flip(o.value)} />{o.label}
             </label>
           ))}
@@ -269,8 +271,8 @@ export function DatePill({ label = 'Date', preset, from, to, onChange, extra = [
           <div className="mt-1 space-y-1.5 border-t border-line px-1 pt-2">
             <p className="text-xs font-medium text-muted">Custom range</p>
             <div className="grid grid-cols-2 gap-1.5">
-              <input type="date" aria-label="From date" value={range.from} max={range.to || undefined} onChange={(e) => setRange({ ...range, from: e.target.value })} className="h-8 min-w-0 rounded-md border border-line bg-surface px-1 text-xs text-ink max-sm:h-10" />
-              <input type="date" aria-label="To date" value={range.to} min={range.from || undefined} onChange={(e) => setRange({ ...range, to: e.target.value })} className="h-8 min-w-0 rounded-md border border-line bg-surface px-1 text-xs text-ink max-sm:h-10" />
+              <input type="date" aria-label="From date" value={range.from} max={range.to || undefined} onChange={(e) => setRange({ ...range, from: e.target.value })} className="h-9 min-w-0 rounded-lg border border-line bg-surface px-1 text-xs text-ink max-sm:h-11" />
+              <input type="date" aria-label="To date" value={range.to} min={range.from || undefined} onChange={(e) => setRange({ ...range, to: e.target.value })} className="h-9 min-w-0 rounded-lg border border-line bg-surface px-1 text-xs text-ink max-sm:h-11" />
             </div>
             <Button size="sm" variant="primary" className="w-full" disabled={!range.from && !range.to} onClick={() => { onChange('custom', range.from, range.to); d.setOpen(false); }}>Apply range</Button>
           </div>
@@ -287,7 +289,7 @@ export function RangePill({ label, value, min, max, step, format, onChange }: { 
   useEffect(() => { if (d.open) setDraft(Number(value) || max); }, [d.open]);
   return (
     <div ref={d.box} onKeyDown={d.keys} className="relative">
-      <PillButton label={label} value={value ? format(Number(value)) : 'Any'} active={Boolean(value)} open={d.open} onClick={d.toggle} onClear={() => onChange('')} />
+      <PillButton label={label} value={value ? format(Number(value)) : 'Any'} active={Boolean(value)} quiet={!value} open={d.open} onClick={d.toggle} onClear={() => onChange('')} />
       {d.open && <Scrim onClose={() => d.setOpen(false)} />}
       {d.open && (
         <div className={cx(PANEL, 'p-3', d.alignRight ? 'right-0' : 'left-0')}>
@@ -312,41 +314,95 @@ export function SearchBox({ value, onChange, placeholder = 'Search', label }: { 
   }, [text]);
   return (
     <div className="relative min-w-0 flex-1 max-sm:basis-40 sm:min-w-44 sm:max-w-64">
-      <Search size={15} className="absolute top-2.5 left-2.5 text-muted max-sm:top-3" />
-      <input aria-label={label ?? placeholder} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} className="h-9 w-full rounded-lg border border-line bg-surface pr-8 pl-8 text-[13px] text-ink placeholder:truncate placeholder:text-muted focus:border-brand focus:ring-2 focus:ring-brand/15 focus:outline-none max-sm:h-10" />
-      {text && <button type="button" aria-label="Clear search" onClick={() => { setText(''); onChange(''); }} className="absolute top-1.5 right-1.5 flex size-6 items-center justify-center rounded-md text-muted hover:text-ink max-sm:top-1 max-sm:size-8"><X size={13} /></button>}
+      <Search size={15} className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-muted" aria-hidden="true" />
+      <input aria-label={label ?? placeholder} placeholder={placeholder} value={text} onChange={(e) => setText(e.target.value)} className={cx('h-9 w-full rounded-full border border-line bg-surface pl-9 text-[13px] text-ellipsis text-ink transition-[border-color,box-shadow] duration-150 placeholder:text-muted focus:border-brand focus:ring-2 focus:ring-brand/15 focus:outline-none max-sm:h-11', text ? 'pr-9 max-sm:pr-11' : 'pr-3')} />
+      {text && <button type="button" aria-label="Clear search" onClick={() => { setText(''); onChange(''); }} className="absolute top-1/2 right-1 flex size-7 -translate-y-1/2 items-center justify-center rounded-full text-muted hover:text-ink max-sm:size-10"><X size={14} /></button>}
     </div>
   );
 }
 
-/** Holds the filters for a list, with the result count and a reset. */
-export function FilterBar({ search, children, activeCount = 0, onClear, shown, total, noun, trailing }: { search?: ReactNode; children?: ReactNode; activeCount?: number; onClear?: () => void; shown?: number; total?: number; noun?: string; trailing?: ReactNode }) {
-  const [open, setOpen] = useState(false);
+/** A filter that is in use, shown as a chip below the bar. `inline` means its pill is already visible on a wide screen, so the chip shows on phones only. */
+export interface ActiveFilter { key: string; label: string; value?: string; onClear: () => void; inline?: boolean }
+
+/** A small named group of filters, for the "More filters" panel of a FilterBar. */
+export function FilterGroup({ label, children }: { label: string; children: ReactNode }) {
   return (
-    <div className="filter-bar relative z-20 mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-line bg-surface p-2">
-      {search}
-      {children && (
-        <>
-          {/* On a phone the pills stay folded away, so the list is still visible. */}
-          <button type="button" aria-expanded={open} onClick={() => setOpen((v) => !v)} className={cx('flex h-9 items-center gap-1.5 rounded-lg border px-2.5 text-[13px] max-sm:h-10 sm:hidden', activeCount ? 'border-accent bg-accent-soft font-medium text-accent-ink' : 'border-line text-body')}>
-            <SlidersHorizontal size={14} />Filters{activeCount ? ` (${activeCount})` : ''}
-          </button>
-          <div className={cx('contents', !open && 'max-sm:hidden')}>{children}</div>
-        </>
-      )}
-      <span className="ml-auto flex items-center gap-2 empty:hidden">
-        {shown != null && <span className="text-[13px] whitespace-nowrap text-muted tabular-nums" aria-live="polite">{total != null && total !== shown ? `${shown} of ${total}` : shown}{noun ? ` ${noun}` : ''}</span>}
-        {activeCount > 0 && onClear && (
-          <button type="button" onClick={onClear} className="press flex h-9 items-center gap-1 rounded-lg px-2 text-[13px] font-medium text-accent-ink hover:bg-accent-soft max-sm:h-10"><RotateCcw size={13} />Reset</button>
-        )}
-        {trailing}
-      </span>
+    <div role="group" aria-label={label} className="min-w-0">
+      <p className="mb-1.5 text-xs font-medium text-muted">{label}</p>
+      <div className="flex flex-wrap gap-2">{children}</div>
     </div>
   );
 }
 
-/** Stage or status tabs with counts. */
-export function CountTabs({ tabs, value, onChange, label }: { tabs: Option[]; value: string; onChange: (value: string) => void; label: string }) {
+/**
+ * Holds the filters for a list, with the result count and a reset.
+ *   children   the everyday filters: always in view on a wide screen, behind "Filters" on a phone.
+ *   quick      one-tap toggles that stay in view everywhere (a sideways row on phones).
+ *   more       every other filter, one tap away in a panel. Put them in FilterGroup blocks.
+ *   moreCount  how many filters inside `more` are in use.
+ *   active     chips for the filters in use, each with its own clear button.
+ *   end        controls at the right end of the chips row, such as "Save view".
+ */
+export function FilterBar({ search, children, activeCount = 0, onClear, shown, total, noun, trailing, quick, more, moreCount = 0, active, end }: {
+  search?: ReactNode; children?: ReactNode; activeCount?: number; onClear?: () => void; shown?: number; total?: number; noun?: string; trailing?: ReactNode;
+  quick?: ReactNode; more?: ReactNode; moreCount?: number; active?: ActiveFilter[]; end?: ReactNode;
+}) {
+  const [open, setOpen] = useState(false);
+  const panel = useId();
+  const chips = active ?? [];
+  const wideChips = chips.some((c) => !c.inline);
+  const count = shown != null && <span className="text-[13px] whitespace-nowrap text-muted tabular-nums" aria-live="polite">{total != null && total !== shown ? `${shown} of ${total}` : shown}{noun ? ` ${noun}` : ''}</span>;
+  const reset = activeCount > 0 && onClear && (
+    <button type="button" onClick={onClear} className="press flex h-9 items-center gap-1 rounded-full px-2.5 text-[13px] font-medium text-brand-ink hover:bg-brand-soft max-sm:h-11"><RotateCcw size={13} />{active ? 'Clear all' : 'Reset'}</button>
+  );
+  const toggle = (n: number, className: string) => (
+    <button type="button" aria-expanded={open} aria-controls={panel} onClick={() => setOpen((v) => !v)}
+      className={cx('press h-9 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[13px] transition-colors duration-150 max-sm:h-11', open ? 'border-brand/50 bg-surface-2 text-ink' : n ? 'border-brand/30 bg-brand-soft font-medium text-brand-ink' : 'border-line bg-surface text-body hover:border-brand/40 hover:bg-surface-2', className)}>
+      <SlidersHorizontal size={14} />{more ? <><span className="sm:hidden">Filters</span><span className="max-sm:hidden">More filters</span></> : 'Filters'}
+      {n > 0 && <span className="grid h-5 min-w-5 place-items-center rounded-full bg-brand-ink px-1 text-[11px] font-semibold text-surface tabular-nums">{n}</span>}
+    </button>
+  );
+  return (
+    <div className="filter-bar relative z-20 mb-3">
+      <div className="flex flex-wrap items-center gap-2">
+        {search}
+        {/* On a phone the pills stay folded away, so the list is still visible. */}
+        {(children || more) && toggle(active ? chips.length : activeCount, 'flex sm:hidden')}
+        {quick && <div role="group" aria-label="Quick filters" className="contents max-sm:order-last max-sm:-mx-4 max-sm:flex max-sm:basis-[calc(100%+2rem)] max-sm:gap-2 max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none]">{quick}</div>}
+        {children && <div className={cx('contents', !open && 'max-sm:hidden')}>{children}</div>}
+        {more && toggle(moreCount, 'hidden sm:flex')}
+        {!active && (
+          <span className="ml-auto flex items-center gap-2 empty:hidden">{count}{reset}{trailing}</span>
+        )}
+        {active && trailing}
+      </div>
+      {more && open && (
+        <div id={panel} className="page-in mt-2 rounded-2xl border border-line bg-surface p-4 max-sm:p-3.5">
+          <div className="grid gap-x-6 gap-y-4 sm:grid-cols-2 xl:grid-cols-3">{more}</div>
+          <div className="mt-2 flex items-center justify-end gap-2">
+            {reset}
+            <Button size="sm" onClick={() => setOpen(false)}>{shown != null ? `Show ${shown} ${noun ?? 'results'}` : 'Done'}</Button>
+          </div>
+        </div>
+      )}
+      {active && (chips.length > 0 || end) && (
+        <div className={cx('page-in mt-2 flex items-center gap-1.5 max-sm:-mx-4 max-sm:overflow-x-auto max-sm:px-4 max-sm:[scrollbar-width:none] max-sm:*:shrink-0 sm:flex-wrap', !wideChips && !end && 'sm:hidden')}>
+          {chips.map((c) => (
+            <span key={c.key} className={cx('inline-flex h-8 items-center rounded-full bg-brand-soft pl-3 text-[13px] text-brand-ink max-sm:h-11', c.inline && 'sm:hidden')}>
+              <span className="max-w-56 truncate">{c.label}{c.value && <>: <b className="font-semibold">{c.value}</b></>}</span>
+              <button type="button" aria-label={`Clear ${c.label}`} onClick={c.onClear} className="grid size-8 place-items-center rounded-full hover:bg-black/8 max-sm:size-11 dark:hover:bg-white/10"><X size={13} /></button>
+            </span>
+          ))}
+          {reset}
+          {end}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** Stage or status tabs with counts. `className` replaces the space below the row. */
+export function CountTabs({ tabs, value, onChange, label, className = 'mb-3' }: { tabs: Option[]; value: string; onChange: (value: string) => void; label: string; className?: string }) {
   const anyOn = tabs.some((t) => t.value === value);
   // One tab is in the Tab order; the arrow keys, Home and End move between the others.
   const keys = (e: ReactKeyboardEvent<HTMLDivElement>) => {
@@ -359,14 +415,14 @@ export function CountTabs({ tabs, value, onChange, label }: { tabs: Option[]; va
     all[next].focus();
   };
   return (
-    <div role="tablist" aria-label={label} onKeyDown={keys} className="scroll-thin mb-3 flex gap-1.5 overflow-x-auto pb-1">
+    <div role="tablist" aria-label={label} onKeyDown={keys} className={cx('flex gap-1 overflow-x-auto p-0.5 pr-6 [mask-image:linear-gradient(90deg,#000_calc(100%-1.75rem),transparent)] [scrollbar-width:none]', className)}>
       {tabs.map((t, i) => {
         const on = t.value === value;
         return (
           <button key={t.value} type="button" role="tab" aria-selected={on} tabIndex={on || (!anyOn && i === 0) ? 0 : -1} onClick={() => onChange(t.value)}
-            className={cx('press flex h-8 shrink-0 items-center gap-1.5 rounded-full border px-3 text-[13px] whitespace-nowrap transition-colors max-sm:h-10', on ? 'brand-grad border-transparent font-semibold text-white shadow-[0_6px_14px_-8px_var(--brand)] dark:text-slate-950' : 'border-line bg-surface text-body hover:border-brand/40 hover:bg-surface-2')}>
+            className={cx('press flex h-9 shrink-0 items-center gap-1.5 rounded-full px-3 text-[13px] whitespace-nowrap transition-colors duration-150 max-sm:h-11', on ? 'bg-brand-soft font-semibold text-brand-ink ring-1 ring-brand/30' : 'text-body hover:bg-surface-2 hover:text-ink')}>
             {t.label}
-            {t.count != null && <span className={cx('rounded-full px-1.5 text-[11px] tabular-nums', on ? 'bg-white/25' : 'bg-surface-2 text-muted')}>{t.count}</span>}
+            {t.count != null && <span className={cx('text-xs tabular-nums', on ? 'font-semibold' : 'text-muted')}>{t.count}</span>}
           </button>
         );
       })}

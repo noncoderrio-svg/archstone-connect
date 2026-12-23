@@ -264,7 +264,7 @@ export default function Partners() {
         </Card>
       </div>
 
-      <FilterBar search={<SearchBox placeholder="Search partner, firm, area or phone" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={partners.length} total={data.partners.length} noun="partners">
+      <FilterBar search={<SearchBox label="Search partner, firm, area or phone" placeholder="Search partners" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={partners.length} total={data.partners.length} noun="partners">
         <FilterPill label="Status" value={f.status} options={optionsFrom<any>(data.partners, (p) => p.status)} onChange={(status) => set({ status })} />
         <FilterPill label="Area" value={f.area} options={optionsFrom<any>(data.partners, (p) => p.area)} onChange={(area) => set({ area })} />
         <FilterPill label="Firm" value={f.firm} options={optionsFrom<any>(data.partners, (p) => p.firm)} onChange={(firm) => set({ firm })} />

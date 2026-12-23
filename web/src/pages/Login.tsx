@@ -14,7 +14,7 @@ function DownloadApp() {
   }, []);
   if (!info?.android && !info?.ios_url) return null;
   return (
-    <a href="/app" className="mt-3 flex w-full items-center justify-center gap-2 rounded-lg border border-brand px-3 py-2.5 text-sm font-medium text-brand-ink hover:bg-brand-soft">
+    <a href="/app" className="mt-3 flex min-h-11 w-full items-center justify-center gap-2 rounded-[22px] px-3 text-sm font-medium text-brand-ink hover:bg-brand-soft">
       <Smartphone size={16} /> Download the mobile app{info.android ? ` (${(info.android.size / 1048576).toFixed(0)} MB)` : ''}
     </a>
   );
@@ -31,7 +31,7 @@ function InstallApp() {
   }
   if (iosHint) {
     return (
-      <p className="mt-4 flex items-start gap-2 rounded-lg bg-surface-2 px-3 py-2.5 text-[13px] text-muted">
+      <p className="mt-4 flex items-start gap-2 rounded-xl bg-surface-2 px-3 py-2.5 text-[13px] text-muted">
         <Share size={16} className="mt-0.5 shrink-0" />
         <span>To install on iPhone, tap <b className="text-body">Share</b>, then <b className="text-body">Add to Home Screen</b>.</span>
       </p>
@@ -40,24 +40,24 @@ function InstallApp() {
   return null;
 }
 
-const TAGLINE = 'Your project, our mandate. We market, sell and deliver every unit, from launch to handover.';
+const TAGLINE = ['Your project, our mandate.', 'We market, sell and deliver every unit, from launch to handover.'];
 
-/** Sign-in pages: a night skyline with lit windows beside a clean form card, over a slow aurora in the brand colours. */
+/** Sign-in pages: the promise and a lit skyline on the left, one calm form card on the right. The skyline has its own space under the words. */
 function Shell({ children }: { children: ReactNode }) {
   return (
     <div className="relative grid min-h-dvh overflow-hidden lg:grid-cols-[1.1fr_1fr]">
-      <div className="aurora" aria-hidden="true"><span /><span /><span /></div>
-      <div className="pattern-arch relative hidden overflow-hidden bg-[linear-gradient(160deg,rgb(20_14_10/55%),rgb(20_14_10/15%))] p-12 text-white lg:flex lg:flex-col lg:justify-center">
-        <div className="stagger relative z-10 max-w-md">
-          <Logo variant="light" className="mb-10 w-72" />
-          <p className="text-sm tracking-widest text-white/75 uppercase">Real estate mandates</p>
-          <p className="mt-4 font-display text-4xl leading-snug">{TAGLINE}</p>
+      <div className="aurora" aria-hidden="true" />
+      <div className="relative hidden min-h-0 flex-col pt-12 text-white lg:flex">
+        <div className="stagger shrink-0 px-14 xl:px-20">
+          <Logo variant="light" className="w-56" />
+          <p className="mt-[clamp(2rem,9vh,6rem)] max-w-lg text-[clamp(2rem,3.2vw,3rem)] leading-[1.12] font-bold tracking-[-0.03em] text-balance">{TAGLINE[0]}</p>
+          <p className="mt-5 max-w-md text-lg leading-relaxed text-balance text-white/80">{TAGLINE[1]}</p>
         </div>
-        <Skyline variant="light" className="pointer-events-none absolute inset-x-0 bottom-0 h-[46%] w-full" />
+        <Skyline variant="light" className="pointer-events-none sky-large mt-8 min-h-0 w-full flex-1" />
       </div>
-      <main className="relative flex items-center justify-center p-5 sm:p-8">
-        <div className="glass dialog card-accent tone-brand w-full max-w-sm rounded-3xl p-6 shadow-2xl sm:p-8">
-          <div className="lg:hidden"><Logo className="mx-auto mb-7 w-60 max-w-full" /></div>
+      <main className="relative flex flex-col items-center justify-center gap-8 p-5 sm:p-8">
+        <Logo variant="light" className="w-52 max-w-full lg:hidden" />
+        <div className="page-in w-full max-w-[25rem] rounded-3xl bg-surface p-6 shadow-2xl sm:p-9">
           {children}
         </div>
       </main>
@@ -90,9 +90,9 @@ export function Login() {
 
   return (
     <Shell>
-      {needsCode && <div className="mb-3 flex justify-center"><IconChip icon={<ShieldCheck size={22} />} tone="brand" size="lg" solid /></div>}
-      <h1 className="page-title text-center text-2xl font-bold">{needsCode ? 'Two-step check' : 'Welcome back'}</h1>
-      <p className="mt-1 mb-6 text-center text-muted">{needsCode ? 'Enter your two-factor code' : 'Sign in to Archstone Connect'}</p>
+      {needsCode && <div className="mb-4 flex"><IconChip icon={<ShieldCheck size={22} />} tone="brand" size="lg" solid /></div>}
+      <h1 className="page-title text-[28px] leading-tight font-bold">{needsCode ? 'Two-step check' : 'Welcome back'}</h1>
+      <p className="mt-1.5 mb-7 text-muted">{needsCode ? 'Enter your two-factor code' : 'Sign in to Archstone Connect'}</p>
       <form onSubmit={submit} className="space-y-4">
         {error && <ErrorNote>{error}</ErrorNote>}
         {needsCode ? (
@@ -101,13 +101,13 @@ export function Login() {
           <>
             <TextField label="Email or mobile number" type="text" autoComplete="username" required value={form.email} onChange={(e) => setForm({ ...form, email: e.target.value })} />
             <TextField label="Password" type="password" autoComplete="current-password" required value={form.password} onChange={(e) => setForm({ ...form, password: e.target.value })} />
-            <label className="flex items-start gap-2 text-sm text-body">
-              <input type="checkbox" className="mt-0.5 accent-[var(--brand)]" checked={form.remember} onChange={(e) => setForm({ ...form, remember: e.target.checked })} />
+            <label className="flex min-h-11 items-start gap-2.5 text-sm text-body">
+              <input type="checkbox" className="mt-0.5 size-4.5 accent-[var(--brand)]" checked={form.remember} onChange={(e) => setForm({ ...form, remember: e.target.checked })} />
               <span>Remember me<span className="block text-[13px] text-muted">Untick this on a shared computer.</span></span>
             </label>
           </>
         )}
-        <Button type="submit" variant="primary" busy={busy} className="w-full">{needsCode ? 'Verify' : 'Sign in'}</Button>
+        <Button type="submit" variant="primary" busy={busy} className="h-12 w-full text-[15px]">{needsCode ? 'Verify' : 'Sign in'}</Button>
         {needsCode && (
           <Button variant="ghost" className="w-full" onClick={() => { setNeedsCode(false); setCode(''); setError(''); }}>
             <ArrowLeft size={15} /> Back
@@ -146,19 +146,19 @@ export function ChangePassword() {
 
   return (
     <Shell>
-      <h1 className="page-title text-center text-2xl font-bold">Set your password</h1>
-      <p className="mt-1 mb-6 text-center text-muted">Welcome, {user?.name}. Choose a private password to continue.</p>
+      <h1 className="page-title text-[28px] leading-tight font-bold">Set your password</h1>
+      <p className="mt-1.5 mb-7 text-muted">Welcome, {user?.name}. Choose a private password to continue.</p>
       <form onSubmit={submit} className="space-y-4">
         {error && <ErrorNote>{error}</ErrorNote>}
         <TextField label="Temporary password" type="password" autoComplete="current-password" required value={form.current} onChange={(e) => setForm({ ...form, current: e.target.value })} />
         <TextField label="New password" hint="At least 10 characters." type="password" autoComplete="new-password" required minLength={10} value={form.next} onChange={(e) => setForm({ ...form, next: e.target.value })} />
         <TextField label="Confirm new password" type="password" autoComplete="new-password" required value={form.confirm} onChange={(e) => setForm({ ...form, confirm: e.target.value })} />
         {form.confirm && (
-          <p role="status" className={`flex items-center gap-1.5 text-[13px] ${form.next === form.confirm ? 'text-ok' : 'text-danger'}`}>
+          <p role="status" className={`flex items-center gap-1.5 text-[13px] ${form.next === form.confirm ? 'text-ok-ink' : 'text-danger-ink'}`}>
             {form.next === form.confirm ? <><Check size={14} /> The passwords match.</> : 'The two new passwords do not match yet.'}
           </p>
         )}
-        <Button type="submit" variant="primary" busy={busy} className="w-full">Save and continue</Button>
+        <Button type="submit" variant="primary" busy={busy} className="h-12 w-full text-[15px]">Save and continue</Button>
         <Button variant="ghost" className="w-full" onClick={logout}>Sign out</Button>
       </form>
     </Shell>

@@ -9,7 +9,9 @@ import { timeOnly } from '../lib/format.ts';
 
 const pad = (n: number) => String(n).padStart(2, '0');
 const key = (d: Date) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const istDay = (utc: string) => new Date(new Date(`${utc.replace(' ', 'T')}Z`).getTime() + 5.5 * 3600000).toISOString().slice(0, 10);
+/** Stored times are "YYYY-MM-DD HH:MM:SS" in UTC. Some follow-ups carry a full ISO time instead, so both are read. */
+const toMs = (utc: string) => new Date(utc.includes('T') ? utc : `${utc.replace(' ', 'T')}Z`).getTime();
+const istDay = (utc: string) => new Date(toMs(utc) + 5.5 * 3600000).toISOString().slice(0, 10);
 
 export default function Calendar() {
   const [month, setMonth] = useState(() => new Date(new Date().getFullYear(), new Date().getMonth(), 1));
@@ -34,7 +36,7 @@ export default function Calendar() {
         <Button onClick={() => setMonth(new Date(new Date().getFullYear(), new Date().getMonth(), 1))}>Today</Button>
       </>} />
       {error && <ErrorNote>{error}</ErrorNote>}
-      <FilterBar search={<SearchBox placeholder="Search customer or assigned person" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={rows.length} total={data?.events.length} noun="events">
+      <FilterBar search={<SearchBox label="Search customer or assigned person" placeholder="Search name or person" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={rows.length} total={data?.events.length} noun="events">
         <FilterPill label="Type" value={f.kind} options={[{ value: 'visit', label: 'Site visits' }, { value: 'task', label: 'Follow-ups' }]} onChange={(kind) => set({ kind })} />
       </FilterBar>
       <p className="mb-2 flex flex-wrap items-center gap-x-4 gap-y-1 text-[13px] text-muted">
@@ -47,7 +49,7 @@ export default function Calendar() {
           {['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((d) => <div key={d} className="border-b border-line bg-surface-2 px-2 py-1.5 text-[12px] font-semibold tracking-wide text-muted uppercase">{d}</div>)}
           {days.map((d) => {
             const k = key(d);
-            const items = (events[k] ?? []).sort((a, b) => a.at.localeCompare(b.at));
+            const items = (events[k] ?? []).sort((a, b) => toMs(a.at) - toMs(b.at));
             return (
               <div key={k} className={cx('min-h-24 border-b border-r border-line p-1', d.getMonth() !== month.getMonth() && 'bg-surface-2')}>
                 <p className={cx('mb-0.5 flex size-6 items-center justify-center rounded-full text-xs', k === today ? 'brand-grad font-semibold text-white shadow-sm dark:text-slate-950' : 'text-muted')}>{d.getDate()}</p>

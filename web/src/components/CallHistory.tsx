@@ -83,8 +83,8 @@ function CallIcon({ c, size = 15 }: { c: CallItem; size?: number }) {
   return <Phone size={size} />;
 }
 const iconTone = (c: CallItem) => (c.status === 'missed' || c.status === 'rejected'
-  ? 'bg-red-50 text-red-700 dark:bg-red-950/50 dark:text-red-300'
-  : c.status === 'answered' ? 'bg-emerald-50 text-emerald-800 dark:bg-emerald-950/50 dark:text-emerald-300' : 'bg-surface-2 text-muted');
+  ? 'bg-danger-soft text-danger-ink'
+  : c.status === 'answered' ? 'bg-ok-soft text-ok-ink' : 'bg-surface-2 text-muted');
 
 function RecordingBadge({ c }: { c: CallItem }) {
   if (c.recording_status === 'uploaded' || c.recording_status === 'office_line') return <Badge tone="green"><Mic size={12} />Recorded</Badge>;
@@ -155,7 +155,7 @@ function FlagBox({ c, can, onChanged }: { c: CallItem; can: Can; onChanged: () =
   const unflag = async () => { if (await run(() => api.del(`/call-recordings/${rec.id}/flag`), 'Flag removed')) onChanged(); };
   if (rec.flagged) {
     return (
-      <div className="flex flex-wrap items-center gap-2 rounded-xl bg-red-50 px-3 py-2 text-sm text-red-800 dark:bg-red-950/50 dark:text-red-300">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl bg-danger-soft px-3 py-2 text-sm text-danger-ink">
         <Flag size={15} className="shrink-0" />
         <span className="min-w-0 flex-1 break-words">Flagged for review{rec.flag_reason ? `: ${rec.flag_reason}` : ''}</span>
         {can.manage && <Button size="sm" busy={busy} onClick={unflag}>Remove flag</Button>}
@@ -296,7 +296,7 @@ function OtherNumbers({ leadId, numbers, canEdit, onChanged }: { leadId: number;
           {numbers.map((n) => (
             <li key={n.id} className="flex items-center justify-between gap-2 text-sm">
               <span className="min-w-0 truncate"><span className="tabular-nums text-ink">{prettyPhone(n.phone)}</span>{n.label ? <span className="text-muted"> · {n.label}</span> : null}{n.source === 'call_link' ? <span className="text-muted"> · added when a call was linked</span> : null}</span>
-              {canEdit && <IconButton label={`Remove ${n.phone}`} className="size-8" disabled={busy} onClick={() => remove(n)}><Trash2 size={14} /></IconButton>}
+              {canEdit && <IconButton label={`Remove ${n.phone}`} className="size-8 max-sm:size-11" disabled={busy} onClick={() => remove(n)}><Trash2 size={14} /></IconButton>}
             </li>
           ))}
         </ul>
@@ -342,7 +342,7 @@ export function CallHistory({ leadId, numbersHidden }: { leadId: number; numbers
   if (!data) {
     return (
       <Card>
-        <CardHeader icon={<Phone size={16} />} tone="ok" title="Call history" hint="Calls and recordings from the company phones" />
+        <CardHeader icon={<Phone size={16} />} tone="muted" title="Call history" hint="Calls and recordings from the company phones" />
         {error ? <div className="px-4 pb-4"><ErrorNote>{error}</ErrorNote></div> : <div className="px-4 pb-4"><Skeleton kind="list" rows={3} /></div>}
       </Card>
     );
@@ -373,15 +373,15 @@ export function CallHistory({ leadId, numbersHidden }: { leadId: number; numbers
   let lastDay = '';
   return (
     <Card>
-      <CardHeader icon={<Phone size={16} />} tone="ok" title="Call history" hint={summary} action={counts.total ? (
-        <IconButton label={showFilters ? 'Hide filters' : 'Filter and search calls'} aria-expanded={showFilters} className={cx('relative size-9 shrink-0', (showFilters || activeFilters > 0) && 'bg-surface-2 text-ink')} onClick={() => setShowFilters(!showFilters)}>
+      <CardHeader icon={<Phone size={16} />} tone="muted" title="Call history" hint={summary} action={counts.total ? (
+        <IconButton label={showFilters ? 'Hide filters' : 'Filter and search calls'} aria-expanded={showFilters} className={cx('relative size-9 shrink-0 max-sm:size-11', (showFilters || activeFilters > 0) && 'bg-surface-2 text-ink')} onClick={() => setShowFilters(!showFilters)}>
           <SlidersHorizontal size={16} />
-          {activeFilters > 0 && <span className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-brand text-[10px] font-semibold text-white dark:text-slate-950">{activeFilters}</span>}
+          {activeFilters > 0 && <span className="absolute -top-0.5 -right-0.5 flex size-4 items-center justify-center rounded-full bg-brand-ink text-[10px] font-semibold text-surface">{activeFilters}</span>}
         </IconButton>
       ) : undefined} />
 
       {!!counts.total && (
-        <p className={cx('flex items-center gap-1.5 px-4 pb-2.5 text-[13px]', follow && isOverdue(follow.due_at) ? 'text-red-700 dark:text-red-400' : 'text-muted')}>
+        <p className={cx('flex items-center gap-1.5 px-4 pb-2.5 text-[13px]', follow && isOverdue(follow.due_at) ? 'text-danger-ink' : 'text-muted')}>
           <CalendarClock size={14} className="shrink-0" />
           {follow ? <span>Next follow-up: <b className="font-medium">{follow.type}</b>, {dateTime(follow.due_at)}{isOverdue(follow.due_at) ? ' (overdue)' : ''}</span> : <span>No follow-up is set for this lead.</span>}
         </p>

@@ -101,7 +101,7 @@
     <string name="flow_update_check_again">Check again</string>
 
     <!-- Sign in -->
-    <string name="flow_signin_stay">You stay signed in on this phone. Sign out any time from More.</string>
+    <string name="flow_signin_stay">You stay signed in on this phone. Sign out any time from Me.</string>
     <string name="flow_signin_saved">Use a saved password</string>
     <string name="flow_page_unavailable">That page is not open to your account.</string>
 </resources>

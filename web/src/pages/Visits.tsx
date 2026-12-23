@@ -1,10 +1,11 @@
-import { CalendarClock, CalendarDays, Columns3, List, MapPin, Star } from 'lucide-react';
+import { CalendarClock, CalendarPlus, Check, CircleX, Columns3, KeyRound, List, MapPin, Star, Trash2, TriangleAlert } from 'lucide-react';
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { CountTabs, DatePill, FUTURE_PRESETS, FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
+import { CountTabs, DatePill, FUTURE_PRESETS, FilterBar, FilterGroup, FilterPill, SearchBox, filterRows, optionsFrom, useFilters } from '../components/Filters.tsx';
+import { type Figure, FigureStrip } from '../components/FigureStrip.tsx';
 import { Page } from '../components/Layout.tsx';
-import { ConfirmErase, EraseButton } from '../components/Erase.tsx';
-import { Badge, Button, Card, Empty, ErrorNote, Modal, PageHeader, Select, SelectField, Spinner, Stat, TextField, TextareaField, cx, useAction, useCardLink } from '../components/ui.tsx';
+import { ConfirmErase } from '../components/Erase.tsx';
+import { Badge, Button, Card, Empty, ErrorNote, Menu, Modal, PageHeader, Segmented, Select, SelectField, Skeleton, TextField, TextareaField, cx, useAction, useCardLink } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { dateTime, googleCalendarLink, localToUtc } from '../lib/format.ts';
@@ -32,7 +33,7 @@ function Tap({ to, onOpen, label, as: Tag = 'div', className, children }: { to?:
   return <Tag {...(link as any)} className={cx(link.className, className)}>{children}</Tag>;
 }
 
-const toTime = (s: string) => new Date(`${s.replace(' ', 'T')}Z`).getTime();
+const toTime = (s: string) => new Date(`${s.replace(' ', 'T').replace(/Z$/, '')}Z`).getTime();
 /** A visit whose time has passed without the customer arriving. */
 const isLate = (v: any) => ['Scheduled', 'Confirmed'].includes(v.status) && toTime(v.scheduled_at) < Date.now() - 30 * 60000;
 /** Coming up in the next 48 hours, and the customer has not confirmed yet. */
@@ -85,7 +86,7 @@ function RescheduleModal({ visit, onClose }: { visit: any; onClose: () => void }
         <p className="text-sm text-muted">Now {dateTime(visit.scheduled_at)} at {visit.project_name}. The customer's code stays the same and they are sent the new time on WhatsApp.</p>
         <TextField label="New date and time" type="datetime-local" required min={localInput(new Date())} value={when} onChange={(e) => setWhen(e.target.value)} />
         <TextField label="Reason (optional)" maxLength={200} placeholder="e.g. Customer travelling, asked for Sunday" value={reason} onChange={(e) => setReason(e.target.value)} />
-        {when && !inFuture(when) && <p className="text-[13px] text-red-700 dark:text-red-300">Choose a time in the future.</p>}
+        {when && !inFuture(when) && <p className="text-[13px] text-danger-ink">Choose a time in the future.</p>}
         <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={!inFuture(when)} onClick={submit}>Reschedule</Button></div>
       </div>
     </Modal>
@@ -126,7 +127,7 @@ function CloseModal({ visit, onClose }: { visit: any; onClose: () => void }) {
           <div className="flex flex-wrap gap-1.5">
             {steps.map((s) => (
               <button key={s} type="button" aria-pressed={f.next_step === s} onClick={() => setF({ ...f, next_step: s })}
-                className={cx('rounded-full border px-2.5 py-1 text-[13px]', f.next_step === s ? 'border-brand bg-brand-soft font-medium text-brand-ink' : 'border-line')}>
+                className={cx('press min-h-10 rounded-full border px-3.5 text-[13px] max-sm:min-h-11', f.next_step === s ? 'border-brand bg-brand-soft font-semibold text-brand-ink' : 'border-line text-body hover:bg-surface-2')}>
                 {s === '' ? 'None yet' : s === 'negotiation' ? 'Negotiation (Working Deal)' : NEXT_STEPS[s]}
               </button>
             ))}
@@ -140,7 +141,7 @@ function CloseModal({ visit, onClose }: { visit: any; onClose: () => void }) {
             )}
           </div>
         )}
-        {needsTime && f.next_at && !inFuture(f.next_at) && <p className="text-[13px] text-red-700 dark:text-red-300">Choose a time in the future.</p>}
+        {needsTime && f.next_at && !inFuture(f.next_at) && <p className="text-[13px] text-danger-ink">Choose a time in the future.</p>}
         <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={needsTime && !inFuture(f.next_at)} onClick={submit}>Save</Button></div>
       </div>
     </Modal>
@@ -161,21 +162,28 @@ function Summary({ rows, attention, onAttention }: { rows: any[]; attention: str
   const noShow = thisMonth.filter((v) => v.status === 'No Show').length;
   const completed = rows.filter((v) => v.status === 'Completed');
   const booked = completed.filter((v) => v.lead_stage === 'Booked').length;
-  const tiles: { label: string; value: string | number; hint: string; tone: any; icon: any; pick?: string }[] = [
-    { label: 'Today', value: todays, hint: 'visits', tone: 'brand', icon: <CalendarDays size={16} /> },
-    { label: 'Next 7 days', value: week, hint: 'still open', tone: 'info', icon: <CalendarClock size={16} /> },
-    { label: 'To confirm', value: toConfirm, hint: 'within 48 hours', tone: 'gold', icon: <Star size={16} />, pick: 'confirm' },
-    { label: 'Running late', value: late, hint: 'customer not arrived', tone: late ? 'danger' : 'muted', icon: <CalendarClock size={16} />, pick: 'late' },
-    { label: 'Done this month', value: done, hint: 'checked in or completed', tone: 'ok', icon: <MapPin size={16} /> },
-    { label: 'No-show rate', value: done + noShow ? `${Math.round((noShow / (done + noShow)) * 100)}%` : '—', hint: 'this month', tone: 'warn', icon: <List size={16} /> },
-    { label: 'Visit to booking', value: completed.length ? `${Math.round((booked / completed.length) * 100)}%` : '—', hint: `${booked} of ${completed.length} completed`, tone: 'violet', icon: <Columns3 size={16} /> },
+  const pick = (key: string) => ({ onClick: () => onAttention(attention === key ? '' : key), active: attention === key });
+  const figures: Figure[] = [
+    { key: 'today', label: 'Today', value: todays, hint: 'Visits planned' },
+    { key: 'late', label: 'Running late', value: late, hint: 'Customer not arrived', tone: 'danger', icon: <TriangleAlert size={13} />, ...pick('late') },
+    { key: 'confirm', label: 'To confirm', value: toConfirm, hint: 'Within 48 hours', ...pick('confirm') },
+    { key: 'week', label: 'Next 7 days', value: week, hint: 'Still open' },
+  ];
+  const quiet: [string, string | number, string][] = [
+    ['Done this month', done, 'checked in or completed'],
+    ['No-show rate', done + noShow ? `${Math.round((noShow / (done + noShow)) * 100)}%` : '—', 'this month'],
+    ['Visit to booking', completed.length ? `${Math.round((booked / completed.length) * 100)}%` : '—', `${booked} of ${completed.length} completed`],
   ];
   return (
-    <div className="mb-4 grid grid-cols-2 gap-2.5 sm:grid-cols-3 lg:grid-cols-4 xl:grid-cols-7">
-      {tiles.map((t) => (
-        <Stat key={t.label} label={t.label} value={t.value} hint={t.hint} tone={t.tone} icon={t.icon}
-          {...(t.pick ? { onClick: () => onAttention(attention === t.pick ? '' : t.pick!), active: attention === t.pick } : {})} />
-      ))}
+    <div className="mb-4">
+      <FigureStrip label="Visits at a glance" figures={figures} />
+      <dl className="mt-2.5 flex flex-wrap gap-x-7 gap-y-1 px-1.5 text-[13px] text-muted max-sm:grid max-sm:grid-cols-3 max-sm:gap-x-2">
+        {quiet.map(([label, value, hint]) => (
+          <div key={label} className="flex items-baseline gap-1.5 max-sm:flex-col-reverse max-sm:gap-0 max-sm:text-xs">
+            <dt>{label}</dt><dd><b className="num text-[15px] text-ink">{value}</b><span className="max-lg:hidden"> {hint}</span></dd>
+          </div>
+        ))}
+      </dl>
     </div>
   );
 }
@@ -189,8 +197,12 @@ export default function Visits() {
   const [deleting, setDeleting] = useState<any>(null);
   const { run } = useAction();
   const { f, set, clear, activeCount } = useFilters(['view', 'stage', 'q', 'project', 'host', 'booked_by', 'kind', 'rating', 'lead_stage', 'source', 'attention', 'next', 'date', 'from', 'to'] as const, { defaults: { view: 'board' } });
-  if (loading) return <Spinner />;
-  if (error || !data) return <Page><ErrorNote>{error}</ErrorNote></Page>;
+  const title = (
+    <PageHeader band icon={<MapPin size={22} />} title="Site Visits" subtitle="Confirm, check in, then close with feedback"
+      actions={<Segmented label="View" value={f.view} onChange={(view) => set({ view })} options={[{ value: 'board', label: 'Pipeline', icon: <Columns3 size={14} /> }, { value: 'list', label: 'List', icon: <List size={14} /> }]} />} />
+  );
+  if (loading) return <Page>{title}<Skeleton kind="tiles" rows={4} /><Skeleton kind="list" rows={5} className="mt-4" /></Page>;
+  if (error || !data) return <Page>{title}<ErrorNote onRetry={reload}>{error}</ErrorNote></Page>;
   const after = () => { setCheckIn(null); setClosing(null); setMoving(null); void reload(); };
   const all: any[] = data.visits;
 
@@ -210,22 +222,37 @@ export default function Visits() {
   const byTime = (a: any, b: any) => toTime(a.scheduled_at) - toTime(b.scheduled_at);
   const viewChanged = f.view !== 'board' ? 1 : 0; // Switching view is not a filter.
 
-  const actions = (v: any, compact = false) => (
-    <div className={cx('flex flex-wrap gap-1.5', compact && 'mt-2')}>
-      {works && v.status === 'Scheduled' && <Button size="sm" onClick={() => run(async () => { await api.post(`/visits/${v.id}/confirm`); await reload(); }, 'Marked confirmed')}>Confirm</Button>}
-      {works && ['Scheduled', 'Confirmed'].includes(v.status) && can('visit.checkin') && <Button size="sm" variant="primary" onClick={() => setCheckIn(v)}>Check in</Button>}
-      {works && ['Scheduled', 'Confirmed', 'No Show'].includes(v.status) && <Button size="sm" onClick={() => setMoving(v)}>Reschedule</Button>}
-      {works && OPEN.includes(v.status) && <Button size="sm" variant="ghost" onClick={() => setClosing(v)}>Close</Button>}
-      {!compact && ['Scheduled', 'Confirmed'].includes(v.status) && (
-        <a target="_blank" rel="noreferrer" href={googleCalendarLink(`Site visit: ${v.lead_name}`, v.project_name, v.scheduled_at)}><Button size="sm" variant="ghost">Add to calendar</Button></a>
-      )}
-      {!compact && user!.role === 'admin' && <EraseButton label="Delete" onClick={() => setDeleting(v)} />}
-    </div>
-  );
+  // The one visit to act on now: the earliest that is open and not yet at the end. It gets the only filled button.
+  const nextUp = works ? rows.filter((v) => OPEN.includes(v.status)).sort(byTime)[0]?.id : undefined;
+  const confirmVisit = (v: any) => run(async () => { await api.post(`/visits/${v.id}/confirm`); await reload(); }, 'Marked confirmed');
+  /** The step this visit needs now is a button. Everything else is in "More". */
+  const actions = (v: any, compact = false) => {
+    const coming = ['Scheduled', 'Confirmed'].includes(v.status);
+    const steps = !works ? [] : [
+      ...(coming && can('visit.checkin') ? [{ key: 'checkin', label: 'Check in', icon: <KeyRound size={15} />, onClick: () => setCheckIn(v) }] : []),
+      ...(v.status === 'Scheduled' ? [{ key: 'confirm', label: 'Confirm', icon: <Check size={15} />, onClick: () => void confirmVisit(v) }] : []),
+      ...(['Scheduled', 'Confirmed', 'No Show'].includes(v.status) ? [{ key: 'move', label: 'Reschedule', icon: <CalendarClock size={15} />, onClick: () => setMoving(v) }] : []),
+      ...(OPEN.includes(v.status) ? [{ key: 'close', label: 'Close visit', icon: <CircleX size={15} />, onClick: () => setClosing(v) }] : []),
+    ];
+    const soon = toTime(v.scheduled_at) - Date.now() < 3 * 3600000; // The customer is about to arrive, or should be here.
+    const main = steps.find((s) => s.key === (v.status === 'Scheduled' && !soon ? 'confirm' : 'checkin')) ?? steps[0];
+    const more = [
+      ...steps.filter((s) => s !== main).map(({ key: _key, ...s }) => s),
+      ...(coming ? [{ label: 'Add to calendar', icon: <CalendarPlus size={15} />, href: googleCalendarLink(`Site visit: ${v.lead_name}`, v.project_name, v.scheduled_at) }] : []),
+      ...(user!.role === 'admin' ? [{ label: 'Delete', icon: <Trash2 size={15} />, danger: true, onClick: () => setDeleting(v) }] : []),
+    ];
+    if (!main && !more.length) return null;
+    return (
+      <div className={cx('flex items-center gap-1.5', compact && 'mt-3')}>
+        {main && <Button size="sm" variant={v.id === nextUp ? 'primary' : 'secondary'} className={compact ? 'min-w-0 flex-1' : ''} onClick={main.onClick}>{main.icon}{main.label}</Button>}
+        {!!more.length && <Menu label={`More for ${v.lead_name}`} size="sm" variant="ghost" items={more}>More</Menu>}
+      </div>
+    );
+  };
 
   const flags = (v: any) => (
-    <span className="flex flex-wrap gap-1">
-      {isLate(v) && <Badge tone="red">Late</Badge>}
+    <span className="flex flex-wrap gap-1 empty:hidden">
+      {isLate(v) && <Badge tone="red"><TriangleAlert size={11} />Late</Badge>}
       {needsConfirming(v) && <Badge tone="amber">To confirm</Badge>}
       {v.previous_visits > 0 && <Badge>Revisit</Badge>}
       {v.pickup ? <Badge>Pickup</Badge> : null}
@@ -236,44 +263,52 @@ export default function Visits() {
     </span>
   );
 
-  const card = (v: any) => (
-    <Tap as="li" key={v.id} to={`/leads/${v.lead_id}`} label={`Open site visit for ${v.lead_name}`} className={cx('rounded-xl border border-l-[3px] border-line bg-surface p-3 shadow-sm', isLate(v) ? 'border-l-danger' : v.status === 'Completed' ? 'border-l-ok' : v.status === 'Checked In' ? 'border-l-warn' : 'border-l-brand')}>
-      <Link to={`/leads/${v.lead_id}`} className="block truncate text-sm font-medium text-ink hover:underline">{v.lead_name}</Link>
-      <p className="mt-0.5 flex items-center gap-1 text-[12.5px] text-muted"><CalendarClock size={12} aria-hidden />{dateTime(v.scheduled_at)}</p>
-      <p className="flex items-center gap-1 truncate text-[12.5px] text-muted"><MapPin size={12} aria-hidden />{v.project_name}{v.host_name ? ` · ${v.host_name}` : ''}</p>
-      <div className="mt-1.5">{flags(v)}</div>
-      {v.feedback && <p className="mt-1 line-clamp-2 text-[12.5px]">{v.feedback}</p>}
-      {actions(v, true)}
-    </Tap>
-  );
+  const card = (v: any) => {
+    const [day, time] = dateTime(v.scheduled_at).split(', ');
+    return (
+      <Tap as="li" key={v.id} to={`/leads/${v.lead_id}`} label={`Open site visit for ${v.lead_name}`} className="rounded-2xl bg-surface p-3.5 shadow-sm">
+        <p className={cx('num text-lg leading-none font-bold tracking-[-0.02em]', isLate(v) ? 'text-danger' : OPEN.includes(v.status) ? 'text-ink' : 'text-body')}>{time ?? day}{time && <span className="ml-1.5 text-[13px] font-semibold tracking-normal text-muted">{day}</span>}</p>
+        <Link to={`/leads/${v.lead_id}`} className="mt-2 block truncate font-semibold text-ink hover:underline">{v.lead_name}</Link>
+        <p className="text-[13px] text-muted">{v.project_name}{v.host_name ? ` · ${v.host_name}` : ''}</p>
+        <div className="mt-2 empty:hidden">{flags(v)}</div>
+        {v.feedback && <p className="mt-1.5 line-clamp-2 text-[13px]">{v.feedback}</p>}
+        {actions(v, true)}
+      </Tap>
+    );
+  };
 
-  const board = (
-    <div className="scroll-thin -mx-4 flex snap-x gap-3 overflow-x-auto px-4 pb-2 lg:mx-0 lg:px-0 2xl:grid 2xl:grid-cols-5 2xl:overflow-visible">
-      {COLUMNS.map((c) => {
-        const items = rows.filter((v) => c.statuses.includes(v.status)).sort(byTime);
-        const shown = c.statuses.some((s) => OPEN.includes(s)) ? items : items.reverse(); // Newest first once a visit is over.
-        return (
-          <section key={c.title} className="w-[78vw] max-w-[17rem] shrink-0 snap-start rounded-2xl bg-surface-2 p-2 sm:w-64 2xl:w-auto 2xl:max-w-none" aria-label={c.title}>
-            <header className="flex items-baseline justify-between px-1.5 pt-1 pb-1">
-              <h2 className="flex items-center gap-1.5 text-[14px] font-semibold text-ink"><span className={cx('size-2 rounded-full', c.title === 'Completed' ? 'bg-ok' : c.title === 'At site' ? 'bg-warn' : c.title.startsWith('No show') ? 'bg-danger' : 'bg-brand')} aria-hidden />{c.title}</h2>
-              <span className={cx('rounded-full px-2 text-[12px] font-medium tabular-nums', items.length ? 'bg-brand-soft text-brand-ink' : 'bg-surface text-muted')}>{items.length}</span>
+  const columns = COLUMNS.map((c) => {
+    const items = rows.filter((v) => c.statuses.includes(v.status)).sort(byTime);
+    return { ...c, items: c.statuses.some((s) => OPEN.includes(s)) ? items : items.reverse() }; // Newest first once a visit is over.
+  });
+  const empty = columns.filter((c) => !c.items.length);
+  const board = !all.length ? <Card><Empty art="building" title="No site visits yet">Schedule one from a lead's page.</Empty></Card> : !rows.length ? <Card><Empty art="search" title="No visits match">Try clearing a filter.</Empty></Card> : (
+    <>
+      <div className="scroll-thin flex gap-3 overflow-x-auto pb-2 max-sm:flex-col max-sm:overflow-visible xl:overflow-visible">
+        {columns.map((c) => (
+          <section key={c.title} className={cx('min-w-0 rounded-2xl bg-surface-2/70 p-2', c.items.length ? 'sm:min-w-56 sm:flex-[1_1_0%]' : 'max-sm:hidden sm:w-32 sm:shrink-0')} aria-label={c.title}>
+            <header className="flex items-baseline justify-between gap-2 px-1.5 pt-1.5">
+              <h2 className={cx('text-sm font-semibold', c.items.length ? 'text-ink' : 'text-muted')}>{c.title}</h2>
+              <span className={cx('num text-lg leading-none font-bold', c.items.length ? 'text-ink' : 'text-muted')}>{c.items.length}</span>
             </header>
-            <p className="px-1.5 pb-2 text-[11.5px] text-muted">{c.hint}</p>
-            {shown.length ? <ul className="space-y-2">{shown.slice(0, 60).map(card)}</ul> : <p className="px-1.5 py-6 text-center text-[12.5px] text-muted">Nothing here</p>}
-            {shown.length > 60 && <p className="px-1.5 pt-2 text-[12px] text-muted">{shown.length - 60} more. Narrow the filters or use the list.</p>}
+            <p className="mb-2.5 px-1.5 text-xs text-muted">{c.items.length ? c.hint : 'Nothing here'}</p>
+            {!!c.items.length && <ul className="stagger space-y-2">{c.items.slice(0, 60).map(card)}</ul>}
+            {c.items.length > 60 && <p className="px-1.5 pt-2 text-xs text-muted">{c.items.length - 60} more. Narrow the filters or use the list.</p>}
           </section>
-        );
-      })}
-    </div>
+        ))}
+      </div>
+      {!!empty.length && <p className="px-1.5 pt-1 text-[13px] text-muted sm:hidden">Nothing in: {empty.map((c) => c.title).join(', ')}</p>}
+    </>
   );
 
   const list = (items: any[]) => (
     <ul className="divide-y divide-line">
       {items.map((v) => (
-        <Tap as="li" key={v.id} to={`/leads/${v.lead_id}`} label={`Open site visit for ${v.lead_name}`} className="flex flex-wrap items-center gap-3 py-2.5 pr-7 pl-4">
+        <Tap as="li" key={v.id} to={`/leads/${v.lead_id}`} label={`Open site visit for ${v.lead_name}`} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 pr-8 pl-4">
+          <p className={cx('num w-24 shrink-0 text-lg leading-tight font-bold tracking-[-0.02em]', isLate(v) ? 'text-danger' : 'text-ink')}>{dateTime(v.scheduled_at).split(', ')[1]}<span className="block text-xs font-medium tracking-normal text-muted">{dateTime(v.scheduled_at).split(', ')[0]}</span></p>
           <div className="min-w-0 flex-1">
-            <Link to={`/leads/${v.lead_id}`} className="font-medium text-ink hover:underline">{v.lead_name}</Link>
-            <p className="truncate text-[13px] text-muted">{dateTime(v.scheduled_at)} · {v.project_name}{v.host_name ? ` · ${v.host_name}` : ''}{v.booked_by ? ` · booked by ${v.booked_by}` : ''}{v.latitude ? ' · Location saved' : ''}</p>
+            <Link to={`/leads/${v.lead_id}`} className="font-semibold text-ink hover:underline">{v.lead_name}</Link>
+            <p className="text-[13px] text-muted">{v.project_name}{v.host_name ? ` · ${v.host_name}` : ''}{v.booked_by ? ` · booked by ${v.booked_by}` : ''}{v.latitude ? ' · Location saved' : ''}</p>
             <div className="mt-1">{flags(v)}</div>
             {v.feedback && <p className="text-[13px]">{v.feedback}</p>}
           </div>
@@ -288,36 +323,40 @@ export default function Visits() {
 
   return (
     <Page>
-      <PageHeader band icon={<MapPin size={22} />} tone="gold" title="Site Visits" subtitle="From booking to the next step: confirm, check in with the customer's code, close with feedback" actions={
-        <div className="flex rounded-lg border border-line p-0.5" role="group" aria-label="View">
-          <button type="button" aria-pressed={f.view === 'board'} onClick={() => set({ view: 'board' })} className={cx('flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px]', f.view === 'board' ? 'bg-brand text-white dark:text-slate-950' : 'text-muted')}><Columns3 size={14} aria-hidden />Pipeline</button>
-          <button type="button" aria-pressed={f.view === 'list'} onClick={() => set({ view: 'list' })} className={cx('flex h-8 items-center gap-1.5 rounded-md px-2.5 text-[13px]', f.view === 'list' ? 'bg-brand text-white dark:text-slate-950' : 'text-muted')}><List size={14} aria-hidden />List</button>
-        </div>
-      } />
+      {title}
       <Summary rows={all} attention={f.attention} onAttention={(attention) => set({ attention })} />
       <CountTabs label="Visit stage" value={f.stage} onChange={(stage) => set({ stage })} tabs={[
         { value: '', label: 'All', count: filtered.length },
         ...STAGES.map((s) => ({ value: s, label: s, count: filtered.filter((v) => v.status === s).length })),
       ]} />
-      <FilterBar search={<SearchBox placeholder="Search customer, project, host or feedback" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount - viewChanged} onClear={() => { clear(); }} shown={rows.length} total={all.length} noun="visits">
+      <FilterBar search={<SearchBox label="Search customer, project, host or feedback" placeholder="Search visits" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount - viewChanged} onClear={() => { clear(); }} shown={rows.length} total={all.length} noun="visits"
+        moreCount={[f.booked_by, f.kind, f.rating, f.next, f.lead_stage, f.source].filter(Boolean).length}
+        more={<>
+          <FilterGroup label="Visit">
+            <FilterPill label="Type" value={f.kind} options={[{ value: 'first', label: 'First visit' }, { value: 'revisit', label: 'Revisit' }, { value: 'pickup', label: 'Pickup needed' }, { value: 'rescheduled', label: 'Rescheduled' }]} onChange={(kind) => set({ kind })} />
+            <FilterPill label="Booked by" value={f.booked_by} options={optionsFrom<any>(all, (v) => v.booked_by)} onChange={(booked_by) => set({ booked_by })} />
+          </FilterGroup>
+          <FilterGroup label="Result">
+            <FilterPill label="Interest" value={f.rating} options={[...[5, 4, 3, 2, 1].map((n) => ({ value: String(n), label: `${n} of 5` })), { value: 'none', label: 'Not rated' }]} onChange={(rating) => set({ rating })} />
+            <FilterPill label="Next step" value={f.next} options={[{ value: 'follow_up', label: 'Follow-up' }, { value: 'revisit', label: 'Revisit' }, { value: 'negotiation', label: 'Negotiation' }, { value: 'none', label: 'Not decided' }]} onChange={(next) => set({ next })} />
+          </FilterGroup>
+          <FilterGroup label="Lead">
+            <FilterPill label="Lead stage" value={f.lead_stage} options={optionsFrom<any>(all, (v) => v.lead_stage)} onChange={(lead_stage) => set({ lead_stage })} />
+            <FilterPill label="Source" value={f.source} options={optionsFrom<any>(all, (v) => v.lead_source)} onChange={(source) => set({ source })} />
+          </FilterGroup>
+        </>}>
         <DatePill label="Visit date" preset={f.date} from={f.from} to={f.to} extra={FUTURE_PRESETS} onChange={(date, from, to) => set({ date, from, to })} />
         <FilterPill label="Needs attention" value={f.attention} options={[{ value: 'confirm', label: 'To confirm in next 48 h' }, { value: 'late', label: 'Late: customer not arrived' }, { value: 'no_next', label: 'Completed, no next step' }]} onChange={(attention) => set({ attention })} />
         <FilterPill label="Project" value={f.project} options={optionsFrom<any>(all, (v) => v.project_name)} onChange={(project) => set({ project })} />
         <FilterPill label="Host" value={f.host} options={optionsFrom<any>(all, (v) => v.host_name)} onChange={(host) => set({ host })} />
-        <FilterPill label="Booked by" value={f.booked_by} options={optionsFrom<any>(all, (v) => v.booked_by)} onChange={(booked_by) => set({ booked_by })} />
-        <FilterPill label="Type" value={f.kind} options={[{ value: 'first', label: 'First visit' }, { value: 'revisit', label: 'Revisit' }, { value: 'pickup', label: 'Pickup needed' }, { value: 'rescheduled', label: 'Rescheduled' }]} onChange={(kind) => set({ kind })} />
-        <FilterPill label="Interest" value={f.rating} options={[...[5, 4, 3, 2, 1].map((n) => ({ value: String(n), label: `${n} of 5` })), { value: 'none', label: 'Not rated' }]} onChange={(rating) => set({ rating })} />
-        <FilterPill label="Next step" value={f.next} options={[{ value: 'follow_up', label: 'Follow-up' }, { value: 'revisit', label: 'Revisit' }, { value: 'negotiation', label: 'Negotiation' }, { value: 'none', label: 'Not decided' }]} onChange={(next) => set({ next })} />
-        <FilterPill label="Lead stage" value={f.lead_stage} options={optionsFrom<any>(all, (v) => v.lead_stage)} onChange={(lead_stage) => set({ lead_stage })} />
-        <FilterPill label="Source" value={f.source} options={optionsFrom<any>(all, (v) => v.lead_source)} onChange={(source) => set({ source })} />
       </FilterBar>
       {f.view === 'list' ? (
         <div className="space-y-4">
           <Card>
-            <h2 className="px-4 pt-3.5 pb-2 text-[15px] font-semibold">Upcoming and at site</h2>
+            <h2 className="px-4 pt-4 pb-2 text-base font-semibold">Upcoming and at site</h2>
             {open.length ? list(open) : <Empty art="building" title="No upcoming visits">Schedule one from a lead's page.</Empty>}
           </Card>
-          {!!past.length && <Card><h2 className="px-4 pt-3.5 pb-2 text-[15px] font-semibold">Past visits</h2>{list(past)}</Card>}
+          {!!past.length && <Card><h2 className="px-4 pt-4 pb-2 text-base font-semibold">Past visits</h2>{list(past)}</Card>}
         </div>
       ) : board}
       {checkIn && <CheckInModal visit={checkIn} onClose={after} />}

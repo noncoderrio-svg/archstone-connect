@@ -1,5 +1,6 @@
 package com.archstone.connect.ui.misc
 
+import com.archstone.connect.waitUntilDrawn
 import android.content.ComponentName
 import android.graphics.Bitmap
 import android.graphics.Color
@@ -220,9 +221,9 @@ class MiscScreensTest(private val dark: Boolean) {
     }
 
     /** Waits for a condition outside the UI, letting the main thread run in between (the views models post there). */
-    private fun until(ms: Long = 15_000, cond: () -> Boolean) = compose.waitUntil(ms) { compose.waitForIdle(); cond() }
+    private fun until(ms: Long = 15_000, cond: () -> Boolean) = compose.waitUntilDrawn(ms) { compose.waitForIdle(); cond() }
 
-    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntil(20_000) {
+    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntilDrawn(20_000) {
         compose.onAllNodesWithText(text, substring = substring, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
 

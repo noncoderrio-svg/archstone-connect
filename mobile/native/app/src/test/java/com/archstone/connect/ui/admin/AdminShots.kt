@@ -2,6 +2,7 @@
 
 package com.archstone.connect.ui.admin
 
+import com.archstone.connect.waitUntilDrawn
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.fillMaxSize
@@ -125,7 +126,7 @@ open class AdminShots(private val dark: Boolean) {
     }
 
     fun waitFor(text: String, substring: Boolean = true) = runCatching {
-        compose.waitUntil(40_000) {
+        compose.waitUntilDrawn(40_000) {
             compose.onAllNodesWithText(text, substring = substring, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
         }
     }.onFailure {
@@ -166,7 +167,7 @@ open class AdminShots(private val dark: Boolean) {
     }
 
     /** Waits until no node shows [text] any more (a "Loading" line). */
-    fun waitGone(text: String) = compose.waitUntil(40_000) {
+    fun waitGone(text: String) = compose.waitUntilDrawn(40_000) {
         compose.onAllNodesWithText(text, substring = true, useUnmergedTree = true).fetchSemanticsNodes().isEmpty()
     }
 
@@ -185,7 +186,7 @@ open class AdminShots(private val dark: Boolean) {
     private fun SemanticsNodeInteraction.assertExistsQuietly() { fetchSemanticsNode() }
 
     /** Scrolls the first scrollable list until a node with [text] is in view. */
-    fun scrollTo(text: String) = compose.waitUntil(20_000) {
+    fun scrollTo(text: String) = compose.waitUntilDrawn(20_000) {
         // A plain scrolling column has every child in the tree: scroll that child into view.
         runCatching {
             compose.onAllNodesWithText(text, substring = true, ignoreCase = true, useUnmergedTree = true).onFirst().performScrollTo()

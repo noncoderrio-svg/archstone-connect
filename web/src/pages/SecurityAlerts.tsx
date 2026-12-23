@@ -154,7 +154,7 @@ export default function SecurityAlerts() {
                     title: <>{f.title}{f.count > 1 && <span className="ml-1.5 align-middle"><Badge tone="neutral">{f.count} times</Badge></span>}</>,
                     text: f.detail,
                     meta: [ago(f.last_at), f.user_name || 'Unknown person', s.label, f.reviewed_at && `reviewed by ${f.reviewed_by_name || 'an admin'}`].filter(Boolean).join(' · '),
-                    side: !f.reviewed_at && <Button size="sm" variant="primary" busy={busy} onClick={(e) => { e.preventDefault(); void review(f.id); }}>Mark reviewed</Button>,
+                    side: !f.reviewed_at && <Button size="sm" busy={busy} onClick={(e) => { e.preventDefault(); void review(f.id); }}>Mark reviewed</Button>,
                   };
                 })} />
               )}

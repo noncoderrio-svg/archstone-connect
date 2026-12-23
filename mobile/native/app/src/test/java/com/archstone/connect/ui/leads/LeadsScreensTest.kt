@@ -1,5 +1,6 @@
 package com.archstone.connect.ui.leads
 
+import com.archstone.connect.waitUntilDrawn
 import android.content.ComponentName
 import androidx.activity.ComponentActivity
 import androidx.compose.foundation.layout.Box
@@ -199,11 +200,11 @@ class LeadsScreensTest(private val dark: Boolean) {
         waitFor("Rohan Mehta")
     }
 
-    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntil(20_000) {
+    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntilDrawn(20_000) {
         compose.onAllNodesWithText(text, substring = substring, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
 
-    private fun waitForPost(match: (Pair<String, String>) -> Boolean) = compose.waitUntil(10_000) { fake.posts.any(match) }
+    private fun waitForPost(match: (Pair<String, String>) -> Boolean) = compose.waitUntilDrawn(10_000) { fake.posts.any(match) }
 
     // The 3.0 rows are taller (flame + heat score, Jakarta type), so a lead further down the page may not be composed yet: bring it in.
     private fun reveal(text: String) {
@@ -275,27 +276,27 @@ class LeadsScreensTest(private val dark: Boolean) {
         shot("04_filter_created")
         click("Last 7 days")
         click("Show leads")
-        compose.waitUntil(10_000) { fake.gets.any { it.contains("created_from=2026-12-07T18") } }
+        compose.waitUntilDrawn(10_000) { fake.gets.any { it.contains("created_from=2026-12-07T18") } }
     }
 
     @Test fun activeFilterChips() {
         show()
         compose.runOnIdle { vm.setFilters(LeadFilters(source = "Meta Ads", budget = "100-200", task = "overdue")) }
         waitFor("Source: Meta Ads")
-        compose.waitUntil(10_000) { fake.gets.any { it.contains("source=Meta%20Ads") && it.contains("task=overdue") } }
+        compose.waitUntilDrawn(10_000) { fake.gets.any { it.contains("source=Meta%20Ads") && it.contains("task=overdue") } }
         shot("05_active_filters")
     }
 
     @Test fun savedViewApplies() {
         show()
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Rohan Mehta").fetchSemanticsNodes(); vm.ui.value.saved.isNotEmpty() }
+        compose.waitUntilDrawn(10_000) { compose.onAllNodesWithText("Rohan Mehta").fetchSemanticsNodes(); vm.ui.value.saved.isNotEmpty() }
         compose.onNodeWithContentDescription("Filters").performClick()
         waitFor("Saved view")
         compose.onNode(hasText("Saved view") and hasClickAction()).performScrollTo().performClick()
         waitFor("Hot Meta leads")
         shot("06_saved_views")
         click("Hot Meta leads")
-        compose.waitUntil(10_000) { fake.gets.any { it.contains("temperature=Hot") && it.contains("source=Meta") } }
+        compose.waitUntilDrawn(10_000) { fake.gets.any { it.contains("temperature=Hot") && it.contains("source=Meta") } }
     }
 
     @Test fun saveView() {
@@ -421,14 +422,14 @@ class LeadsScreensTest(private val dark: Boolean) {
     @Test fun whatsappOnAMaskedNumberOpensTheCrmChat() {
         show()
         compose.onNodeWithText("Sunita Rane").performTouchInput { swipeLeft() }
-        compose.waitUntil(10_000) { compose.onAllNodesWithText("Sunita Rane").fetchSemanticsNodes().isNotEmpty() && inbox.isNotEmpty() }
+        compose.waitUntilDrawn(10_000) { compose.onAllNodesWithText("Sunita Rane").fetchSemanticsNodes().isNotEmpty() && inbox.isNotEmpty() }
         assertEquals(listOf(109L), inbox)
     }
 
     @Test fun autoDistributeWhenUnassigned() {
         show()
         compose.runOnIdle { vm.toggleQuick(Quick.Unassigned) }
-        compose.waitUntil(10_000) { fake.gets.any { it.contains("owner=none") } }
+        compose.waitUntilDrawn(10_000) { fake.gets.any { it.contains("owner=none") } }
         compose.onNodeWithContentDescription("More lead actions").performClick()
         click("Auto distribute")
         waitFor("5 assigned. 2 are still waiting because no telecaller is available.")

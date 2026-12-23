@@ -3,8 +3,9 @@ import type { MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { ROLE_LABELS, LEAD_ROLES, isLeadRole } from '../../../shared/domain.ts';
 import { DatePill, FilterBar, FilterPill, dateBounds, filterRows, toOptions, useFilters } from '../components/Filters.tsx';
+import { minutesText } from '../components/Charts.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorNote, PageHeader, Ring, Spinner, Stat } from '../components/ui.tsx';
+import { Avatar, Badge, Button, Card, CardHeader, Empty, ErrorNote, LinkButton, PageHeader, Progress, Ring, Skeleton, Stat, cx } from '../components/ui.tsx';
 import { useApi } from '../lib/api.ts';
 
 const SORTS = [
@@ -12,7 +13,7 @@ const SORTS = [
   { value: 'calls', label: 'Most calls' }, { value: 'visits', label: 'Most site visits' }, { value: 'booked', label: 'Most bookings' },
 ];
 
-const orNone = (value: number | null, suffix = '') => (value == null ? '—' : `${value}${suffix}`);
+const orNone = (value: number | null, suffix = '') => (value == null ? '–' : `${value}${suffix}`);
 const scoreAccent = (s: number | null) => (s == null ? 'muted' : s >= 75 ? 'ok' : s >= 50 ? 'warn' : 'danger') as 'muted' | 'ok' | 'warn' | 'danger';
 const scoreTone = (s: number | null) => (s == null ? 'neutral' : s >= 75 ? 'green' : s >= 50 ? 'amber' : 'red');
 
@@ -24,31 +25,33 @@ function csvFile(agents: any[]) {
   return `data:text/csv;charset=utf-8,${encodeURIComponent([head, ...rows].map((r) => r.map(cell).join(',')).join('\n'))}`;
 }
 
-const STAT_TONE: Record<string, 'ok' | 'warn' | 'info' | 'violet' | 'gold' | 'brand'> = {
-  'On-time follow-ups': 'ok', 'Done late': 'warn', 'Moved by snooze': 'violet', Calls: 'info', 'First response': 'brand', 'Site visits': 'violet', Bookings: 'gold',
-};
+/** A number in a table. Zeros step back, so the ones that matter are easy to find. */
+const N = ({ v }: { v: number }) => <span className={v ? 'font-medium text-ink' : 'text-muted'}>{v}</span>;
 
 function PersonCard({ a }: { a: any }) {
   const stats: [string, string | number, string?][] = [
     ['On-time follow-ups', orNone(a.on_time_rate, '%'), `${a.on_time} of ${a.on_time + a.late + a.missed} finished or missed`],
     ['Missed', a.missed, a.pending ? `${a.pending} still to come` : undefined],
-    ['Done late', a.late, a.avg_delay_minutes != null ? `On average ${a.avg_delay_minutes} minutes late` : undefined],
+    ['Done late', a.late, a.avg_delay_minutes != null ? `On average ${minutesText(a.avg_delay_minutes)} late` : undefined],
     ['Moved by snooze', a.moved],
     ['Calls', a.calls, a.connect_rate != null ? `${a.connect_rate}% connected` : undefined],
-    ['First response', orNone(a.response_minutes, ' min')],
+    ['First response', minutesText(a.response_minutes)],
     ['Site visits', a.visits],
     ['Bookings', a.booked, `${a.new_leads} new leads`],
   ];
   return (
     <>
-      <Card tone={scoreAccent(a.score)} className="mb-3 flex flex-wrap items-center gap-3 p-4">
-        <Ring value={a.score ?? 0} size={64} tone={scoreAccent(a.score)} label="Score">{orNone(a.score)}</Ring>
-        <div className="min-w-48 flex-1"><h2 className="font-display text-xl font-semibold">{a.name}</h2><p className="text-[13px] text-muted">{ROLE_LABELS[a.role as keyof typeof ROLE_LABELS]}{a.team ? ` · ${a.team}` : ''}</p></div>
-        <Badge tone={scoreTone(a.score)}>Score {orNone(a.score)}</Badge>
-        <Link to={`/followups?owner=${a.id}`}><Button size="sm">Open follow-ups<ArrowRight size={14} /></Button></Link>
+      <Card className="mb-3 flex flex-wrap items-center gap-x-5 gap-y-3 p-5">
+        <Ring value={a.score ?? 0} size={88} tone={scoreAccent(a.score)} label="Score"><span className="text-[26px] font-bold text-ink">{orNone(a.score)}</span></Ring>
+        <div className="min-w-48 flex-1">
+          <h2 className="text-xl font-bold">{a.name}</h2>
+          <p className="text-[13px] text-muted">{ROLE_LABELS[a.role as keyof typeof ROLE_LABELS]}{a.team ? ` · ${a.team}` : ''}</p>
+          <p className="mt-1.5"><Badge tone={scoreTone(a.score)}>{a.score == null ? 'No score yet' : `Score ${a.score}, ${a.score >= 75 ? 'doing well' : a.score >= 50 ? 'can improve' : 'needs attention'}`}</Badge></p>
+        </div>
+        <LinkButton to={`/followups?owner=${a.id}`} variant="primary" className="max-sm:w-full">Open follow-ups<ArrowRight size={14} /></LinkButton>
       </Card>
       <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
-        {stats.map(([label, value, hint]) => <Stat key={label} label={label} value={value} hint={hint} tone={label === 'Missed' && a.missed ? 'alert' : STAT_TONE[label]} />)}
+        {stats.map(([label, value, hint]) => <Stat key={label} label={label} value={value} hint={hint} tone={label === 'Missed' && a.missed ? 'alert' : 'muted'} />)}
       </div>
     </>
   );
@@ -68,7 +71,15 @@ export default function Performance() {
   const { data: projects } = useApi('/projects');
   const { data: directory } = useApi('/directory');
   if (error) return <Page><ErrorNote>{error}</ErrorNote></Page>;
-  if (loading && !data) return <Spinner />;
+  if (loading && !data) {
+    return (
+      <Page>
+        <PageHeader band icon={<Gauge size={22} />} title="Performance" subtitle="Follow-ups, calls, visits and bookings, measured the same way for everyone" />
+        <Skeleton kind="tiles" rows={4} className="mb-3" />
+        <Card className="p-4"><Skeleton kind="line" className="mb-4" /><Skeleton kind="list" rows={6} /></Card>
+      </Page>
+    );
+  }
   if (!data) return null;
 
   const desc = (key: string) => (a: any, b: any) => (b[key] ?? -1) - (a[key] ?? -1);
@@ -102,13 +113,13 @@ export default function Performance() {
       {!single && !!agents.length && (
         <>
           <div className="mb-3 grid grid-cols-2 gap-3 lg:grid-cols-4">
-            <Stat label="Follow-ups due" value={data.totals.due} tone="info" icon={<CalendarCheck size={16} />} hint={data.totals.pending ? `${data.totals.pending} still to come` : undefined} />
-            <Stat label="Done on time" value={orNone(data.totals.on_time_rate, '%')} tone="ok" icon={<CircleCheck size={16} />} hint={`${data.totals.on_time} follow-ups`} />
-            <Stat label="Done late" value={data.totals.late} tone="warn" icon={<Clock size={16} />} />
+            <Stat label="Follow-ups due" value={data.totals.due} tone="muted" icon={<CalendarCheck size={16} />} hint={data.totals.pending ? `${data.totals.pending} still to come` : undefined} />
+            <Stat label="Done on time" value={orNone(data.totals.on_time_rate, '%')} tone="muted" icon={<CircleCheck size={16} />} hint={`${data.totals.on_time} follow-ups`} />
+            <Stat label="Done late" value={data.totals.late} tone="muted" icon={<Clock size={16} />} />
             <Stat label="Missed" value={data.totals.missed} tone={data.totals.missed ? 'alert' : 'muted'} icon={<TriangleAlert size={16} />} />
           </div>
-          <Card tone="brand">
-            <CardHeader icon={<Gauge size={16} />} title="Every agent" hint="Choose a name to see their own card" />
+          <Card>
+            <CardHeader tone="muted" icon={<Gauge size={16} />} title="Every agent" hint="Choose a name to see their own card" />
             <ul className="divide-y divide-line md:hidden">
               {agents.map((a: any) => (
                 <li key={a.id}>
@@ -132,17 +143,20 @@ export default function Performance() {
                   {agents.map((a: any) => (
                     <tr key={a.id} className="cursor-pointer hover:bg-surface-2" onClick={(e) => openRow(e, a.id)}>
                       <td className="px-4 py-2"><span className="flex items-center gap-2.5"><Avatar name={a.name} size="sm" /><span><button type="button" className="min-h-6 text-left font-medium text-ink hover:underline" onClick={() => set({ owner: String(a.id) })}>{a.name}</button><span className="block text-xs text-muted">{ROLE_LABELS[a.role as keyof typeof ROLE_LABELS]}</span></span></span></td>
-                      <td className="px-2 text-right tabular-nums">{a.set}</td>
-                      <td className="px-2 text-right tabular-nums">{a.due}</td>
-                      <td className="px-2 text-right tabular-nums">{orNone(a.on_time_rate, '%')}</td>
-                      <td className="px-2 text-right tabular-nums">{a.late}</td>
-                      <td className="px-2 text-right tabular-nums">{a.missed ? <Link className="font-semibold text-red-700 hover:underline dark:text-red-400" to={`/followups?owner=${a.id}`}>{a.missed}</Link> : 0}</td>
-                      <td className="px-2 text-right tabular-nums">{a.moved}</td>
-                      <td className="px-2 text-right tabular-nums">{a.calls}</td>
+                      <td className="px-2 text-right"><N v={a.set} /></td>
+                      <td className="px-2 text-right"><N v={a.due} /></td>
+                      <td className="px-2 text-right">
+                        <span className={cx('num block', a.on_time_rate == null ? 'text-muted' : 'font-medium text-ink')}>{orNone(a.on_time_rate, '%')}</span>
+                        {a.on_time_rate != null && <span className="mt-1 ml-auto block w-14"><Progress value={a.on_time_rate} size="sm" tone={scoreAccent(a.on_time_rate)} label={`${a.name}: ${a.on_time_rate}% on time`} /></span>}
+                      </td>
+                      <td className="px-2 text-right"><N v={a.late} /></td>
+                      <td className="px-2 text-right tabular-nums">{a.missed ? <Link className="inline-flex min-h-8 min-w-8 items-center justify-end font-bold text-danger underline-offset-2 hover:underline" aria-label={`${a.missed} missed. Open late follow-ups of ${a.name}.`} to={`/followups?view=overdue&owner=${a.id}`}>{a.missed}</Link> : <N v={0} />}</td>
+                      <td className="px-2 text-right"><N v={a.moved} /></td>
+                      <td className="px-2 text-right"><N v={a.calls} /></td>
                       <td className="px-2 text-right tabular-nums">{orNone(a.connect_rate, '%')}</td>
-                      <td className="px-2 text-right whitespace-nowrap tabular-nums">{orNone(a.response_minutes, ' min')}</td>
-                      <td className="px-2 text-right tabular-nums">{a.visits ? <Link className="hover:underline" to={`/visits?view=list&host=${encodeURIComponent(a.name)}`}>{a.visits}</Link> : 0}</td>
-                      <td className="px-2 text-right tabular-nums">{a.booked}</td>
+                      <td className="px-2 text-right whitespace-nowrap tabular-nums">{minutesText(a.response_minutes)}</td>
+                      <td className="px-2 text-right tabular-nums">{a.visits ? <Link className="font-medium text-ink underline-offset-2 hover:underline" to={`/visits?view=list&host=${encodeURIComponent(a.name)}`}>{a.visits}</Link> : <N v={0} />}</td>
+                      <td className="px-2 text-right"><N v={a.booked} /></td>
                       <td className="px-2 text-right tabular-nums">{orNone(a.target_score, '%')}</td>
                       <td className="px-4 text-right"><Badge tone={scoreTone(a.score)}>{orNone(a.score)}</Badge></td>
                     </tr>

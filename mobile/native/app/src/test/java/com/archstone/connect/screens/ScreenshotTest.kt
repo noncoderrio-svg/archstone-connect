@@ -1,5 +1,6 @@
 package com.archstone.connect.screens
 
+import com.archstone.connect.waitUntilDrawn
 import android.Manifest
 import android.app.Application
 import android.content.ComponentName
@@ -136,7 +137,7 @@ class ScreenshotTest(private val dark: Boolean) {
         }
     }
 
-    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntil(20_000) {
+    private fun waitFor(text: String, substring: Boolean = false) = compose.waitUntilDrawn(20_000) {
         compose.onAllNodesWithText(text, substring = substring, useUnmergedTree = true).fetchSemanticsNodes().isNotEmpty()
     }
 

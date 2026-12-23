@@ -40,12 +40,12 @@ val LightCrm = CrmColors(
     ok = Color(0xFF0F9D76), okSoft = Color(0xFFE1F5EE), okInk = Color(0xFF0B6B51),
     warn = Color(0xFFB7791F), warnSoft = Color(0xFFFDF3DC), warnInk = Color(0xFF7A4D0B),
     danger = Color(0xFFDC2626), dangerSoft = Color(0xFFFDEAEA), dangerInk = Color(0xFF991B1B),
-    wa = Color(0xFF128C4B), waSoft = Color(0xFFDCF3E5), waInk = Color(0xFF0B6B3A),
+    wa = Color(0xFF0E8043), waSoft = Color(0xFFDCF3E5), waInk = Color(0xFF0B6B3A),
     violet = Color(0xFF7C5CD6), violetSoft = Color(0xFFEFEAFD), violetInk = Color(0xFF5236A8),
     gold = Color(0xFFD4931F), goldSoft = Color(0xFFFDF1DC), goldInk = Color(0xFF87560C),
     navFrom = Color(0xFF16181D), navTo = Color(0xFF1B1E24), navInk = Color(0xFFECEEF1), navMuted = Color(0xFFA3A9B4), navAccent = Color(0xFFF26B4E),
     onBrand = Color(0xFFFFFFFF),
-    bannerFrom = Color(0xFFB5561F), bannerTo = Color(0xFF8E5B4C),
+    bannerFrom = Color(0xFFC4511B), bannerTo = Color(0xFFB63D2E),
     dangerSolid = Color(0xFFDC2626),
 )
 
@@ -57,12 +57,12 @@ val DarkCrm = CrmColors(
     ok = Color(0xFF3CC48A), okSoft = Color(0xFF0F2E25), okInk = Color(0xFFA7F3D0),
     warn = Color(0xFFF2B43C), warnSoft = Color(0xFF3A2A0B), warnInk = Color(0xFFFDE68A),
     danger = Color(0xFFF87171), dangerSoft = Color(0xFF3B1414), dangerInk = Color(0xFFFECACA),
-    wa = Color(0xFF128C4B), waSoft = Color(0xFF17452F), waInk = Color(0xFF86EFAC),
+    wa = Color(0xFF0E8043), waSoft = Color(0xFF17452F), waInk = Color(0xFF86EFAC),
     violet = Color(0xFFA78BFA), violetSoft = Color(0xFF251C45), violetInk = Color(0xFFDDD6FE),
     gold = Color(0xFFF2B43C), goldSoft = Color(0xFF3A2A0B), goldInk = Color(0xFFFDE68A),
     navFrom = Color(0xFF0E1013), navTo = Color(0xFF171A1F), navInk = Color(0xFFECEEF1), navMuted = Color(0xFFA3A9B4), navAccent = Color(0xFFF0643C),
     onBrand = Color(0xFFFFFFFF),
-    bannerFrom = Color(0xFFB5561F), bannerTo = Color(0xFF8E5B4C),
+    bannerFrom = Color(0xFFC4511B), bannerTo = Color(0xFFB63D2E),
     dangerSolid = Color(0xFFDC2626),
 )
 

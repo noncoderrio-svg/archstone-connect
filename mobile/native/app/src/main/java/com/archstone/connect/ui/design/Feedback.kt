@@ -1,9 +1,6 @@
 package com.archstone.connect.ui.design
 
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -35,12 +32,12 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
@@ -85,19 +82,19 @@ private fun CrmToast(data: SnackbarData) {
 
 // ---------- Empty and error states ----------
 
-/** A friendly empty state (web Empty): an icon chip, a title and one plain line, then an optional action. */
+/** A friendly empty state (web Empty): a soft icon, a title and one plain line, then an optional action. */
 @Composable
 fun EmptyState(icon: ImageVector, title: String, line: String, modifier: Modifier = Modifier, t: Tone = Tone.Brand, action: (@Composable () -> Unit)? = null) {
     val p = tone(t)
     Column(
-        modifier.fillMaxWidth().padding(horizontal = 32.dp, vertical = 40.dp),
+        modifier.fillMaxWidth().enterMotion().padding(horizontal = 32.dp, vertical = 36.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         Box(
-            Modifier.size(80.dp).clip(CircleShape).background(Brush.radialGradient(listOf(p.bg, p.bg.copy(alpha = 0.35f)))),
+            Modifier.size(72.dp).clip(CircleShape).background(p.bg),
             contentAlignment = Alignment.Center,
-        ) { IconChip(icon, t = t, size = ChipSize.Lg) }
+        ) { Icon(icon, null, Modifier.size(30.dp), tint = p.fg) }
         Text(title, style = CrmText.cardTitle, textAlign = TextAlign.Center, color = Crm.colors.ink)
         Text(line, style = CrmText.body, textAlign = TextAlign.Center, color = Crm.colors.muted)
         if (action != null) { Spacer(Modifier.height(4.dp)); action() }
@@ -142,7 +139,7 @@ private fun NoteBox(text: String, t: Tone, icon: ImageVector, modifier: Modifier
         Spacer(Modifier.width(8.dp))
         Text(text, style = CrmText.body.copy(fontSize = CrmText.hint.fontSize.times(1.07f)), color = p.fg, modifier = Modifier.weight(1f).padding(vertical = 8.dp))
         if (actionLabel != null && onAction != null) {
-            Box(Modifier.heightIn(min = 44.dp).clip(CrmShape.button).clickable(role = Role.Button, onClick = onAction).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+            Box(Modifier.heightIn(min = 48.dp).clip(CrmShape.button).clickable(role = Role.Button, onClick = onAction).padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
                 Text(actionLabel, style = CrmText.button, color = p.fg)
             }
         }
@@ -162,13 +159,19 @@ fun OfflineBanner(text: String = "You're offline. Showing what was loaded last."
 
 // ---------- Loading ----------
 
-/** A shimmering placeholder block (web .skeleton: surface-2, 12dp corners, a slow pulse). */
+/** A placeholder block: it breathes a few times, then rests (a long wait never keeps the screen redrawing). */
 @Composable
 fun Skeleton(modifier: Modifier = Modifier, height: Dp = 16.dp, delayMs: Int = 0) {
-    val t = rememberInfiniteTransition(label = "skeleton")
-    val a by t.animateFloat(1f, 0.45f, infiniteRepeatable(tween(700, delayMillis = delayMs), RepeatMode.Reverse), label = "alpha")
-    val bg = if (crmDark()) androidx.compose.ui.graphics.Color(0xFF262A33) else Crm.colors.line.copy(alpha = 0.7f)
-    Box(modifier.height(height).alpha(a).clip(RoundedCornerShape(Radius.sm)).background(bg))
+    val still = reducedMotion()
+    val a = remember { Animatable(1f) }
+    LaunchedEffect(Unit) {
+        if (!still) repeat(3) { i ->
+            a.animateTo(0.5f, tween(Motion.long, delayMillis = if (i == 0) delayMs else 0))
+            a.animateTo(1f, tween(Motion.long))
+        }
+    }
+    val c = Crm.colors
+    Box(modifier.height(height).graphicsLayer { alpha = a.value }.clip(RoundedCornerShape(Radius.sm)).background(mix(c.ink, if (crmDark()) 0.1f else 0.08f, c.surface)))
 }
 
 /** Placeholders shaped like list rows with an avatar, inside cards. */
@@ -176,14 +179,14 @@ fun Skeleton(modifier: Modifier = Modifier, height: Dp = 16.dp, delayMs: Int = 0
 fun SkeletonCards(count: Int = 6, modifier: Modifier = Modifier) {
     Column(modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
         repeat(count) { i ->
-            CrmCard {
+            CrmCard(Modifier.enterMotion(i)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Skeleton(Modifier.size(44.dp).clip(CircleShape), 44.dp, i * 80)
+                    Skeleton(Modifier.size(44.dp).clip(CircleShape), 44.dp, i * 60)
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Skeleton(Modifier.fillMaxWidth(0.55f), 14.dp, i * 80)
-                        Skeleton(Modifier.fillMaxWidth(0.8f), 11.dp, i * 80)
-                        Skeleton(Modifier.fillMaxWidth(0.35f), 11.dp, i * 80)
+                        Skeleton(Modifier.fillMaxWidth(0.55f), 14.dp, i * 60)
+                        Skeleton(Modifier.fillMaxWidth(0.8f), 11.dp, i * 60)
+                        Skeleton(Modifier.fillMaxWidth(0.35f), 11.dp, i * 60)
                     }
                 }
             }
@@ -197,7 +200,7 @@ fun SkeletonTiles(count: Int = 4, modifier: Modifier = Modifier) {
     Column(modifier, verticalArrangement = Arrangement.spacedBy(12.dp)) {
         (0 until count).chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                row.forEach { i -> Skeleton(Modifier.weight(1f), 84.dp, i * 120) }
+                row.forEach { i -> Skeleton(Modifier.weight(1f).clip(CrmShape.card), 96.dp, i * 60) }
                 if (row.size == 1) Spacer(Modifier.weight(1f))
             }
         }

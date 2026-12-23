@@ -51,9 +51,9 @@ object CrmText {
     /** Button text (web text-sm font-medium; a little bigger on phones). */
     val button = TextStyle(fontFamily = AnekLatin, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, lineHeight = 20.sp)
 
-    /** Big numbers on stat tiles (web 28px bold, tabular, -0.02em). */
-    val statValue = TextStyle(fontFamily = AnekLatin, fontWeight = FontWeight.Bold, fontSize = 28.sp, lineHeight = 32.sp, letterSpacing = (-0.56).sp, fontFeatureSettings = tabular)
-    val heroValue = TextStyle(fontFamily = AnekLatin, fontWeight = FontWeight.Bold, fontSize = 30.sp, lineHeight = 34.sp, letterSpacing = (-0.6).sp, fontFeatureSettings = tabular)
+    /** Big numbers: the heroes of a tile or card. Tabular, so they never jump while counting. */
+    val statValue = TextStyle(fontFamily = AnekLatin, fontWeight = FontWeight.ExtraBold, fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.6).sp, fontFeatureSettings = tabular)
+    val heroValue = TextStyle(fontFamily = AnekLatin, fontWeight = FontWeight.ExtraBold, fontSize = 36.sp, lineHeight = 42.sp, letterSpacing = (-0.8).sp, fontFeatureSettings = tabular)
 
     /** Small count numbers in pills and tabs (web .num 11px semibold). */
     val count = TextStyle(fontFamily = AnekLatin, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, lineHeight = 14.sp, fontFeatureSettings = tabular)

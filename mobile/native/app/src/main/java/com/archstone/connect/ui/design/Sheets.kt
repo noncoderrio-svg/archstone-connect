@@ -29,7 +29,7 @@ import com.archstone.connect.data.Domain.Tone
 import com.archstone.connect.ui.theme.Crm
 
 /**
- * A bottom sheet (web dialogs slide up as sheets on phones): surface colour, 24dp top corners, a short grab handle,
+ * A bottom sheet (web dialogs slide up as sheets on phones): surface colour, 28dp top corners, a short grab handle,
  * an optional icon chip + title + line, then the content. Primary actions go at the bottom, in thumb reach.
  */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -52,7 +52,7 @@ fun CrmBottomSheet(
         shape = CrmShape.sheet,
         containerColor = c.surface,
         contentColor = c.ink,
-        dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 40.dp, height = 4.dp).clip(CrmShape.chip).background(c.line)) },
+        dragHandle = { Box(Modifier.padding(top = 10.dp, bottom = 6.dp).size(width = 40.dp, height = 4.dp).clip(CrmShape.chip).background(c.muted.copy(alpha = 0.45f))) },
     ) {
         Column(Modifier.fillMaxWidth().navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             if (title != null) SheetTitle(title, subtitle, icon, iconTone)

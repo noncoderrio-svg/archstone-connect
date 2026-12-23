@@ -3,9 +3,11 @@ package com.archstone.connect.ui.design
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -29,11 +31,9 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -42,6 +42,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import com.archstone.connect.data.Domain.Tone
 import com.archstone.connect.ui.theme.Crm
 
@@ -49,9 +50,9 @@ import com.archstone.connect.ui.theme.Crm
 fun statTone(index: Int): Tone = when (index % 4) { 0 -> Tone.Brand; 1 -> Tone.Ok; 2 -> Tone.Accent; else -> Tone.Violet }
 
 /**
- * A stat tile (web .stat): card with a glowing colour bar on the left edge, a soft glow of the colour in the corner,
- * label + icon chip on top, the big number, and a hint or delta under it. [alert] turns it red (web stat-alert).
- * Tappable when [onClick] is given (shows the → like the web tile).
+ * A stat tile: a small quiet label, then the number as the hero (it counts up once). Neutral by default; [alert] turns
+ * the number and icon red, and a Danger or Warn [t] colours the icon only, so colour always means something.
+ * Tappable when [onClick] is given.
  */
 @Composable
 fun StatTile(
@@ -69,32 +70,34 @@ fun StatTile(
 ) {
     val c = Crm.colors
     val tn = if (alert) Tone.Danger else t
-    val color = tone(tn).dot
+    val iconInk = if (tn == Tone.Danger || tn == Tone.Warn) tone(tn).dot else c.muted
     val shape = CrmShape.card
+    val press = remember { MutableInteractionSource() }
+    // Long values ("₹12.5 Cr") step down in size so they stay on one line in a half-width tile.
+    val figure = when {
+        value.length > 9 -> CrmText.statValue.copy(fontSize = 20.sp)
+        value.length > 6 -> CrmText.statValue.copy(fontSize = 24.sp)
+        else -> CrmText.statValue
+    }
     Box(
-        modifier.fillMaxWidth().heightIn(min = 96.dp).cardShadow(shape).clip(shape).background(c.surface)
-            .drawBehind {
-                drawCircle(Brush.radialGradient(listOf(color.copy(alpha = 0.13f), Color.Transparent), center = Offset(size.width, 0f), radius = 150.dp.toPx()), 150.dp.toPx(), Offset(size.width, 0f))
-                val top = 12.dp.toPx()
-                drawRoundRect(
-                    Brush.verticalGradient(listOf(color, color.copy(alpha = 0.35f)), startY = top, endY = size.height - top),
-                    topLeft = Offset(0f, top), size = Size(4.dp.toPx(), size.height - 2 * top), cornerRadius = CornerRadius(4.dp.toPx()),
-                )
-            }
+        modifier.fillMaxWidth().heightIn(min = 96.dp)
+            .then(if (onClick != null) Modifier.pressScale(press) else Modifier)
+            .cardShadow(shape).clip(shape)
+            .background(if (alert) mix(c.danger, if (crmDark()) 0.08f else 0.04f, c.surface) else c.surface)
             .border(1.dp, cardBorder(), shape)
-            .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
-            .padding(start = 16.dp, end = 14.dp, top = 12.dp, bottom = 12.dp),
+            .then(if (onClick != null) Modifier.focusRing(press, shape).clickable(press, LocalIndication.current, role = Role.Button, onClick = onClick) else Modifier)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
     ) {
         Column {
             Row(verticalAlignment = Alignment.Top) {
-                Text(label, style = CrmText.hint, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(top = 2.dp))
-                if (icon != null) IconChip(icon, t = tn, size = ChipSize.Sm)
+                Text(label, style = CrmText.hint, color = c.muted, maxLines = 2, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
+                if (icon != null) Icon(icon, null, Modifier.padding(start = 6.dp).size(18.dp), tint = iconInk)
                 else if (onClick != null) Icon(Icons.AutoMirrored.Outlined.ArrowForward, null, Modifier.size(15.dp), tint = c.muted)
             }
-            Row(verticalAlignment = Alignment.Bottom) {
-                if (loading) Box(Modifier.weight(1f).padding(vertical = 4.dp)) { Skeleton(Modifier.width(44.dp), 24.dp) }
-                else Text(value, style = CrmText.statValue, color = if (alert) c.danger else c.ink, maxLines = 1, modifier = Modifier.weight(1f))
-                if (spark != null && spark.size > 1) Sparkline(spark, Modifier.size(64.dp, 24.dp), color)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (loading) Box(Modifier.weight(1f).padding(vertical = 6.dp)) { Skeleton(Modifier.width(44.dp), 24.dp) }
+                else CountUpText(value, figure, if (alert) c.danger else c.ink, Modifier.weight(1f))
+                if (spark != null && spark.size > 1) Sparkline(spark, Modifier.size(64.dp, 24.dp), tone(tn).dot)
             }
             if (hint != null || delta != null) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -106,17 +109,18 @@ fun StatTile(
     }
 }
 
-/** The one number that matters most, on the banner colours with the light skyline (web stat-hero). */
+/** The one number that matters most, on the banner colours. */
 @Composable
 fun HeroStat(label: String, value: String, modifier: Modifier = Modifier, hint: String? = null, icon: ImageVector? = null, onClick: (() -> Unit)? = null) {
-    HeroBanner(modifier.then(if (onClick != null) Modifier.clip(CrmShape.card).clickable(role = Role.Button, onClick = onClick) else Modifier), shape = CrmShape.card, padding = androidx.compose.foundation.layout.PaddingValues(18.dp)) {
+    HeroBanner(modifier.then(if (onClick != null) Modifier.clip(CrmShape.card).clickable(role = Role.Button, onClick = onClick) else Modifier), shape = CrmShape.card, padding = androidx.compose.foundation.layout.PaddingValues(20.dp)) {
         Column {
-            Row(verticalAlignment = Alignment.Top) {
-                Text(label, style = CrmText.label, color = Color.White.copy(alpha = 0.8f), modifier = Modifier.weight(1f))
-                if (icon != null) Box(Modifier.size(40.dp).clip(CrmShape.iconChip).background(Color.White.copy(alpha = 0.15f)), contentAlignment = Alignment.Center) { Icon(icon, null, tint = Color.White) }
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(label, style = CrmText.label, color = heroInk, modifier = Modifier.weight(1f))
+                if (icon != null) Icon(icon, null, Modifier.size(22.dp), tint = heroInk)
             }
-            Text(value, style = CrmText.heroValue, color = Color.White)
-            if (hint != null) Text(hint, style = CrmText.hint, color = Color.White.copy(alpha = 0.8f))
+            Spacer(Modifier.height(4.dp))
+            CountUpText(value, CrmText.heroValue, heroInk)
+            if (hint != null) Text(hint, style = CrmText.hint, color = heroInk)
         }
     }
 }
@@ -138,22 +142,29 @@ fun DeltaPill(d: Delta) {
     if (d.label != null) Text(d.label, style = CrmText.caption, color = Crm.colors.muted)
 }
 
-/** A meter (web Progress): the fill slides in once inside a rounded track. [value] 0..1. */
+/** A meter: the fill slides in once inside a rounded track (drawn, so nothing is measured again). [value] 0..1. */
 @Composable
 fun ProgressBar(value: Float, modifier: Modifier = Modifier, t: Tone = Tone.Brand, height: Dp = 8.dp) {
-    val p = tone(t)
+    val fill = tone(t).dot
+    val track = progressTrack()
     val anim = remember { Animatable(0f) }
-    LaunchedEffect(value) { anim.animateTo(value.coerceIn(0f, 1f), tween(Motion.slow * 3, easing = Motion.out)) }
-    Box(modifier.fillMaxWidth().height(height).clip(CrmShape.chip).background(Crm.colors.surface2)) {
-        Box(Modifier.fillMaxWidth(anim.value).height(height).clip(CrmShape.chip).background(Brush.horizontalGradient(listOf(p.dot.copy(alpha = 0.75f), p.dot))))
+    LaunchedEffect(value) { anim.animateTo(value.coerceIn(0f, 1f), tween(Motion.long, easing = Motion.out)) }
+    Canvas(modifier.fillMaxWidth().height(height)) {
+        val r = CornerRadius(size.height / 2f)
+        drawRoundRect(track, cornerRadius = r)
+        if (anim.value > 0f) drawRoundRect(fill, size = Size((size.width * anim.value).coerceAtLeast(size.height).coerceAtMost(size.width), size.height), cornerRadius = r)
     }
 }
+
+/** The empty part of meters and rings: visible on the page and on a card. */
+@Composable
+internal fun progressTrack(): Color = Crm.colors.let { mix(it.ink, if (crmDark()) 0.12f else 0.08f, it.surface) }
 
 /** A ring that fills to [value] 0..1 (web Ring), with content in the middle. */
 @Composable
 fun Ring(value: Float, modifier: Modifier = Modifier, size: Dp = 56.dp, stroke: Dp = 6.dp, t: Tone = Tone.Brand, content: @Composable () -> Unit = {}) {
     val p = tone(t)
-    val track = Crm.colors.surface2
+    val track = progressTrack()
     val anim = remember { Animatable(0f) }
     LaunchedEffect(value) { anim.animateTo(value.coerceIn(0f, 1f), tween(Motion.chart, easing = Motion.out)) }
     Box(modifier.size(size), contentAlignment = Alignment.Center) {

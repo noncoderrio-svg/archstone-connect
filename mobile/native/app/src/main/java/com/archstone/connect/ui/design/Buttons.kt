@@ -1,8 +1,11 @@
 package com.archstone.connect.ui.design
 
+import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
@@ -21,6 +24,7 @@ import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -52,12 +56,12 @@ private class Look(val fill: Brush, val ink: Color, val border: Color?)
 private fun look(v: ButtonVariant, enabled: Boolean = true): Look {
     val c = Crm.colors
     // A disabled button gets one neutral look (no brand fill, muted ink) so it never reads as tappable.
-    if (!enabled && v != ButtonVariant.Ghost) return Look(SolidColor(c.surface2), c.muted, c.line)
+    if (!enabled && v != ButtonVariant.Ghost) return Look(SolidColor(quietFill()), c.muted, cardBorder())
     if (!enabled) return Look(SolidColor(Color.Transparent), c.muted, null)
     return when (v) {
         ButtonVariant.Primary -> Look(brandGradient(), c.onBrand, null)
-        ButtonVariant.Secondary -> Look(SolidColor(c.surface), c.ink, cardBorder())
-        ButtonVariant.Soft -> Look(SolidColor(c.brandSoft), c.brandInk, c.brand.copy(alpha = 0.2f))
+        ButtonVariant.Secondary -> Look(SolidColor(quietFill()), c.ink, cardBorder())
+        ButtonVariant.Soft -> Look(SolidColor(c.brandSoft), c.brandInk, null)
         ButtonVariant.Ghost -> Look(SolidColor(Color.Transparent), c.brandInk, null)
         ButtonVariant.Danger -> Look(SolidColor(c.dangerSolid), Color.White, null)
         ButtonVariant.WhatsApp -> Look(SolidColor(c.wa), Color.White, null)
@@ -83,13 +87,16 @@ fun CrmButton(
     val l = look(variant, enabled)
     val haptics = LocalHapticFeedback.current
     val active = enabled && !loading
+    val press = remember { MutableInteractionSource() }
     Row(
         modifier.heightIn(min = size.height).widthIn(min = size.height)
+            .pressScale(press)
             .then(if (variant == ButtonVariant.Primary && active) Modifier.cardShadow(shape) else Modifier)
             .clip(shape)
             .background(l.fill)
             .then(if (l.border != null) Modifier.border(1.dp, l.border, shape) else Modifier)
-            .clickable(enabled = active, role = Role.Button) { if (haptic) haptics.performHapticFeedback(HapticFeedbackType.LongPress); onClick() }
+            .focusRing(press, shape)
+            .clickable(press, LocalIndication.current, enabled = active, role = Role.Button) { if (haptic) haptics.performHapticFeedback(HapticFeedbackType.LongPress); onClick() }
             .padding(horizontal = size.padX),
         horizontalArrangement = Arrangement.Center,
         verticalAlignment = Alignment.CenterVertically,
@@ -115,7 +122,7 @@ fun CrmButton(
     haptic: Boolean = false,
 ) = CrmButton(onClick, modifier, variant, size, enabled, loading, haptic) {
     if (icon != null) { Icon(icon, null, Modifier.size(size.icon)); Spacer(Modifier.width(8.dp)) }
-    Text(text, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    FitText(text)
 }
 
 /** The screen's main action: brand gradient, 56dp tall, full width. */
@@ -142,7 +149,7 @@ fun GhostButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier
     CrmButton(onClick, modifier, ButtonVariant.Ghost, ButtonSize.Md, enabled) {
         val ink = if (!enabled) Crm.colors.muted else color ?: Crm.colors.brandInk
         if (icon != null) { Icon(icon, null, Modifier.size(18.dp), tint = ink); Spacer(Modifier.width(6.dp)) }
-        Text(text, color = if (enabled) ink else Crm.colors.muted, maxLines = 1)
+        FitText(text, color = ink)
     }
 
 /** A 48dp icon button (web IconButton). [t] gives it a soft tone background, as on the lead actions. */
@@ -158,10 +165,12 @@ fun IconAction(
     badge: Int? = null,
 ) {
     val p = t?.let { tone(it) }
+    val press = remember { MutableInteractionSource() }
     Box(
-        modifier.size(48.dp).clip(CrmShape.button)
+        modifier.size(48.dp).pressScale(press, 0.92f).clip(CrmShape.button)
             .then(if (p != null) Modifier.background(p.bg) else Modifier)
-            .clickable(enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
+            .focusRing(press, CrmShape.button)
+            .clickable(press, LocalIndication.current, enabled = enabled, role = Role.Button, onClickLabel = label, onClick = onClick)
             .alpha(if (enabled) 1f else 0.5f),
         contentAlignment = Alignment.Center,
     ) {
@@ -183,8 +192,9 @@ fun CountBadge(count: Int, modifier: Modifier = Modifier) {
 }
 
 /**
- * A coloured action tile: an icon over a label, 64dp+, in a row of equals (Call / WhatsApp / Note). [solid] makes it
- * the row's main action, like the web: Brand = the brand gradient, Wa = solid WhatsApp green, both with white ink.
+ * An action tile: an icon over a label, 64dp+, in a row of equals (Call / WhatsApp / Note). [solid] makes it
+ * the row's main action: Brand = the brand gradient, Wa = solid WhatsApp green, both with white ink. The rest stay
+ * quiet: a neutral tile where only the icon carries the tone.
  */
 @Composable
 fun RowScope.ActionTile(label: String, icon: ImageVector, t: Tone, enabled: Boolean = true, solid: Boolean = false, onClick: () -> Unit) {
@@ -192,26 +202,28 @@ fun RowScope.ActionTile(label: String, icon: ImageVector, t: Tone, enabled: Bool
     val c = Crm.colors
     val haptics = LocalHapticFeedback.current
     val fill: Brush = when {
-        !enabled -> SolidColor(c.surface2)
+        !enabled -> SolidColor(quietFill())
         solid && t == Tone.Wa -> SolidColor(c.wa)
         solid -> brandGradient()
-        else -> SolidColor(p.bg)
+        else -> SolidColor(quietFill())
     }
-    val ink = when { !enabled -> c.muted; solid -> Color.White; else -> p.fg }
+    val ink = when { !enabled -> c.muted; solid -> Color.White; else -> c.ink }
+    val press = remember { MutableInteractionSource() }
     androidx.compose.foundation.layout.Column(
-        Modifier.weight(1f).heightIn(min = 64.dp)
+        Modifier.weight(1f).heightIn(min = 64.dp).pressScale(press)
             .then(if (solid && enabled) Modifier.cardShadow(CrmShape.bigButton) else Modifier)
             .clip(CrmShape.bigButton)
             .background(fill)
-            .then(if (solid && enabled) Modifier else Modifier.border(1.dp, if (enabled) p.dot.copy(alpha = 0.18f) else c.line, CrmShape.bigButton))
-            .clickable(enabled = enabled, role = Role.Button) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onClick() }
-            .padding(vertical = 10.dp),
+            .then(if (solid && enabled) Modifier else Modifier.border(1.dp, cardBorder(), CrmShape.bigButton))
+            .focusRing(press, CrmShape.bigButton)
+            .clickable(press, LocalIndication.current, enabled = enabled, role = Role.Button) { haptics.performHapticFeedback(HapticFeedbackType.LongPress); onClick() }
+            .padding(horizontal = 3.dp, vertical = 10.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Icon(icon, null, tint = ink, modifier = Modifier.size(22.dp))
+        Icon(icon, null, tint = if (enabled && !solid) p.fg else ink, modifier = Modifier.size(22.dp))
         Spacer(Modifier.size(4.dp))
-        Text(label, style = CrmText.label, color = ink)
+        FitText(label, style = capScale(CrmText.label, 1.15f), color = ink, min = 10.sp)
     }
 }
 

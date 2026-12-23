@@ -275,7 +275,7 @@ private fun ToolRow(r: JsonObject, onOpenChat: (Long) -> Unit) {
             Field("Rows", r.long("result_rows")?.toString())
             Field("Time", r.d("duration_ms")?.let { "${AiLogic.count(it)} ms" })
             r.s("error")?.takeIf { it.isNotBlank() }?.let { Field("Problem", it) }
-            Field("Chat", chatId?.let { "#$it — tap to open" })
+            Field("Chat", chatId?.let { "#$it, tap to open" })
         }
     }
 }

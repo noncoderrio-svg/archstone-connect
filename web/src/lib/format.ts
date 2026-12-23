@@ -97,6 +97,7 @@ export const localToUtc = (value: string) => new Date(value).toISOString().slice
 
 export const lakhs = (v?: number | null) => {
   if (v === null || v === undefined) return '—';
+  if (v === 0) return '₹0';
   return v >= 100 ? `₹${(v / 100).toFixed(2).replace(/\.?0+$/, '')} Cr` : `₹${v} L`;
 };
 

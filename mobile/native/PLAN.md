@@ -50,3 +50,10 @@ Single-activity Compose app, Navigation Compose, ViewModel + StateFlow, Kotlin c
 - **Roborazzi (Robolectric) screenshot tests** for every main screen with fake data, light + dark, phone size, written to `mobile/native/app/screenshots/*.png` — these are how the owner reviews the UI.
 - `assembleDebug` succeeds; aapt2 badging shows package com.archstone.connect, versionCode 7, versionName 2.0, the permissions list; apksigner cert matches.
 - `docs/NATIVE-APP.md`: what's native, what opens as web, permissions, how to build, how to install over 1.5.
+
+## 3.1 (23 Dec 2026)
+
+- versionName 3.1, versionCode 11. Same certificate as 3.0 (`61eaa2dc...b921`), so it installs over 3.0.
+- Design pass "calm cockpit" on web and app: one main action per screen, large figures, colour only for meaning. No server change.
+- New: `ui/home/NextUp.kt` (next best action), `ui/design/MotionKit.kt` (shared motion), web `components/FigureStrip.tsx`.
+- Tests: screens can rarely time out because the test rule resumes loads on a worker thread; see `UiWait.kt`.

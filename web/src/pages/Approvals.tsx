@@ -45,7 +45,7 @@ export default function Approvals() {
           <Stat label="Rejected" value={count('rejected')} tone="danger" icon={<CircleX size={16} />} active={f.status === 'rejected'} onClick={() => set({ status: f.status === 'rejected' ? '' : 'rejected' })} />
         </div>
       )}
-      <FilterBar search={<SearchBox placeholder="Search customer, project or unit" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={rows.length} total={data.approvals.length} noun="requests">
+      <FilterBar search={<SearchBox label="Search customer, project or unit" placeholder="Search customer or unit" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={rows.length} total={data.approvals.length} noun="requests">
         <DatePill label="Requested" preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => set({ date, from, to })} />
         <FilterPill label="Status" value={f.status} options={optionsFrom<any>(data.approvals, (a) => a.status)} onChange={(status) => set({ status })} />
         <FilterPill label="Type" value={f.type} options={optionsFrom<any>(data.approvals, (a) => a.type)} onChange={(type) => set({ type })} />

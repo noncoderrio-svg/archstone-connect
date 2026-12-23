@@ -388,7 +388,7 @@ object CallerCard {
         // Open the lead in the app.
         card.addView(text("Open lead", 15f, 0xFFFFFFFF.toInt(), bold).apply {
             gravity = Gravity.CENTER; minHeight = dp(c, 48)
-            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFFB5561F.toInt(), 0xFF8E5B4C.toInt())).apply { cornerRadius = dp(c, 18).toFloat() }
+            background = GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT, intArrayOf(0xFFC4511B.toInt(), 0xFFB63D2E.toInt())).apply { cornerRadius = dp(c, 18).toFloat() }
             setOnClickListener { hide(c); runCatching { c.startActivity(openLead(c, info.leadId)) } }
         }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(c, 14) })
 

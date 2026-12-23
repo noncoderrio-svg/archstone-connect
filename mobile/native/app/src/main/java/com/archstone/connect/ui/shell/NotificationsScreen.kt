@@ -75,7 +75,7 @@ fun NotificationsScreen(ui: NotificationsUi, onBack: () -> Unit, onRefresh: () -
                 TabItem(t.label, ui.items.count { it.readAt == null && (t == NotifTab.All || notificationTab(it) == t) }.takeIf { it > 0 })
             },
             selected = tab.ordinal, onSelect = { tab = NotifTab.entries[it] },
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            modifier = Modifier.padding(vertical = 4.dp),
         )
         PullToRefreshBox(isRefreshing = ui.loading && ui.items.isNotEmpty(), onRefresh = onRefresh, modifier = Modifier.fillMaxSize()) {
             when {

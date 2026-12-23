@@ -1,5 +1,7 @@
 package com.archstone.connect
 
+import androidx.core.view.WindowCompat
+import androidx.compose.runtime.DisposableEffect
 import android.content.Intent
 import android.os.Build
 import android.os.Bundle
@@ -60,7 +62,13 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val theme by graph.prefs.themeChoice.collectAsStateWithLifecycle(initialValue = ThemeChoice.Dark)
-            ArchstoneTheme(dark = isDark(theme)) {
+            val dark = isDark(theme)
+            // The clock and battery icons follow the app's own theme, which can differ from the phone's.
+            DisposableEffect(dark) {
+                WindowCompat.getInsetsController(window, window.decorView).run { isAppearanceLightStatusBars = !dark; isAppearanceLightNavigationBars = !dark }
+                onDispose {}
+            }
+            ArchstoneTheme(dark = dark) {
                 // Large text (Display & text size) covers sign-in and onboarding too, not only the app's screens.
                 LargeTextScope {
                     AppRoot(graph, theme, pendingLink, consumeLink = { pendingLink.value = null }, onRoute = { currentRoute = it })

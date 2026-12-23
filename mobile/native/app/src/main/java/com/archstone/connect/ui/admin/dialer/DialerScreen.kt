@@ -137,7 +137,7 @@ fun DialerScreen(graph: AppGraph, session: Session, nav: DialerNav, startList: L
         PageBackground {
             Column(Modifier.fillMaxSize()) {
                 CrmTopBar("Calling", subtitle = name, onBack = { active = -1; load.reload() })
-                Box(Modifier.weight(1f)) { CallingScreen(vm, onOpenLead = nav.openLead) }
+                Box(Modifier.weight(1f)) { CallingScreen(vm, onOpenLead = nav.openLead, showTitle = false) }
             }
         }
         return

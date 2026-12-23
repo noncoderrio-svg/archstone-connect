@@ -1,8 +1,8 @@
 import {
-  Check, Palette, Activity, AlarmClock, Award, BadgeCheck, Bell, Building2, CalendarCheck, CalendarDays, ChartColumn, FolderOpen, Handshake, Landmark, LayoutDashboard, LogOut, Megaphone, Menu, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, ReceiptIndianRupee, Route, Search, Settings, Sparkles, Sun, Users, UserCog, Wallet, WifiOff, X,
+  Check, Mic, Palette, Activity, AlarmClock, Award, BadgeCheck, Bell, Building2, CalendarCheck, CalendarDays, ChartColumn, FolderOpen, Handshake, Landmark, LayoutDashboard, LogOut, Megaphone, Menu, MessageCircle, Moon, PanelLeftClose, PanelLeftOpen, Phone, PhoneCall, ReceiptIndianRupee, Route, Search, Settings, Sparkles, Sun, Users, UserCog, Wallet, WifiOff, X,
   CalendarClock, Ellipsis, UserPlus, ArrowDown, ArrowUp, GripVertical, Pin, PinOff, ShieldAlert, BrainCircuit, ListChecks, Flame, ListOrdered, ScrollText,
 } from 'lucide-react';
-import { useCallback, useEffect, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent, type ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type FormEvent, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { Link, NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { BOOKING_ROLES, CLOSING_ROLES, LEAD_ROLES, ROLE_LABELS, type Action, type FeatureKey } from '../../../shared/domain.ts';
 import { POPUP_KINDS } from '../lib/alerts.ts';
@@ -20,7 +20,7 @@ import { Assistant, openAssistant } from './Assistant.tsx';
 import { BulletinBar } from './Bulletin.tsx';
 import { CommandPalette } from './Palette.tsx';
 import { MAX_PINS } from '../../../shared/pins.ts';
-import { Button, Card, ContextMenu, Empty, IconButton, Input, Logo, Skyline, cx, useToast } from './ui.tsx';
+import { Button, Card, ContextMenu, Empty, IconButton, Input, Kbd, Logo, cx, useToast } from './ui.tsx';
 
 type NavGroup = 'Daily work' | 'Sales' | 'Growth' | 'Admin';
 /** `feature`: the Settings → Features switch this page belongs to. While it is off the page is hidden everywhere. */
@@ -134,20 +134,24 @@ function useSidebarCollapsed() {
 }
 
 /** Colour theme picker in the top bar. Each theme changes only the brand and menu colours, and is saved on this device. */
-function ThemePicker({ theme, onPick }: { theme: string; onPick: (t: any) => void }) {
+function ThemePicker({ theme, onPick, dark, onDark, className, place = 'below' }: { theme: string; onPick: (t: any) => void; dark: boolean; onDark: () => void; className?: string; place?: 'below' | 'above' }) {
   const [open, setOpen] = useState(false);
   useEscape(open, useCallback(() => setOpen(false), []));
   return (
     <div className="relative">
-      <IconButton label="Colour theme" onClick={() => setOpen((o) => !o)} aria-expanded={open}><Palette size={19} /></IconButton>
+      <IconButton label="Colour theme" onClick={() => setOpen((o) => !o)} aria-haspopup="menu" aria-expanded={open} className={className}><Palette size={19} /></IconButton>
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
-          <div className="pop absolute right-0 z-40 mt-1 w-52 rounded-2xl border border-line bg-surface p-1.5 shadow-[var(--shadow-pop)]" role="menu" aria-label="Colour theme">
+          <div className={cx('pop absolute right-0 z-40 w-56 rounded-2xl border border-line bg-surface p-1.5 text-body shadow-[var(--shadow-pop)]', place === 'above' ? 'bottom-full mb-1' : 'mt-1')} role="menu" aria-label="Colour theme">
+            <button type="button" role="menuitem" onClick={() => { onDark(); setOpen(false); }} className="flex min-h-11 w-full items-center gap-2.5 rounded-xl px-2.5 text-left text-sm font-medium text-ink hover:bg-surface-2">
+              <span className="grid size-5 shrink-0 place-items-center text-muted">{dark ? <Sun size={17} /> : <Moon size={17} />}</span>{dark ? 'Use light mode' : 'Use dark mode'}
+            </button>
+            <div className="mx-2.5 my-1 h-px bg-line" aria-hidden="true" />
             {COLOR_THEMES.map((t) => (
               <button key={t.key} type="button" role="menuitemradio" aria-checked={theme === t.key} onClick={() => { onPick(t.key); setOpen(false); }}
-                className={cx('flex min-h-10 w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm hover:bg-surface-2', theme === t.key && 'bg-surface-2 font-medium text-ink')}>
-                <span className="size-5 shrink-0 rounded-full ring-2 ring-white/70 dark:ring-black/30" style={{ background: t.swatch }} />
+                className={cx('flex min-h-11 w-full items-center gap-2.5 rounded-xl px-2.5 py-2 text-left text-sm hover:bg-surface-2', theme === t.key && 'bg-surface-2 font-medium text-ink')}>
+                <span className="size-5 shrink-0 rounded-full" style={{ background: t.swatch }} />
                 <span className="flex-1">{t.label}</span>
                 {theme === t.key && <Check size={15} className="text-brand-ink" />}
               </button>
@@ -251,7 +255,7 @@ function usePins(items: NavItem[]): PinsApi {
   return { pinned, ids: new Set(stored ?? []), fresh, tip: stored !== null && !pinned.length && !tipSeen, dismissTip, pin, unpin, move, reorder };
 }
 
-function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle }: { items: NavItem[]; counts: Counts; pins: PinsApi; onNavigate?: () => void; collapsed?: boolean; onToggle?: () => void }) {
+function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle, look }: { items: NavItem[]; counts: Counts; pins: PinsApi; onNavigate?: () => void; collapsed?: boolean; onToggle?: () => void; look?: ReactNode }) {
   const { user, logout, can } = useAuth();
   const { bind, node: tipNode } = useRailTip(collapsed);
   const overdue = counts?.overdue ?? 0;
@@ -285,6 +289,8 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
     const badge = badges[item.to]?.n ? badges[item.to] : null;
     const pinned = pins.ids.has(item.to);
     const current = item.to === '/' ? pathname === '/' : pathname === item.to || pathname.startsWith(`${item.to}/`);
+    // A pinned page is listed twice. Only its pinned row lights up, so there is one "you are here" mark in the menu.
+    const lit = current && (inPinned || !pins.pinned.some((p) => p.to === item.to));
     const openMenu = (anchor: HTMLElement) => setMenu({ item, anchor });
     const at = inPinned ? pins.pinned.findIndex((p) => p.to === item.to) : -1;
     const canDrag = inPinned && !collapsed && pins.pinned.length > 1;
@@ -322,20 +328,19 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
           end={item.to === '/'}
           draggable={false}
           onClick={onNavigate}
+          aria-current={lit ? 'page' : 'false'}
           aria-label={collapsed ? item.label : undefined}
           {...bind(item.label + (badge ? ` · ${badge.n} ${badge.what}` : ''))}
-          className={({ isActive }) =>
-            cx(
-              'group relative flex h-10 items-center rounded-xl text-sm transition-colors duration-150',
-              collapsed ? 'justify-center' : 'gap-3 px-3',
-              canDrag && 'pr-10 lg:pr-20',
-              isActive ? 'nav-active font-semibold' : 'hover:bg-white/8 hover:text-white',
-            )
-          }
+          className={cx(
+            'group relative flex h-10 items-center rounded-xl text-sm font-medium transition-colors duration-150 max-lg:h-11 pointer-coarse:h-11 focus-visible:outline-white',
+            collapsed ? 'justify-center' : 'gap-3 px-3',
+            // On a computer the drag and unpin buttons show on hover, so the name only gives up its room then.
+            canDrag && 'pr-11 lg:pr-3 lg:group-hover/row:pr-20 lg:group-focus-within/row:pr-20',
+            lit ? 'nav-active font-semibold' : cx('hover:bg-white/8 hover:text-white', current && 'nav-same'),
+          )}
         >
-          {({ isActive }) => (
+          {() => (
             <>
-              {isActive && <span className="nav-bar" aria-hidden="true" />}
               <span className="nav-icon relative shrink-0">
                 {item.icon}
                 {collapsed && badge && (item.to === '/followups' || item.to === '/inbox') && (
@@ -344,7 +349,7 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
               </span>
               {!collapsed && <span className="truncate">{item.label}</span>}
               {!collapsed && badge && (
-                <span className={cx('nav-count ml-auto transition-opacity lg:group-focus-within/row:opacity-0 lg:group-hover/row:opacity-0', (isActive && badge.activeCls) || badge.cls)} title={`${badge.n} ${badge.what}`}>{badge.n > 99 ? '99+' : badge.n}</span>
+                <span className={cx('nav-count ml-auto transition-opacity lg:group-focus-within/row:opacity-0 lg:group-hover/row:opacity-0', canDrag && 'lg:group-focus-within/row:hidden lg:group-hover/row:hidden', (lit && badge.activeCls) || badge.cls)} title={`${badge.n} ${badge.what}`}>{badge.n > 99 ? '99+' : badge.n}</span>
               )}
             </>
           )}
@@ -390,7 +395,7 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
             }}
             data-pin-handle={item.to}
             className={cx(
-              'absolute top-0 right-0 flex size-10 touch-none items-center justify-center rounded-xl text-nav-muted hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none lg:right-10 lg:opacity-0 lg:group-hover/row:opacity-100 lg:focus-visible:opacity-100',
+              'absolute inset-y-0 right-0 flex w-11 touch-none items-center justify-center rounded-xl text-nav-muted hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none lg:right-10 lg:w-10 lg:opacity-0 lg:group-hover/row:opacity-100 lg:focus-visible:opacity-100',
               grabbed ? 'cursor-grabbing lg:opacity-100' : 'cursor-grab',
             )}
           >
@@ -404,7 +409,7 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
             aria-label={`${pinned ? 'Unpin' : 'Pin'} ${item.label}`}
             title={pinned ? 'Unpin' : 'Pin to top'}
             className={cx(
-              'absolute top-0 right-0 flex size-10 items-center justify-center rounded-xl opacity-0 transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none max-lg:hidden group-hover/row:opacity-100',
+              'absolute inset-y-0 right-0 flex w-10 items-center justify-center rounded-xl opacity-0 transition-opacity focus-visible:opacity-100 focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none max-lg:hidden group-hover/row:opacity-100',
               current ? 'text-nav-ink hover:bg-white/10 hover:text-white' : 'text-nav-muted hover:bg-white/10 hover:text-white',
             )}
           >
@@ -415,15 +420,15 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
     );
   };
   return (
-    <div className="sidebar flex h-full flex-col overflow-hidden text-nav-ink lg:rounded-3xl lg:shadow-[0_18px_40px_-18px_rgb(0_0_0/0.55)] lg:ring-1 lg:ring-white/5">
-      <div className={cx('flex items-start', collapsed ? 'flex-col items-center gap-2 px-2 pt-4 pb-3' : 'justify-between px-5 pt-5 pb-4')}>
+    <div className="sidebar flex h-full flex-col overflow-hidden text-nav-ink lg:rounded-3xl lg:ring-1 lg:ring-white/6">
+      <div className={cx('flex', collapsed ? 'flex-col items-center gap-2 px-2 pt-4 pb-3' : 'items-start justify-between px-5 pt-5 pb-4')}>
         <Link to="/" onClick={onNavigate} className="block min-w-0" aria-label="Archstone Connect home" {...bind('Dashboard')}>
           {collapsed
-            ? <img src="/mark.svg" alt="Archstone" className="size-10 rounded-xl ring-1 ring-white/15" />
+            ? <img src="/mark.svg" alt="Archstone" className="size-10 rounded-xl" />
             : (
               <>
                 <Logo variant="light" className="w-36" />
-                <span className="mt-2 block text-[10px] font-medium tracking-[0.2em] whitespace-nowrap text-nav-muted uppercase">Connect · Mandate CRM</span>
+                <span className="mt-1.5 block text-xs font-medium whitespace-nowrap text-nav-muted">Connect, mandate CRM</span>
               </>
             )}
         </Link>
@@ -434,7 +439,7 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
             aria-label={collapsed ? 'Expand sidebar' : 'Collapse sidebar'}
             aria-expanded={!collapsed}
             title={`${collapsed ? 'Expand' : 'Collapse'} sidebar (Ctrl+B)`}
-            className={cx('flex size-8 shrink-0 items-center justify-center rounded-lg text-nav-muted transition-colors hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none', !collapsed && '-mr-2')}
+            className={cx('flex size-9 shrink-0 items-center justify-center rounded-lg text-nav-muted transition-colors pointer-coarse:size-11 hover:bg-white/10 hover:text-white focus-visible:ring-2 focus-visible:ring-white/70 focus-visible:outline-none', !collapsed && '-mr-2')}
           >
             {collapsed ? <PanelLeftOpen size={18} /> : <PanelLeftClose size={18} />}
           </button>
@@ -449,16 +454,16 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
         )}
         {pins.pinned.length > 0 && (
           <div className={cx('mb-3', !collapsed && 'nav-tray p-1')}>
-            {!collapsed && <p className="flex items-center gap-1.5 px-2.5 pt-1 pb-1.5 text-[10.5px] font-semibold tracking-[0.18em] text-nav-muted uppercase"><Pin size={11} className="text-nav-accent" aria-hidden="true" />Pinned</p>}
+            {!collapsed && <p className="flex items-center gap-1.5 px-2.5 pt-1 pb-1.5 text-xs font-medium text-nav-muted"><Pin size={11} className="text-nav-accent" aria-hidden="true" />Pinned</p>}
             <div className="space-y-0.5">{pins.pinned.map((item) => row(item, true))}</div>
             {collapsed && <div className="mx-auto mt-3 h-px w-8 bg-white/10" aria-hidden="true" />}
           </div>
         )}
         {groups.map(([group, list], gi) => (
-          <div key={group} className={cx(gi > 0 && 'mt-3')}>
+          <div key={group} className={cx(gi > 0 && 'mt-4')}>
             {collapsed
               ? gi > 0 && <div className="mx-auto mb-3 h-px w-8 bg-white/10" aria-hidden="true" />
-              : <p className="nav-sec px-3 pb-1.5 text-[10.5px] font-semibold tracking-[0.18em] text-nav-muted uppercase">{group}</p>}
+              : <p className="nav-sec px-3 pb-1 text-xs font-medium text-nav-muted">{group}</p>}
             <div className="space-y-0.5">{list.map((item) => row(item, false))}</div>
           </div>
         ))}
@@ -475,10 +480,9 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
             ];
           })()} />
       )}
-      {!collapsed && <Skyline variant="light" sun={false} className="nav-skyline" />}
-      <div className={cx('flex items-center border-t border-white/10 py-3', collapsed ? 'flex-col gap-2 px-2' : 'gap-2.5 px-3.5')}>
-        <Link to="/account" onClick={onNavigate} className={cx('flex min-w-0 items-center gap-2.5 rounded-lg hover:opacity-85', !collapsed && 'flex-1')} aria-label="My Account" {...bind(`${user?.name ?? 'My Account'}${user ? ` · ${ROLE_LABELS[user.role]}` : ''}`)}>
-          <span className="brand-grad flex size-9 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold text-white ring-2 ring-white/15 shadow-[0_6px_16px_-8px_var(--nav-glow)] dark:text-slate-950">{initials(user?.name ?? '')}</span>
+      <div className={cx('flex items-center border-t border-white/8 py-2.5', collapsed ? 'flex-col gap-2 px-2' : 'gap-1.5 px-3.5')}>
+        <Link to="/account" onClick={onNavigate} className={cx('flex min-h-11 min-w-0 items-center gap-2.5 rounded-lg hover:opacity-85', !collapsed && 'flex-1')} aria-label="My Account" {...bind(`${user?.name ?? 'My Account'}${user ? ` · ${ROLE_LABELS[user.role]}` : ''}`)}>
+          <span className="brand-grad flex size-9 shrink-0 items-center justify-center rounded-full text-[13px] font-semibold text-white dark:text-slate-950">{initials(user?.name ?? '')}</span>
           {!collapsed && (
             <span className="min-w-0">
               <span className="block truncate text-sm font-medium text-white">{user?.name}</span>
@@ -486,6 +490,7 @@ function Sidebar({ items, counts, pins, onNavigate, collapsed = false, onToggle 
             </span>
           )}
         </Link>
+        {look}
         <span {...bind('Sign out')}><IconButton label="Sign out" onClick={logout} className="text-nav-ink hover:bg-white/10 hover:text-white"><LogOut size={18} /></IconButton></span>
       </div>
       {tipNode}
@@ -508,9 +513,14 @@ function LiveAlerts({ alerts, onClose, onOpen }: { alerts: any[]; onClose: (id: 
   return (
     <div className="fixed top-16 right-3 z-50 w-80 max-w-[calc(100vw-1.5rem)] space-y-2">
       {alerts.map((a) => (
-        <div key={a.id} role="alert" className={cx('pop rounded-xl border-l-4 bg-surface p-3 shadow-xl ring-1 ring-line', a.kind === 'overdue' ? 'border-danger' : a.kind === 'new_lead' ? 'border-accent' : 'border-brand')}>
-          <p className="text-sm font-semibold text-ink">{a.title}</p>
-          {a.body && <p className="truncate text-[13px] text-muted">{a.body}</p>}
+        <div key={a.id} role="alert" className={cx('pop rounded-2xl border border-line bg-surface p-3 shadow-[var(--shadow-pop)]')}>
+          <div className="flex items-start gap-2.5">
+            <span className={cx('grid size-9 shrink-0 place-items-center rounded-full', kindTone(a.kind))} aria-hidden="true">{KIND_ICONS[a.kind] ?? <Bell size={15} />}</span>
+            <div className="min-w-0 flex-1">
+              <p className="text-sm font-semibold text-ink">{a.title}</p>
+              {a.body && <p className="truncate text-[13px] text-muted">{a.body}</p>}
+            </div>
+          </div>
           <div className="mt-2 flex justify-end gap-1.5">
             <Button size="sm" variant="ghost" onClick={() => onClose(a.id)}>Dismiss</Button>
             <Button size="sm" variant="primary" onClick={() => onOpen(a)}>Open</Button>
@@ -591,18 +601,18 @@ function Notifications() {
   };
   return (
     <div className="relative">
-      <IconButton label={`Notifications${data?.unread ? `, ${data.unread} unread` : ''}`} onClick={toggle} aria-expanded={open}>
+      <IconButton label={`Notifications${data?.unread ? `, ${data.unread} unread` : ''}`} onClick={toggle} aria-expanded={open} className="relative">
         <Bell size={19} />
-        {!!data?.unread && <span className="absolute top-1.5 right-1.5 flex h-4 min-w-4 items-center justify-center rounded-full bg-danger-solid px-1 text-[10px] font-semibold text-white ring-2 ring-surface">{data.unread}</span>}
+        {!!data?.unread && <span className="num absolute top-0.5 -right-0.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-danger-solid px-1 text-[11px] leading-none font-bold text-white ring-2 ring-surface">{data.unread > 99 ? '99+' : data.unread}</span>}
       </IconButton>
       {open && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setOpen(false)} />
           <div className="pop scroll-thin absolute right-0 z-40 mt-1 max-h-[min(26rem,calc(100dvh-6rem))] w-80 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-2xl border border-line bg-surface shadow-[var(--shadow-pop)]">
-            <p className="px-4 pt-2.5 text-sm font-semibold text-ink">Notifications</p>
+            <p className="px-4 pt-3 text-base font-semibold text-ink">Notifications</p>
             <div className="flex gap-1 border-b border-line px-3 py-1.5" role="tablist" aria-label="Notification type">
               {KIND_TABS.map(([key, label]) => (
-                <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={cx('min-h-8 rounded-lg px-2.5 py-1 text-xs max-sm:min-h-10', tab === key ? 'bg-brand-soft font-medium text-brand-ink' : 'text-muted hover:bg-surface-2')}>{label}</button>
+                <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => setTab(key)} className={cx('min-h-9 rounded-lg px-2.5 py-1 text-[13px] max-sm:min-h-11', tab === key ? 'bg-brand-soft font-medium text-brand-ink' : 'text-muted hover:bg-surface-2')}>{label}</button>
               ))}
             </div>
             {!shown.length && <p className="px-4 py-6 text-center text-sm text-muted">You are all caught up.</p>}
@@ -611,11 +621,11 @@ function Notifications() {
               const header = i === 0 || isToday(shown[i - 1].created_at) !== today ? (today ? 'Today' : 'Earlier') : null;
               return (
                 <div key={n.id}>
-                  {header && <p className="bg-surface-2/70 px-4 py-1 text-[11px] font-semibold tracking-wide text-muted uppercase">{header}</p>}
+                  {header && <p className="px-4 pt-2.5 pb-1 text-xs font-medium text-muted">{header}</p>}
                   <button
                     type="button"
                     onClick={() => { setOpen(false); if (n.link) nav(n.link); }}
-                    className="flex w-full items-start gap-2.5 border-b border-line px-4 py-2.5 text-left hover:bg-surface-2"
+                    className="flex w-full items-start gap-2.5 px-4 py-2.5 text-left hover:bg-surface-2 focus-visible:-outline-offset-2"
                   >
                     <span className={cx('mt-0.5 grid size-7 shrink-0 place-items-center rounded-full', kindTone(n.kind))} aria-hidden="true">{KIND_ICONS[n.kind] ?? <Bell size={15} />}</span>
                     <span className="min-w-0 flex-1">
@@ -634,6 +644,30 @@ function Notifications() {
   );
 }
 
+/**
+ * The assistant draws its voice button only when voice is set up for this person. The top bar shows the same button,
+ * so nothing floats over the page. This watches the assistant's own element, and asks the server for nothing.
+ */
+function useVoiceReady(dock: RefObject<HTMLDivElement | null>) {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const el = dock.current;
+    if (!el) return;
+    const look = () => {
+      // While the assistant is open it draws no buttons at all, so keep the last answer and the bar does not jump.
+      if (el.querySelector(':scope > button.fixed')) setReady(!!el.querySelector(':scope > .assistant-mic'));
+    };
+    look();
+    const watch = new MutationObserver(look);
+    watch.observe(el, { childList: true });
+    return () => watch.disconnect();
+  }, [dock]);
+  return ready;
+}
+
+/** Pages with no title of their own on a phone. Every other page starts with its title, so the bar shows the logo instead. */
+const UNTITLED = /^\/(inbox\/\d+|assistant)/;
+
 export function Layout() {
   const { can, on, user, demoMode, whatsappLive } = useAuth();
   const { theme, setTheme, dark, toggleDark: toggle } = useColorTheme();
@@ -648,6 +682,9 @@ export function Layout() {
     nav(`/leads?q=${encodeURIComponent(query.trim())}`);
     setQuery('');
   };
+  const dock = useRef<HTMLDivElement>(null);
+  const voiceReady = useVoiceReady(dock);
+  const askAi = on('ai') && can('ai.use') && location.pathname !== '/assistant';
   const items = NAV.filter((i) => allowed(i, { can, on, role: user!.role }));
   // A page whose switch is off shows a friendly note instead, even from an old link or bookmark.
   const pathFeature = featureOfPath(location.pathname);
@@ -683,20 +720,24 @@ export function Layout() {
 
   return (
     <div className="flex h-dvh">
-      <aside className={cx('hidden shrink-0 py-3 pl-3 transition-[width] duration-200 ease-out lg:block', sidebar.collapsed ? 'w-[84px]' : 'w-64')}>
+      <aside className={cx('hidden shrink-0 py-3 pl-3 transition-[width] duration-200 ease-out lg:block', sidebar.collapsed ? 'w-[84px]' : 'w-[15.5rem]')}>
         <Sidebar items={items} counts={counts} pins={pins} collapsed={sidebar.collapsed} onToggle={sidebar.toggle} />
       </aside>
       {menuOpen && (
         // Above the header (z-40), so the open menu is never covered by it.
         <div className="fixed inset-0 z-50 lg:hidden" role="dialog" aria-modal="true" aria-label="Menu">
-          <div className="absolute inset-0 bg-slate-950/55 backdrop-blur-[2px]" onClick={() => setMenuOpen(false)} />
-          <div className="dialog relative h-full w-[min(18rem,82vw)] overflow-hidden rounded-r-3xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl"><Sidebar items={items} counts={counts} pins={pins} onNavigate={() => setMenuOpen(false)} /></div>
+          <div className="absolute inset-0 bg-black/60 backdrop-blur-[2px]" onClick={() => setMenuOpen(false)} />
+          <div className="dialog relative h-full w-[min(18rem,82vw)] overflow-hidden rounded-r-3xl pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] shadow-2xl"><Sidebar items={items} counts={counts} pins={pins} onNavigate={() => setMenuOpen(false)}
+            look={<ThemePicker theme={theme} onPick={setTheme} dark={dark} onDark={toggle} place="above" className="text-nav-ink hover:bg-white/10 hover:text-white" />} /></div>
           <IconButton label="Close menu" className="absolute top-[calc(env(safe-area-inset-top)+0.75rem)] right-3 bg-surface shadow-md" onClick={() => setMenuOpen(false)}><X size={18} /></IconButton>
         </div>
       )}
       <div className="flex min-w-0 flex-1 flex-col">
         {demoMode && !whatsappLive && (
-          <p className="bg-warn-soft px-4 py-1 text-center text-[13px] text-warn-ink">Demo mode: sample data, and WhatsApp messages are simulated, not sent.</p>
+          <p className="truncate bg-warn-soft px-4 py-1 text-center text-[13px] text-warn-ink">
+            <span className="sm:hidden">Demo mode: messages are not really sent.</span>
+            <span className="max-sm:hidden">Demo mode: sample data, and WhatsApp messages are simulated, not sent.</span>
+          </p>
         )}
         <NotificationsReminder />
         <SoundHint />
@@ -708,18 +749,29 @@ export function Layout() {
               : `You are offline. Showing saved data.${pending ? ` ${pending} update${pending > 1 ? 's' : ''} will send when you reconnect.` : ''}`}
           </p>
         )}
-        <header className="frost topbar relative z-40 flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-1 border-b border-line/70 px-2 pt-[env(safe-area-inset-top)] sm:gap-2 sm:px-3 lg:px-5">
+        <header className="topbar relative z-40 flex h-[calc(3.5rem+env(safe-area-inset-top))] shrink-0 items-center gap-0.5 px-2 pt-[env(safe-area-inset-top)] sm:gap-1.5 sm:px-3 lg:h-16 lg:px-6">
           <IconButton label="Open menu" className="shrink-0 lg:hidden" onClick={() => setMenuOpen(true)}><Menu size={20} /></IconButton>
-          <span className="min-w-0 truncate text-[17px] font-bold tracking-[-0.01em] whitespace-nowrap text-ink sm:hidden">{pageTitle(location.pathname)}</span>
+          {UNTITLED.test(location.pathname)
+            ? <span className="min-w-0 truncate text-[17px] font-bold tracking-[-0.01em] whitespace-nowrap text-ink sm:hidden">{pageTitle(location.pathname)}</span>
+            : <Link to="/" aria-label="Archstone Connect home" className="flex min-h-11 min-w-0 items-center px-1 sm:hidden"><Logo className="w-28" /></Link>}
           <form onSubmit={search} role="search" className="relative hidden max-w-md flex-1 sm:block">
-            <Search size={16} className="absolute top-2.5 left-3 text-muted" />
-            <Input aria-label="Search all leads" placeholder="Search leads  (Ctrl+K for everything)" className="h-9 bg-surface-2 pl-9" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <Search size={17} className="pointer-events-none absolute top-1/2 left-3.5 -translate-y-1/2 text-muted" aria-hidden="true" />
+            <Input aria-label="Search all leads" placeholder="Search leads by name or phone" className="rounded-full pr-20 pl-10" value={query} onChange={(e) => setQuery(e.target.value)} />
+            <button type="button" onClick={() => window.dispatchEvent(new Event('palette-open'))} aria-label="Search everything (Ctrl+K)" title="Search everything"
+              className="absolute inset-y-0 right-1.5 flex items-center rounded-full px-1.5"><Kbd>Ctrl K</Kbd></button>
           </form>
           <div className="flex-1" />
           <IconButton label="Search everything" className="shrink-0 sm:hidden" onClick={() => window.dispatchEvent(new Event('palette-open'))}><Search size={19} /></IconButton>
-          {on('ai') && can('ai.use') && <IconButton label="Open AI assistant" className="text-brand-ink lg:hidden" onClick={() => openAssistant()}><Sparkles size={19} /></IconButton>}
-          <ThemePicker theme={theme} onPick={setTheme} />
-          <IconButton label={dark ? 'Use light mode' : 'Use dark mode'} onClick={toggle}>{dark ? <Sun size={19} /> : <Moon size={19} />}</IconButton>
+          {askAi && voiceReady && <IconButton label="Ask the assistant by voice" className="shrink-0" onClick={() => openAssistant({ voice: true })}><Mic size={19} /></IconButton>}
+          {askAi && (
+            <>
+              <IconButton label="Open AI assistant" className="shrink-0 text-brand-ink lg:hidden" onClick={() => openAssistant()}><Sparkles size={19} /></IconButton>
+              <Button className="mr-1 max-lg:hidden" onClick={() => openAssistant()}><Sparkles size={16} className="text-brand-ink" />Ask AI</Button>
+            </>
+          )}
+          {/* On phones both of these live in the menu, beside the person's name. */}
+          <div className="contents max-sm:hidden"><ThemePicker theme={theme} onPick={setTheme} dark={dark} onDark={toggle} /></div>
+          <IconButton label={dark ? 'Use light mode' : 'Use dark mode'} className="max-sm:hidden" onClick={toggle}>{dark ? <Sun size={19} /> : <Moon size={19} />}</IconButton>
           <Notifications />
         </header>
         <BulletinBar />
@@ -727,15 +779,15 @@ export function Layout() {
         {/* A chat needs the whole screen for its messages and reply box. */}
         {!/^\/inbox\/\d+/.test(location.pathname) && (
           <div className="shrink-0 px-3 pt-1 pb-[calc(env(safe-area-inset-bottom)+0.6rem)] lg:hidden">
-            <nav className="frost rounded-[1.4rem] p-1.5 shadow-[0_10px_30px_-12px_rgb(0_0_0/0.35)] ring-1 ring-line" aria-label="Quick">
+            <nav className="rounded-[1.4rem] bg-surface p-1.5 shadow-[var(--shadow-card)] ring-1 ring-line" aria-label="Quick">
               <div className="relative grid auto-cols-fr grid-flow-col">
                 {/* One pill slides between the tabs. It fades out on a page that is not a tab. */}
-                <span aria-hidden="true" className="seg-thumb brand-grad absolute inset-y-0 left-0 rounded-2xl shadow-[0_8px_18px_-8px_var(--brand)]"
+                <span aria-hidden="true" className="seg-thumb absolute inset-y-0 left-0 rounded-2xl bg-brand-soft"
                   style={{ width: `${100 / (tabs.length + 1)}%`, transform: `translateX(${Math.max(0, tabIndex) * 100}%)`, opacity: tabIndex < 0 ? 0 : 1 }} />
                 {tabs.map((i, n) => (
                   <NavLink key={i.to} to={i.to} end={i.to === '/'} className={cx(
-                    'relative flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-[10.5px] transition-colors',
-                    n === tabIndex ? 'font-semibold text-white dark:text-slate-950' : 'text-muted hover:text-ink',
+                    'relative flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-[11px] font-medium transition-colors',
+                    n === tabIndex ? 'font-semibold text-brand-ink' : 'text-muted hover:text-ink',
                   )}>
                     <span className="relative shrink-0">
                       {i.icon}
@@ -745,7 +797,7 @@ export function Layout() {
                   </NavLink>
                 ))}
                 <button type="button" onClick={() => setMenuOpen(true)} aria-haspopup="dialog" aria-expanded={menuOpen}
-                  className="relative flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-[10.5px] text-muted hover:text-ink">
+                  className="relative flex h-12 min-w-0 flex-col items-center justify-center gap-0.5 rounded-2xl px-1 text-[11px] font-medium text-muted hover:text-ink">
                   <Ellipsis size={19} className="shrink-0" />
                   <span className="max-w-full truncate">More</span>
                 </button>
@@ -754,10 +806,10 @@ export function Layout() {
           </div>
         )}
       </div>
-      {on('ai') && <Assistant />}
+      <div ref={dock} className="assistant-dock contents">{on('ai') && <Assistant />}</div>
       <CommandPalette pages={items.map((i) => ({ to: i.to, label: i.label }))} />
     </div>
   );
 }
 
-export const Page = ({ children, className }: { children: ReactNode; className?: string }) => <div className={cx('stagger mx-auto max-w-7xl px-4 py-4 pb-8 lg:px-6 lg:py-5', className)}>{children}</div>;
+export const Page = ({ children, className }: { children: ReactNode; className?: string }) => <div className={cx('stagger mx-auto max-w-[88rem] px-4 pt-2 pb-8 sm:pt-3 lg:px-6', className)}>{children}</div>;

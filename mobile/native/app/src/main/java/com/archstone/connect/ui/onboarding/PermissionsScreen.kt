@@ -225,8 +225,8 @@ private fun PermissionRow(item: PermissionItem, status: Boolean?, onClick: (() -
                 Text(item.why, style = CrmText.hint, color = c.muted)
                 when {
                     status == true -> Pill("Allowed", Tone.Ok, Modifier.padding(top = 6.dp), icon = Icons.Outlined.CheckCircle)
-                    status == false && item.optional -> Pill("Optional — tap to switch on", Tone.Slate, Modifier.padding(top = 6.dp), icon = Icons.Outlined.Settings)
-                    status == false -> Pill("Not allowed — tap to open Settings", Tone.Warn, Modifier.padding(top = 6.dp), icon = Icons.Outlined.Settings)
+                    status == false && item.optional -> Pill("Optional. Tap to switch on", Tone.Slate, Modifier.padding(top = 6.dp), icon = Icons.Outlined.Settings)
+                    status == false -> Pill("Not allowed. Tap to open Settings", Tone.Warn, Modifier.padding(top = 6.dp), icon = Icons.Outlined.Settings)
                     else -> {}
                 }
             }

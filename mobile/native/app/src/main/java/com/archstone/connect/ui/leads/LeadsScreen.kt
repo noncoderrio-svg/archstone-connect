@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -28,6 +29,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Chat
+import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.outlined.Call
 import androidx.compose.material.icons.outlined.Check
 import androidx.compose.material.icons.outlined.Close
@@ -58,9 +60,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -85,7 +90,6 @@ import com.archstone.connect.ui.design.IconAction
 import com.archstone.connect.ui.design.InfoNote
 import com.archstone.connect.ui.design.LocalSnackbar
 import com.archstone.connect.ui.design.PageBackground
-import com.archstone.connect.ui.design.Pill
 import com.archstone.connect.ui.design.SearchField
 import com.archstone.connect.ui.design.SkeletonCards
 import com.archstone.connect.ui.design.TabItem
@@ -235,18 +239,16 @@ fun LeadsScreen(
             onDistribute = vm::autoDistribute,
             onSaveView = { sheet = Sheet.SaveView },
         )
-        Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            SearchField(ui.query, vm::setQuery, "Search name, phone, email or lead ID", Modifier.weight(1f))
+        Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+            SearchField(ui.query, vm::setQuery, "Name, phone, email or ID", Modifier.weight(1f))
             Spacer(Modifier.width(4.dp))
             IconAction(CrmIcons.Mic, "Search by voice", startVoice)
-            Spacer(Modifier.width(8.dp))
             IconAction(CrmIcons.SlidersHorizontal, "Filters", { filterKey = null; sheet = Sheet.Filters },
                 t = if (ui.filters.activeCount > 0) Tone.Brand else null, badge = ui.filters.activeCount)
         }
         Notes(ui, gates, onCallers = { vm.set("flag", "callers") }, onCampaignLeads = onOpenCampaignLeads)
-        if (!ui.firstRun) QuickChips(vm.quick, ui, vm.meId, vm::toggleQuick)
         StageTabs(ui) { vm.set("stage", it) }
-        ResultChips(ui) { vm.set("disposition", it) }
+        if (!ui.firstRun) QuickChips(vm.quick, ui, vm.meId, vm::toggleQuick) { vm.set("disposition", it) }
         ActiveFilters(ui, onRemove = { k -> if (k == "date") vm.setFilters(ui.filters.copy(date = "", from = "", to = "")) else vm.set(k, "") },
             onOpen = { k -> filterKey = k; sheet = Sheet.Filters }, onClear = vm::clearFilters)
 
@@ -273,8 +275,8 @@ fun LeadsScreen(
                     }
                     else -> LazyColumn(
                         state = list,
-                        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 4.dp, bottom = if (ui.selecting) 120.dp else 96.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = if (ui.selecting) 120.dp else 96.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
                         items(ui.leads, key = { it.id }) { lead ->
@@ -304,6 +306,7 @@ fun LeadsScreen(
                             Text("That's all ${ui.total} leads.", style = CrmText.hint, color = Crm.colors.muted,
                                 modifier = Modifier.fillMaxWidth().padding(16.dp), textAlign = TextAlign.Center)
                         }
+                        if (gates.dialerOn && (ui.campaignHidden ?: 0) > 0 && ui.leads.size >= ui.total) item(key = "campaign-note") { CampaignNote(ui.campaignHidden ?: 0, onOpenCampaignLeads) }
                     }
                 }
             }
@@ -371,7 +374,7 @@ private fun Header(
     var sortOpen by remember { mutableStateOf(false) }
     var moreOpen by remember { mutableStateOf(false) }
     val sortLabel = LeadOptions.SORTS.firstOrNull { it.value == ui.filters.sort }?.label ?: LeadOptions.SORTS.first().label
-    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 8.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().padding(start = 20.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text("Leads", style = CrmText.pageTitle, color = Crm.colors.ink)
             Text(
@@ -411,7 +414,7 @@ private fun Header(
                 }
             }
         }
-        if (gates.canAdd) CrmButton("Add lead", onAdd, Modifier.padding(start = 4.dp), ButtonVariant.Primary, ButtonSize.Sm, icon = CrmIcons.Plus, haptic = true)
+        if (gates.canAdd) CrmButton("Add lead", onAdd, Modifier.padding(start = 4.dp).heightIn(min = 48.dp), ButtonVariant.Primary, ButtonSize.Sm, icon = CrmIcons.Plus, haptic = true)
     }
 }
 
@@ -421,31 +424,57 @@ private fun SelectionHeader(ui: LeadsUi, onAll: () -> Unit, onClose: () -> Unit)
     Row(Modifier.fillMaxWidth().padding(start = 8.dp, end = 12.dp, top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
         IconAction(Icons.Outlined.Close, "Stop picking", onClose)
         Text("${ui.selected.size} selected", style = CrmText.pageTitle, color = Crm.colors.ink, modifier = Modifier.weight(1f))
-        CrmButton(if (ui.allOnPageSelected) "Unselect all" else "Select all on page", onAll, variant = ButtonVariant.Soft, size = ButtonSize.Sm)
+        CrmButton(if (ui.allOnPageSelected) "Unselect all" else "Select all on page", onAll, variant = ButtonVariant.Soft)
     }
 }
 
-/** Plain notes over the list (web): several callers this week (managers), campaign numbers kept on Campaign leads. */
+/**
+ * One slim line over the list (web notes): leads several people called this week (managers) and numbers kept on Campaign
+ * leads. The longer explanation of the second sits at the end of the list.
+ */
 @Composable
 private fun Notes(ui: LeadsUi, gates: LeadsGates, onCallers: () -> Unit, onCampaignLeads: () -> Unit) {
-    val callers = ui.severalCallers ?: 0
-    if (gates.canReassign && callers > 0 && ui.filters.flag != "callers") {
-        Pill("$callers ${if (callers == 1) "lead" else "leads"} called by several people this week", Tone.Danger,
-            Modifier.padding(horizontal = 16.dp).padding(bottom = 4.dp), icon = CrmIcons.Users, onClick = onCallers)
-    }
-    val hidden = ui.campaignHidden ?: 0
-    if (gates.dialerOn && hidden > 0) {
-        InfoNote(
-            "$hidden number${if (hidden == 1) " from CP lists and old databases is" else "s from CP lists and old databases are"} on the Campaign leads page. " +
-                "They show here once they are interested, book a visit or turn Hot.",
-            CrmIcons.ListChecks, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), actionLabel = "Campaign leads", onAction = onCampaignLeads,
-        )
+    val callers = (ui.severalCallers ?: 0).takeIf { gates.canReassign && ui.filters.flag != "callers" } ?: 0
+    val hidden = (ui.campaignHidden ?: 0).takeIf { gates.dialerOn } ?: 0
+    if (callers == 0 && hidden == 0) return
+    ChipRow {
+        if (callers > 0) NoteLink("$callers called by several people this week", CrmIcons.Users, Crm.colors.dangerInk, onCallers)
+        if (hidden > 0) NoteLink("$hidden on Campaign leads", CrmIcons.ListChecks, Crm.colors.body, onCampaignLeads)
     }
 }
 
+/** A quiet line of text you can tap: an icon, the words and an arrow. 48dp tall to touch. */
 @Composable
-private fun QuickChips(quick: List<Quick>, ui: LeadsUi, me: Long, onToggle: (Quick) -> Unit) {
-    ChipRow(Modifier.padding(vertical = 8.dp)) {
+private fun NoteLink(text: String, icon: ImageVector, ink: Color, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(CrmShape.chip).clickable(role = Role.Button, onClick = onClick).heightIn(min = 48.dp).padding(horizontal = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(icon, null, Modifier.size(16.dp), tint = ink)
+        Spacer(Modifier.width(6.dp))
+        Text(text, style = CrmText.label, color = ink, maxLines = 1)
+        Icon(Icons.AutoMirrored.Outlined.KeyboardArrowRight, null, Modifier.size(18.dp), tint = ink)
+    }
+}
+
+/** The end of the list: where the numbers from CP lists and old databases are. */
+@Composable
+private fun CampaignNote(hidden: Int, onCampaignLeads: () -> Unit) {
+    InfoNote(
+        "$hidden number${if (hidden == 1) " from CP lists and old databases is" else "s from CP lists and old databases are"} on the Campaign leads page. " +
+            "They show here once they are interested, book a visit or turn Hot.",
+        CrmIcons.ListChecks, Modifier.padding(vertical = 4.dp), actionLabel = "Campaign leads", onAction = onCampaignLeads,
+    )
+}
+
+/**
+ * The second row of filters: the quick chips, then (after a thin divider) the call results with their counts (web second
+ * CountTabs), only when some leads have a result. One row instead of two, so the first leads show sooner.
+ */
+@Composable
+private fun QuickChips(quick: List<Quick>, ui: LeadsUi, me: Long, onToggle: (Quick) -> Unit, onResult: (String) -> Unit) {
+    val results = LeadsRules.resultTabs(Domain.DISPOSITIONS, ui.resultCounts, ui.filters.disposition)
+    ChipRow(Modifier.padding(vertical = 6.dp)) {
         quick.forEach { q ->
             val on = q.isOn(ui.filters, me)
             val count = when (q) {
@@ -455,6 +484,11 @@ private fun QuickChips(quick: List<Quick>, ui: LeadsUi, me: Long, onToggle: (Qui
                 else -> 0
             }
             CrmChip(q.label, on, onClick = { onToggle(q) }, icon = if (on) Icons.Outlined.Check else quickIcon(q), count = count.takeIf { it > 0 })
+        }
+        if (results.isNotEmpty()) {
+            Box(Modifier.padding(horizontal = 4.dp).align(Alignment.CenterVertically).size(width = 1.dp, height = 24.dp).background(Crm.colors.muted.copy(alpha = 0.5f)))
+            CrmChip("All call results", ui.filters.disposition.isEmpty(), onClick = { onResult("") })
+            results.forEach { (d, n) -> CrmChip(d, ui.filters.disposition == d, onClick = { onResult(if (ui.filters.disposition == d) "" else d) }, count = n) }
         }
     }
 }
@@ -476,17 +510,6 @@ private fun StageTabs(ui: LeadsUi, onStage: (String) -> Unit) {
     )
 }
 
-/** Call result pills with counts (web second CountTabs), only when some leads have a result. */
-@Composable
-private fun ResultChips(ui: LeadsUi, onPick: (String) -> Unit) {
-    val tabs = LeadsRules.resultTabs(Domain.DISPOSITIONS, ui.resultCounts, ui.filters.disposition)
-    if (tabs.isEmpty()) return
-    ChipRow(Modifier.padding(top = 8.dp)) {
-        CrmChip("All call results", ui.filters.disposition.isEmpty(), onClick = { onPick("") })
-        tabs.forEach { (d, n) -> CrmChip(d, ui.filters.disposition == d, onClick = { onPick(if (ui.filters.disposition == d) "" else d) }, count = n) }
-    }
-}
-
 /** What is narrowing the list, as removable chips; tap one to change it in the Filters sheet. */
 @Composable
 private fun ActiveFilters(ui: LeadsUi, onRemove: (String) -> Unit, onOpen: (String) -> Unit, onClear: () -> Unit) {
@@ -495,6 +518,7 @@ private fun ActiveFilters(ui: LeadsUi, onRemove: (String) -> Unit, onOpen: (Stri
         if (f.date.isNotEmpty()) add(Triple("date", "Created", FilterText.created(f)))
         if (f.task.isNotEmpty()) add(Triple("task", "Task status", FilterText.tasks(f.task)))
         if (f.action.isNotEmpty()) add(Triple("action", "Action", f.action))
+        if (f.disposition.isNotEmpty()) add(Triple("disposition", "Call result", f.disposition))
         if (f.source.isNotEmpty()) add(Triple("source", "Source", f.source))
         if (f.campaign.isNotEmpty()) add(Triple("campaign", "Campaign", f.campaign))
         if (f.adset.isNotEmpty()) add(Triple("adset", "Ad set", f.adset))
@@ -508,14 +532,14 @@ private fun ActiveFilters(ui: LeadsUi, onRemove: (String) -> Unit, onOpen: (Stri
         if (f.configuration.isNotEmpty()) add(Triple("configuration", "Home type", f.configuration))
     }
     if (shown.isEmpty()) return
-    ChipRow(Modifier.padding(top = 8.dp)) {
+    ChipRow(Modifier.padding(bottom = 6.dp)) {
         shown.forEach { (key, title, value) -> CrmChip("$title: $value", true, onClick = { onOpen(keyToSheet(key)) }, onRemove = { onRemove(key) }) }
         CrmChip("Clear all", false, onClick = onClear, icon = Icons.Outlined.FilterAltOff)
     }
 }
 
 private fun keyToSheet(key: String) = when (key) {
-    "date" -> "Created"; "task" -> "Task"; "action" -> "Action"; "source" -> "Source"; "campaign" -> "Campaign"; "adset" -> "Adset"
+    "date" -> "Created"; "task" -> "Task"; "action" -> "Action"; "disposition" -> "Result"; "source" -> "Source"; "campaign" -> "Campaign"; "adset" -> "Adset"
     "ad" -> "Ad"; "temperature" -> "Score"; "project" -> "Project"; "owner" -> "Owner"; "label" -> "Label"; "budget" -> "Budget"
     "budget_max" -> "BudgetMax"; "configuration" -> "HomeType"; else -> ""
 }

@@ -1,14 +1,18 @@
-import { BookmarkCheck, IndianRupee, Plus, Printer, Trash2, TriangleAlert, Wallet } from 'lucide-react';
+import { BookmarkCheck, Plus, Printer, Trash2, TriangleAlert } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { COMPANY, HANDOVER_STAGES } from '../../../shared/domain.ts';
 import { ConfirmErase, EraseBooking, EraseButton } from '../components/Erase.tsx';
 import { DatePill, FilterBar, FilterPill, SearchBox, filterRows, optionsFrom, toOptions, useFilters } from '../components/Filters.tsx';
+import { FigureStrip } from '../components/FigureStrip.tsx';
 import { Page } from '../components/Layout.tsx';
-import { Avatar, Badge, Button, Card, Empty, ErrorNote, IconButton, Input, Logo, Modal, Notice, PageHeader, Progress, SelectField, Spinner, Stat, TextField, cx, useAction, useToast } from '../components/ui.tsx';
+import { Avatar, Badge, Button, Card, Empty, ErrorNote, IconButton, Input, Logo, Modal, Notice, PageHeader, Progress, SelectField, Skeleton, Spinner, TextField, cx, useAction, useToast } from '../components/ui.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
-import { dateTime, fullRupees, lakhs } from '../lib/format.ts';
+import { dateTime, fullRupees, lakhs as asLakhs } from '../lib/format.ts';
+
+/** Sums of lakhs can end in 24.200000000000003. Two decimals is a thousand rupees, enough for a total. */
+const lakhs = (n: number) => asLakhs(Math.round(n * 100) / 100);
 
 /** Today's date in India. A payment is overdue once its due date has passed on the Indian calendar. */
 const istToday = () => new Date(Date.now() + 330 * 60000).toISOString().slice(0, 10);
@@ -62,9 +66,11 @@ function BookingModal({ id, onClose }: { id: number; onClose: () => void }) {
   const [portal, setPortal] = useState('');
   const toast = useToast();
   const { busy, run } = useAction();
-  if (!data) return <Modal title="Booking" onClose={onClose}><Spinner /></Modal>;
+  if (!data) return <Modal title="Booking" onClose={onClose} wide><Skeleton kind="list" rows={5} /></Modal>;
   const { booking, payments, default_plan } = data;
   const manage = can('booking.manage') && booking.status === 'active';
+  const paid = payments.filter((p: any) => p.paid_at).reduce((sum: number, p: any) => sum + p.amount_lakhs, 0);
+  const nextDue = payments.filter((p: any) => !p.paid_at).sort((a: any, b: any) => String(a.due_date).localeCompare(String(b.due_date)))[0]; // The only filled button.
 
   const pay = async () => {
     const r = await run(() => api.post(`/payments/${paying.id}/paid`, { reference }));
@@ -89,7 +95,11 @@ function BookingModal({ id, onClose }: { id: number; onClose: () => void }) {
 
   return (
     <Modal title={`${booking.lead_name}: ${booking.project_name}`} onClose={onClose} wide>
-      <p className="text-sm text-muted">Tower {booking.tower} · Unit {booking.unit_number} · {lakhs(booking.amount_lakhs)}{booking.discount_percent ? ` · ${booking.discount_percent}% discount` : ''}</p>
+      <p className="text-sm text-muted">Tower {booking.tower} · Unit {booking.unit_number} · {booking.discount_percent ? `${booking.discount_percent}% discount` : 'No discount'}</p>
+      <div className="mt-3 rounded-2xl bg-surface-2 px-4 py-3.5">
+        <p className="num text-[30px] leading-none font-bold tracking-[-0.03em] text-ink">{on('payments') ? lakhs(paid) : lakhs(booking.amount_lakhs)}{on('payments') && <span className="ml-2 text-sm font-medium tracking-normal text-muted">collected of {lakhs(booking.amount_lakhs)}</span>}</p>
+        {on('payments') && booking.amount_lakhs > 0 && <div className="mt-2.5"><Progress size="sm" tone="ok" value={paid} max={booking.amount_lakhs} label="Payment collected" /></div>}
+      </div>
       {booking.status === 'cancelled' && <div className="mt-2"><Notice>This booking was cancelled.</Notice></div>}
       <div className="mt-3 max-w-56">
         <SelectField label="Handover stage" disabled={!manage} value={booking.handover_status} onChange={(e) => handover(e.target.value)}>
@@ -108,23 +118,23 @@ function BookingModal({ id, onClose }: { id: number; onClose: () => void }) {
           <li key={p.id} className="flex flex-wrap items-center gap-2 py-2 text-sm">
             <div className="min-w-40 flex-1">
               <p className="font-medium text-ink">{p.label}</p>
-              <p className={!p.paid_at && p.due_date < istToday() ? 'text-xs text-red-700 dark:text-red-400' : 'text-xs text-muted'}>
+              <p className={!p.paid_at && p.due_date < istToday() ? 'text-xs text-danger-ink' : 'text-xs text-muted'}>
                 Due {p.due_date}{p.paid_at ? ` · Paid ${dateTime(p.paid_at)}` : ''}
               </p>
             </div>
             <span className="font-medium text-ink tabular-nums">{lakhs(p.amount_lakhs)}</span>
             {p.paid_at
               ? <Link to={`/bookings/${id}/receipt/${p.id}`} target="_blank"><Button size="sm"><Printer size={14} />{p.receipt_number}</Button></Link>
-              : can('payment.record') && booking.status === 'active' && <Button size="sm" variant="primary" onClick={() => setPaying(p)}>Record payment</Button>}
+              : can('payment.record') && booking.status === 'active' && <Button size="sm" variant={p === nextDue ? 'primary' : 'secondary'} onClick={() => setPaying(p)}>Record payment</Button>}
           </li>
         ))}
       </ul>
       </>}
       {manage && (
-        <div className="mt-4 rounded-lg border border-line p-3">
+        <div className="mt-4 rounded-2xl bg-surface-2 p-4">
           <h3 className="text-[15px] font-semibold">Buyer page</h3>
           <p className="text-[13px] text-muted">{on('payments') ? 'A private link where the buyer sees their payments and handover progress, with no login.' : 'A private link where the buyer sees their handover progress, with no login.'} Creating a new link stops the old one.</p>
-          {portal && <p className="mt-2 rounded bg-surface-2 p-2 text-xs break-all text-ink">{portal}</p>}
+          {portal && <p className="mt-2 rounded-xl bg-surface p-2.5 text-xs break-all text-ink">{portal}</p>}
           <div className="mt-2 flex flex-wrap gap-2">
             <Button size="sm" busy={busy} onClick={makePortal}>{booking.portal_hash ? 'Create new link' : 'Create link'}</Button>
             {portal && <Button size="sm" onClick={async () => { await navigator.clipboard.writeText(portal); toast('Link copied'); }}>Copy link</Button>}
@@ -134,7 +144,7 @@ function BookingModal({ id, onClose }: { id: number; onClose: () => void }) {
       )}
       {user!.role === 'admin' && (
         <div className="mt-3 flex flex-wrap gap-2">
-          {booking.status === 'active' && <Button size="sm" variant="ghost" className="text-red-700 dark:text-red-400" onClick={() => setCancelling(true)}>Cancel booking (keeps the record)</Button>}
+          {booking.status === 'active' && <Button size="sm" variant="ghost" className="text-danger-ink" onClick={() => setCancelling(true)}>Cancel booking (keeps the record)</Button>}
           <EraseButton label="Erase booking" onClick={() => setErasing(true)} />
         </div>
       )}
@@ -201,8 +211,9 @@ export default function Bookings() {
   const [urlParams] = useSearchParams();
   const [open, setOpen] = useState<number | null>(Number(urlParams.get('open')) || null);
   const { f, set, clear, activeCount } = useFilters(['q', 'status', 'project', 'handover', 'payment', 'date', 'from', 'to', 'sort', 'ids'] as const);
-  if (loading) return <Spinner />;
-  if (error || !data) return <Page><ErrorNote>{error}</ErrorNote></Page>;
+  const title = <PageHeader band icon={<BookmarkCheck size={22} />} title="Bookings" subtitle={pay ? 'Payment schedules, receipts and handover' : 'Bookings and handover'} />;
+  if (loading) return <Page>{title}<Skeleton kind="tiles" rows={4} /><Skeleton kind="list" rows={5} className="mt-4" /></Page>;
+  if (error || !data) return <Page>{title}<ErrorNote onRetry={reload}>{error}</ErrorNote></Page>;
   // A link from another page (e.g. Channel Partners, "Bookings this month") can name the exact bookings it counted.
   const chosen = f.ids ? new Set(f.ids.split(',').map(Number)) : null;
   const rows = filterRows<any>(data.bookings, f, {
@@ -222,14 +233,16 @@ export default function Bookings() {
   const overdue = active.filter((b: any) => b.overdue > 0).length;
   return (
     <Page>
-      <PageHeader band icon={<BookmarkCheck size={22} />} title="Bookings" subtitle={pay ? 'Payment schedules, receipts and handover' : 'Bookings and handover'} />
-      <div className={cx('mb-4 grid grid-cols-2 gap-3', pay && 'lg:grid-cols-4')}>
-        <Stat label="Active bookings" value={active.length} tone="info" icon={<BookmarkCheck size={16} />} />
-        <Stat label="Booking value" value={lakhs(value)} tone="brand" icon={<IndianRupee size={16} />} />
-        {pay && <Stat label="Collected" value={lakhs(collected)} tone="ok" icon={<Wallet size={16} />} hint={value > 0 ? `${Math.round((collected / value) * 100)}% collected` : undefined} />}
-        {pay && <Stat label="With overdue payments" value={overdue} tone={overdue ? 'alert' : 'muted'} icon={<TriangleAlert size={16} />} />}
-      </div>
-      <FilterBar search={<SearchBox placeholder="Search customer, project or unit" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={rows.length} total={data.bookings.length} noun="bookings">
+      {title}
+      <FigureStrip className="mb-4" label="Bookings at a glance" phoneCols={2} figures={[
+        { key: 'active', label: 'Active bookings', value: active.length },
+        { key: 'value', label: 'Booking value', value: value ? lakhs(value) : 0 },
+        ...(pay ? [
+          { key: 'collected', label: value > 0 ? `Collected, ${Math.round((collected / value) * 100)}%` : 'Collected', value: collected ? lakhs(collected) : 0 },
+          { key: 'overdue', label: 'With overdue payments', value: overdue, tone: 'danger' as const, icon: <TriangleAlert size={13} /> },
+        ] : []),
+      ]} />
+      <FilterBar search={<SearchBox label="Search customer, project or unit" placeholder="Search customer or unit" value={f.q} onChange={(q) => set({ q })} />} activeCount={activeCount} onClear={clear} shown={rows.length} total={data.bookings.length} noun="bookings">
         <DatePill label="Booked" preset={f.date} from={f.from} to={f.to} onChange={(date, from, to) => set({ date, from, to })} />
         <FilterPill label="Status" value={f.status} options={optionsFrom<any>(data.bookings, (b) => b.status)} onChange={(status) => set({ status })} />
         <FilterPill label="Project" value={f.project} options={optionsFrom<any>(data.bookings, (b) => b.project_name)} onChange={(project) => set({ project })} />
@@ -244,18 +257,18 @@ export default function Bookings() {
         <ul className="divide-y divide-line">
           {rows.map((b: any) => (
             <li key={b.id}>
-              <button onClick={() => setOpen(b.id)} className="press flex w-full flex-wrap items-center gap-3 px-4 py-3 text-left transition-colors hover:bg-brand-soft/40">
+              <button type="button" onClick={() => setOpen(b.id)} className="press flex w-full flex-wrap items-center gap-3 px-4 py-2.5 text-left hover:bg-surface-2">
                 <Avatar name={b.lead_name} />
-                <span className="min-w-48 flex-1">
-                  <span className="block font-medium text-ink">{b.lead_name}</span>
+                <span className="min-w-48 flex-1 max-sm:min-w-[75%]">
+                  <span className="block font-semibold text-ink">{b.lead_name}</span>
                   <span className="block text-[13px] text-muted">{b.project_name} · Tower {b.tower} · {b.unit_number}</span>
                 </span>
                 {b.status === 'cancelled' && <Badge tone="red">Cancelled</Badge>}
-                {pay && b.overdue > 0 && <Badge tone="red">{b.overdue} overdue</Badge>}
+                {pay && b.overdue > 0 && <Badge tone="red"><TriangleAlert size={11} />{b.overdue} overdue</Badge>}
                 {pay && !b.milestones && b.status === 'active' && <Badge tone="amber">No schedule</Badge>}
-                <Badge tone="brand">{b.handover_status}</Badge>
-                <span className="min-w-36 text-right text-sm tabular-nums">
-                  {pay ? `${lakhs(b.collected_lakhs)} of ${lakhs(b.amount_lakhs)}` : lakhs(b.amount_lakhs)}
+                <Badge>{b.handover_status}</Badge>
+                <span className="min-w-44 text-right text-sm tabular-nums max-sm:w-full max-sm:text-left">
+                  <b className="text-base font-bold text-ink">{lakhs(pay ? b.collected_lakhs : b.amount_lakhs)}</b>{pay && <span className="ml-1.5 text-[13px] text-muted">of {lakhs(b.amount_lakhs)}</span>}
                   {pay && b.amount_lakhs > 0 && b.status === 'active' && (
                     <span className="mt-1 block"><Progress value={b.collected_lakhs} max={b.amount_lakhs} tone={b.overdue > 0 ? 'danger' : 'ok'} size="sm" label={`${b.lead_name} payment progress`} /></span>
                   )}

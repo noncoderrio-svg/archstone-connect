@@ -2,21 +2,31 @@ package com.archstone.connect.ui.shell
 
 import android.content.Intent
 import android.net.Uri
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.AlarmOn
 import androidx.compose.material.icons.filled.Groups
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.PhoneInTalk
+import androidx.compose.material.icons.outlined.Add
 import androidx.compose.material.icons.outlined.AlarmOn
 import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.Home
@@ -40,14 +50,29 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.navigation.NavGraph.Companion.findStartDestination
+import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -58,20 +83,35 @@ import androidx.navigation.navArgument
 import com.archstone.connect.AppGraph
 import com.archstone.connect.BuildConfig
 import com.archstone.connect.CallSync
+import com.archstone.connect.R
+import com.archstone.connect.alerts.FollowUpSync
 import com.archstone.connect.data.AiRepository
 import com.archstone.connect.data.Domain
 import com.archstone.connect.data.Session
+import com.archstone.connect.data.ThemeChoice
 import com.archstone.connect.data.about
+import com.archstone.connect.perm.PermContext
+import com.archstone.connect.push.LinkTarget
+import com.archstone.connect.push.Links
+import com.archstone.connect.ui.account.TwoFactorScreen
+import com.archstone.connect.ui.account.manageDestinations
+import com.archstone.connect.ui.admin.settings.SettingsScreen
+import com.archstone.connect.ui.alerts.AlertsSettingsRoute
 import com.archstone.connect.ui.assistant.AssistantNav
 import com.archstone.connect.ui.assistant.AssistantScreen
 import com.archstone.connect.ui.assistant.AssistantViewModel
 import com.archstone.connect.ui.calls.CallingScreen
 import com.archstone.connect.ui.calls.CallingViewModel
-import com.archstone.connect.ui.design.LocalSnackbar
+import com.archstone.connect.ui.design.ButtonVariant
 import com.archstone.connect.ui.design.CrmBottomBar
+import com.archstone.connect.ui.design.CrmButton
 import com.archstone.connect.ui.design.CrmFab
 import com.archstone.connect.ui.design.CrmToastHost
+import com.archstone.connect.ui.design.LocalSnackbar
+import com.archstone.connect.ui.design.Motion
 import com.archstone.connect.ui.design.NavItem
+import com.archstone.connect.ui.design.brandGradient
+import com.archstone.connect.ui.design.cardShadow
 import com.archstone.connect.ui.followups.FollowUpsScreen
 import com.archstone.connect.ui.followups.FollowUpsViewModel
 import com.archstone.connect.ui.home.HomeNav
@@ -81,41 +121,24 @@ import com.archstone.connect.ui.lead.LeadDetailScreen
 import com.archstone.connect.ui.lead.LeadDetailViewModel
 import com.archstone.connect.ui.leads.LeadsScreen
 import com.archstone.connect.ui.leads.LeadsViewModel
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import kotlinx.coroutines.flow.MutableStateFlow
-import com.archstone.connect.data.ThemeChoice
-import com.archstone.connect.push.LinkTarget
-import com.archstone.connect.push.Links
 import com.archstone.connect.ui.more.MoreScreen
 import com.archstone.connect.ui.onboarding.CallSyncRow
 import com.archstone.connect.ui.onboarding.PermissionsScreen
-import com.archstone.connect.ui.theme.Crm
-import com.archstone.connect.voice.VoiceHub
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.background
-import androidx.compose.ui.Alignment
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.unit.dp
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.setValue
-import androidx.navigation.NavGraphBuilder
-import com.archstone.connect.R
-import com.archstone.connect.perm.PermContext
-import com.archstone.connect.ui.design.brandGradient
-import com.archstone.connect.ui.design.cardShadow
+import com.archstone.connect.ui.projects.Customer
+import com.archstone.connect.ui.projects.Messages
+import com.archstone.connect.ui.projects.SalesNav
+import com.archstone.connect.ui.projects.salesScreens
+import com.archstone.connect.ui.queue.WorkRoutes
 import com.archstone.connect.ui.quick.AddLeadSheet
 import com.archstone.connect.ui.quick.AddLeadViewModel
 import com.archstone.connect.ui.quick.LeadPickerSheet
 import com.archstone.connect.ui.quick.LeadPickerViewModel
 import com.archstone.connect.ui.quick.QuickAction
 import com.archstone.connect.ui.quick.QuickActionSheet
+import com.archstone.connect.ui.recordings.RecordingsGate
+import com.archstone.connect.ui.recordings.RecordingsOnboardingSection
+import com.archstone.connect.ui.recordings.RecordingsRoutes
+import com.archstone.connect.ui.recordings.recordingsScreens
 import com.archstone.connect.ui.search.ScreenIndex
 import com.archstone.connect.ui.search.ScreenTarget
 import com.archstone.connect.ui.search.SearchScreen
@@ -123,29 +146,14 @@ import com.archstone.connect.ui.search.SearchViewModel
 import com.archstone.connect.ui.shell.update.AppUpdater
 import com.archstone.connect.ui.shell.update.UpdateScreen
 import com.archstone.connect.ui.shell.update.UpdateViewModel
+import com.archstone.connect.ui.theme.Crm
 import com.archstone.connect.ui.tour.TourScreen
-import kotlinx.coroutines.flow.StateFlow
-import kotlinx.coroutines.flow.debounce
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.runtime.saveable.rememberSaveable
-import com.archstone.connect.alerts.FollowUpSync
-import com.archstone.connect.ui.account.TwoFactorScreen
-import com.archstone.connect.ui.account.manageDestinations
-import com.archstone.connect.ui.alerts.AlertsSettingsRoute
-import com.archstone.connect.ui.admin.settings.SettingsScreen
-import com.archstone.connect.ui.design.ButtonVariant
-import com.archstone.connect.ui.design.CrmButton
-import com.archstone.connect.ui.projects.Customer
-import com.archstone.connect.ui.projects.Messages
-import com.archstone.connect.ui.projects.SalesNav
-import com.archstone.connect.ui.projects.salesScreens
-import com.archstone.connect.ui.queue.WorkRoutes
-import com.archstone.connect.ui.recordings.RecordingsGate
-import com.archstone.connect.ui.recordings.RecordingsOnboardingSection
-import com.archstone.connect.ui.recordings.RecordingsRoutes
-import com.archstone.connect.ui.recordings.recordingsScreens
 import com.archstone.connect.ui.visits.ScheduleVisitSheet
 import com.archstone.connect.ui.visits.VisitsViewModel
+import com.archstone.connect.voice.VoiceHub
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.debounce
 import kotlinx.coroutines.launch
 
 /**
@@ -241,7 +249,19 @@ fun Shell(
     // Leads tab filter queries from Home's dashboard cards (stage, source, call result, owner), applied the same way.
     val leadsQueryPreset = remember { MutableStateFlow<String?>(null) }
 
-    LaunchedEffect(route) { onRoute(route) }
+    // The floating button follows the scroll: only a list that really moved hides it, and a new screen brings it back.
+    var fabShown by remember { mutableStateOf(true) }
+    val fabScroll = remember {
+        object : NestedScrollConnection {
+            override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+                if (consumed.y < -1f) fabShown = false else if (consumed.y > 1f || available.y > 1f) fabShown = true
+                return Offset.Zero
+            }
+        }
+    }
+    val tabRoutes = remember(flow) { flow.tabs.map { it.route }.toSet() }
+
+    LaunchedEffect(route) { fabShown = true; onRoute(route) }
     // Wait for the first back-stack entry: the NavHost sets its graph during layout, after this effect first runs, and a
     // link that was already waiting (a notification tapped while the app was closed) would otherwise crash navigate().
     val navReady = entry != null
@@ -314,9 +334,14 @@ fun Shell(
         floatingActionButton = {
             // One floating button only: + opens the quick sheet, which already holds "Ask AI". The mic alone shows
             // only when there is nothing else in that sheet.
-            if (route == "home" || route == "leads") {
+            // It steps aside while the list scrolls down (so it never covers a row) and returns on the way up.
+            if (quickActions.isNotEmpty() || aiUsable) AnimatedVisibility(
+                visible = (route == "home" || route == "leads") && fabShown,
+                enter = fadeIn(tween(Motion.base)) + scaleIn(tween(Motion.base, easing = Motion.out), initialScale = 0.8f),
+                exit = fadeOut(tween(Motion.fast)) + scaleOut(tween(Motion.fast), targetScale = 0.8f),
+            ) {
                 if (quickActions.isNotEmpty()) CrmFab(Icons.Outlined.Add, stringResource(R.string.flow_quick_title), { quickOpen = true })
-                else if (aiUsable) CrmFab(Icons.Outlined.Mic, "Ask the AI assistant", { nav.navigate(assistantRoute(listen = true)) { launchSingleTop = true } })
+                else CrmFab(Icons.Outlined.Mic, "Ask the AI assistant", { nav.navigate(assistantRoute(listen = true)) { launchSingleTop = true } })
             }
         },
         bottomBar = {
@@ -336,8 +361,23 @@ fun Shell(
     ) { pad ->
         Column(Modifier.fillMaxSize().padding(bottom = if (onTab) pad.calculateBottomPadding() else androidx.compose.ui.unit.Dp(0f))) {
             if (offline) com.archstone.connect.ui.design.OfflineBanner()
-            Box(Modifier.weight(1f)) {
-                NavHost(nav, startDestination = flow.start.route, enterTransition = { fadeIn(tween(220)) + slideInVertically(tween(260, easing = FastOutSlowInEasing)) { it / 24 } }, exitTransition = { fadeOut(tween(120)) }) {
+            Box(Modifier.weight(1f).nestedScroll(fabScroll)) {
+                // Tab to tab only fades; opening a screen slides it in from the right, and Back slides it out again.
+                NavHost(
+                    nav, startDestination = flow.start.route,
+                    enterTransition = {
+                        val fade = fadeIn(tween(Motion.base))
+                        if (initialState.destination.route in tabRoutes && targetState.destination.route in tabRoutes) fade
+                        else fade + slideInHorizontally(tween(Motion.slow, easing = Motion.out)) { it / 12 }
+                    },
+                    exitTransition = { fadeOut(tween(Motion.fast)) },
+                    popEnterTransition = { fadeIn(tween(Motion.base)) },
+                    popExitTransition = {
+                        val fade = fadeOut(tween(Motion.fast))
+                        if (initialState.destination.route in tabRoutes) fade
+                        else fade + slideOutHorizontally(tween(Motion.base, easing = Motion.out)) { it / 12 }
+                    },
+                ) {
                     composable("home") {
                         val home: HomeViewModel = viewModel { HomeViewModel(graph, session) }
                         HomeScreen(home, session, summary, HomeNav(
