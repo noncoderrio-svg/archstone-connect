@@ -361,6 +361,8 @@ const PDF = Buffer.from('%PDF-1.4 secret customer data');
 
 test('KYC files: type checked, encrypted on disk, private to those who may see the lead', async () => {
   const { leadId } = await makeBooking('9766666661');
+  // A new lead goes to whichever telecaller is free, and that person keeps access as pre-sales. Fix who it is, so tele2 has no link to it.
+  run("UPDATE leads SET presales_id = (SELECT id FROM users WHERE email = 'telecaller1@demo.archstone.test') WHERE id = ?", leadId);
   const upload = (c: Client, body: Buffer, name = 'pan.pdf') =>
     c.call('POST', `/api/leads/${leadId}/documents?type=PAN&name=${encodeURIComponent(name)}`, body, { 'Content-Type': 'application/octet-stream' });
 

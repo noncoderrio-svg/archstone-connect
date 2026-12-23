@@ -49,6 +49,11 @@ test('a live start has a working health check, chosen admin password and no samp
     }
     assert.ok(up, 'server should start');
 
+    // Origin-Agent-Cluster stops the service worker from starting; the other safety headers must stay.
+    const page = await fetch(`http://127.0.0.1:${PORT}/healthz`);
+    assert.equal(page.headers.get('origin-agent-cluster'), null);
+    for (const name of ['content-security-policy', 'strict-transport-security', 'x-frame-options', 'x-content-type-options']) assert.ok(page.headers.get(name), name);
+
     const url = `http://127.0.0.1:${PORT}/api/auth/login`;
     const post = (password: string) => fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ email: 'owner@test.local', password }) });
     assert.equal((await post('wrong-password-here')).status, 401);
