@@ -131,6 +131,9 @@ import com.archstone.connect.ui.design.reducedMotion
 import com.archstone.connect.ui.design.tone
 import com.archstone.connect.ui.theme.Crm
 
+/** "Whose part?" on a shared lead: what is about to change, and what happens once a person is chosen (null = only the office). */
+private class PersonAsk(val title: String, val office: Boolean, val openOnly: Boolean, val then: (PersonCard?) -> Unit)
+
 private enum class Sheet {
     None, Note, Stage, Temperature, FollowUp, Team, Duplicates, Labels,
     Actions, Edit, Script, Handoff, Assign, Book, Cost, Kyc, Upload, ManagerNote, Erase,
@@ -169,7 +172,8 @@ fun LeadDetailScreen(
     val snackbar = LocalSnackbar.current
     val context = LocalContext.current
     var sheet by rememberSaveable { mutableStateOf(Sheet.None) }
-    var tab by rememberSaveable { mutableStateOf(0) }
+    /** The tab the person chose; null = where the page starts. */
+    var tabKey by rememberSaveable { mutableStateOf<String?>(null) }
     var historyQ by rememberSaveable { mutableStateOf("") }
     var historyKind by rememberSaveable { mutableStateOf("") }
     val historyNow = nowInstant()
@@ -206,12 +210,45 @@ fun LeadDetailScreen(
     val leader = vm.session.isManager
     val showDocs = LeadRules.showFiles(vm.session) || LeadRules.showKycNumbers(vm.session)
 
+    // Shared leads. All of this hangs on answers only an admin (or a manager, for their own people) gets from the server:
+    // on a caller's screen nothing below is ever true, and nothing says that anyone else works the lead.
+    val pui by vm.people.ui.collectAsStateWithLifecycle()
+    val sharedAdmin = SharedRules.adminOn(vm.session, x)
+    val showPeople = sharedAdmin || SharedRules.showPeople(vm.session, pui.page)
+    var peopleSheet by remember { mutableStateOf<PeopleSheet?>(null) }
+    var openedCall by remember { mutableStateOf<OpenedCall?>(null) }
+    var ask by remember { mutableStateOf<PersonAsk?>(null) }
+    var forPerson by rememberSaveable { mutableStateOf<Long?>(null) }
+    val part = if (sharedAdmin) pui.page?.people?.firstOrNull { it.userId == forPerson } else null
+
+    /** On a shared lead an admin first says whose part it is. On every other lead this goes straight on, as before. */
+    fun withPerson(title: String, office: Boolean = false, openOnly: Boolean = true, then: (PersonCard?) -> Unit) {
+        if (!sharedAdmin) { forPerson = null; then(null); return }
+        if (pui.page == null) vm.people.reload()
+        ask = PersonAsk(title, office, openOnly) { p -> forPerson = p?.userId; then(p) }
+    }
+
+    fun show(s: Sheet) { when (s) {
+        Sheet.Stage -> withPerson("Whose stage?", openOnly = false) { sheet = s }
+        Sheet.Temperature -> withPerson("Whose temperature?", openOnly = false) { sheet = s }
+        Sheet.Labels -> withPerson("Whose tags?", openOnly = false) { sheet = s }
+        Sheet.FollowUp -> withPerson("Whose follow-up?") { sheet = s }
+        Sheet.Note -> withPerson("Who should see this note?", office = true, openOnly = false) { sheet = s }
+        Sheet.Book -> withPerson("Who sold this flat?") { p ->
+            (p?.project?.id ?: lead?.projectId)?.let { vm.loadUnits(it) }
+            sheet = s
+        }
+        else -> sheet = s
+    } }
+
+    val bookVisit: (() -> Unit)? = onBookVisit?.let { go -> { withPerson("Whose site visit?") { p -> vm.visitFor = p; go() } } }
+
     // What the person came here to do, once the lead has loaded (only once per arrival).
     LaunchedEffect(open, lead != null) {
         if (open.isEmpty() || lead == null) return@LaunchedEffect
         when (open) {
             "call" -> if (canDial && !viewOnly) vm.startCall()
-            "followup" -> if (!viewOnly) sheet = Sheet.FollowUp
+            "followup" -> if (!viewOnly) show(Sheet.FollowUp)
         }
         onOpened()
     }
@@ -229,12 +266,12 @@ fun LeadDetailScreen(
         val l = lead ?: return
         sheet = Sheet.None
         when (key) {
-            "stage" -> sheet = Sheet.Stage
-            "temperature" -> sheet = Sheet.Temperature
-            "labels" -> sheet = Sheet.Labels
+            "stage" -> show(Sheet.Stage)
+            "temperature" -> show(Sheet.Temperature)
+            "labels" -> show(Sheet.Labels)
             "edit" -> { vm.loadProjects(); sheet = Sheet.Edit }
             "log" -> vm.logCall()
-            "followup" -> sheet = Sheet.FollowUp
+            "followup" -> show(Sheet.FollowUp)
             "office" -> vm.startOfficeCall()
             "sms" -> {
                 vm.touched("sms")
@@ -248,15 +285,17 @@ fun LeadDetailScreen(
             }
             "script" -> sheet = Sheet.Script
             "ask" -> onAskAi?.invoke(LeadRules.ASK_AI_QUESTION)
-            "visit" -> onBookVisit?.invoke()
+            "visit" -> bookVisit?.invoke()
             "handoff" -> { vm.loadPeople(); sheet = Sheet.Handoff }
             "assign" -> { vm.loadPeople(); vm.clearAssignReason(); sheet = Sheet.Assign }
             "cost" -> { l.projectId?.let { vm.loadUnits(it) }; sheet = Sheet.Cost }
-            "book" -> { l.projectId?.let { vm.loadUnits(it) }; sheet = Sheet.Book }
+            "book" -> show(Sheet.Book)
             "booking" -> x.booking?.let { b -> onOpenBooking?.invoke(b.id) }
             "contact" -> LeadDevice.saveContact(context, l.name, l.phone.orEmpty(), l.email) { showMsg(it) }
             "upload" -> sheet = Sheet.Upload
             "dnc" -> vm.toggleDoNotContact()
+            "share" -> peopleSheet = PeopleSheet.Share
+            "stop" -> peopleSheet = if (l.doNotContact) PeopleSheet.UndoStop else PeopleSheet.Stop
         }
     }
 
@@ -273,42 +312,49 @@ fun LeadDetailScreen(
             d == null -> ErrorState(ui.error ?: "This lead couldn't be loaded.", { vm.load() })
             else -> PullToRefreshBox(isRefreshing = ui.refreshing, onRefresh = vm::refresh, modifier = Modifier.fillMaxSize()) {
                 LazyColumn(state = list, contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    item { HeaderCard(d, ui.labelColors, viewOnly, onStage = { sheet = Sheet.Stage }, onTemp = { sheet = Sheet.Temperature }, onTag = { k -> sheet = if (k == "duplicate") Sheet.Duplicates else Sheet.Team }) }
+                    item { HeaderCard(d, ui.labelColors, viewOnly, onStage = { show(Sheet.Stage) }, onTemp = { show(Sheet.Temperature) }, onTag = { k -> sheet = if (k == "duplicate") Sheet.Duplicates else Sheet.Team }) }
                     if (ui.live.isNotEmpty()) item { LiveBanner(ui.live) }
-                    if (lead!!.doNotContact) item { Notice(Icons.Outlined.Block, "Marked do not contact. Calls and messages are off.", Tone.Danger) }
+                    if (lead!!.doNotContact) item { Notice(Icons.Outlined.Block, if (sharedAdmin) "Everyone is stopped on this lead. Calls and messages are off." else "Marked do not contact. Calls and messages are off.", Tone.Danger) }
                     else if (lead.phoneMasked && !viewOnly) item { Notice(Icons.Outlined.Shield, "The number is hidden for your role. Use the CRM's office line or WhatsApp inbox.", Tone.Slate) }
                     if (lead.waOptedOutAt != null) item { Notice(Icons.Outlined.Block, "This person opted out of WhatsApp. No messages can be sent.", Tone.Warn) }
                     d.protection?.takeIf { it.isNotBlank() }?.let { p -> item { Notice(Icons.Outlined.Shield, "Protected: $p. Only a manager can move this lead, with a reason.", Tone.Violet) } }
                     ui.next?.takeIf { it.action.isNotBlank() }?.let { n -> item {
                         NextActionCard(n.action, n.reason, onAsk = if (onAskAi != null && vm.session.on("ai")) ({ onAskAi(LeadRules.ASK_AI_QUESTION) }) else null)
                     } }
-                    item { KeyFacts(d) { tab = 1 } }
+                    item { KeyFacts(d) { tabKey = "followups" } }
                     if (LeadFacts.stageIndex(d.lead.stage) >= 0) item {
                         // A booked lead moves only for admins and site heads (same rule as the stage sheet).
                         val locked = d.lead.stage == "Booked" && !vm.session.hasRole("admin", "site_head")
-                        StageStepper(d.lead.stage, enabled = !viewOnly && !ui.busy && !locked) { st -> vm.setStage(st, null) {} }
+                        StageStepper(d.lead.stage, enabled = !viewOnly && !ui.busy && !locked) { st ->
+                            withPerson("Who moves to $st?", openOnly = false) { p -> vm.setStage(st, null, p?.userId) {} }
+                        }
                     }
                     if (x.lead.sentiment != null || x.lead.intent != null || d.lead.language != null) item { InsightChips(d, x.lead) }
                     if (vm.session.on("ai")) item {
                         AiCard(vm.session, ui.summary, ui.summarizing, vm::summarize, onAskAi?.let { f -> { f(LeadRules.ASK_AI_QUESTION) } })
                     }
+                    val openTasks = d.tasks.count { it.completedAt == null }
+                    val tabs = listOfNotNull(
+                        if (showPeople) "people" to TabItem("People", pui.page?.people?.size) else null,
+                        "activity" to TabItem("Activity"), "followups" to TabItem("Follow-ups", openTasks.takeIf { it > 0 }), "details" to TabItem("Details"),
+                        if (showDocs && !viewOnly) "documents" to TabItem("Documents", x.documents.size.takeIf { it > 0 }) else null,
+                    )
+                    // An admin starts on the people of a shared lead; everyone else on the activity, as before.
+                    val tab = tabKey?.takeIf { k -> tabs.any { it.first == k } } ?: if (sharedAdmin) "people" else "activity"
                     item {
-                        val openTasks = d.tasks.count { it.completedAt == null }
                         CrmUnderlineTabs(
-                            listOfNotNull(
-                                TabItem("Activity"), TabItem("Follow-ups", openTasks.takeIf { it > 0 }), TabItem("Details"),
-                                if (showDocs && !viewOnly) TabItem("Documents", x.documents.size.takeIf { it > 0 }) else null,
-                            ),
-                            selected = tab, onSelect = { tab = it; if (it == 2) vm.loadPartners() },
+                            tabs.map { it.second }, selected = tabs.indexOfFirst { it.first == tab },
+                            onSelect = { tabKey = tabs[it].first; if (tabs[it].first == "details") vm.loadPartners() },
                         )
                     }
                     when (tab) {
-                        0 -> {
+                        "people" -> peopleTab(pui, sharedAdmin, historyNow, vm.people, onSheet = { peopleSheet = it }, onCall = { openedCall = it })
+                        "activity" -> {
                             val others = ui.live.filter { it.mode == "viewing" }.map { it.name }
                             if (!viewOnly && others.isNotEmpty()) item { AlsoHereNote(others) }
                             if (!viewOnly) item {
                                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    CrmButton("Add a note", { sheet = Sheet.Note }, Modifier.weight(1f), ButtonVariant.Soft, icon = Icons.Outlined.EditNote)
+                                    CrmButton("Add a note", { show(Sheet.Note) }, Modifier.weight(1f), ButtonVariant.Soft, icon = Icons.Outlined.EditNote)
                                     if (leader) CrmButton("Manager note", { sheet = Sheet.ManagerNote }, Modifier.weight(1f), ButtonVariant.Secondary)
                                 }
                             }
@@ -342,11 +388,11 @@ fun LeadDetailScreen(
                                 }
                             }
                         }
-                        1 -> {
+                        "followups" -> {
                             val tasks = d.tasks.sortedWith(compareBy<LeadTask> { it.completedAt != null }.thenBy { it.dueAt })
                             if (tasks.isEmpty()) item {
                                 EmptyState(Icons.Outlined.CalendarMonth, "No follow-ups", "Set one so this lead isn't forgotten.") {
-                                    if (!viewOnly) CrmButton("Add a follow-up", { sheet = Sheet.FollowUp }, variant = ButtonVariant.Primary, icon = Icons.Outlined.AlarmAdd)
+                                    if (!viewOnly) CrmButton("Add a follow-up", { show(Sheet.FollowUp) }, variant = ButtonVariant.Primary, icon = Icons.Outlined.AlarmAdd)
                                 }
                             } else items(tasks, key = { "k" + it.id }) { t -> TaskRow(t, viewOnly || ui.busy) { vm.completeTask(t.id) } }
                             if (x.visits.isNotEmpty()) item {
@@ -355,13 +401,13 @@ fun LeadDetailScreen(
                                         .onFailure { showMsg("No calendar or browser on this phone.") }
                                 }
                             }
-                            if (onBookVisit != null && !viewOnly) item {
-                                CrmButton("Schedule site visit", onBookVisit, Modifier.fillMaxWidth(), ButtonVariant.Soft, icon = Icons.Outlined.EventAvailable)
+                            if (bookVisit != null && !viewOnly) item {
+                                CrmButton("Schedule site visit", bookVisit, Modifier.fillMaxWidth(), ButtonVariant.Soft, icon = Icons.Outlined.EventAvailable)
                             }
                         }
-                        2 -> {
+                        "details" -> {
                             item {
-                                RequirementCard(d, x, canEdit = !viewOnly, canAssign = LeadRules.canAssign(vm.session),
+                                RequirementCard(d, x, canEdit = !viewOnly, canAssign = !sharedAdmin && LeadRules.canAssign(vm.session),
                                     onEdit = { vm.loadProjects(); sheet = Sheet.Edit },
                                     onAssign = { vm.loadPeople(); vm.clearAssignReason(); sheet = Sheet.Assign })
                             }
@@ -370,12 +416,19 @@ fun LeadDetailScreen(
                             if (x.approvals.isNotEmpty()) item { RequestsCard(x.approvals) }
                             item {
                                 ConsentCard(viewOnly, lead.doNotContact, lead.phoneMasked || lead.phone.isNullOrBlank(), x.lead, ui.busy,
-                                    onDnc = vm::toggleDoNotContact,
+                                    onDnc = {
+                                        if (sharedAdmin) { peopleSheet = if (lead.doNotContact) PeopleSheet.UndoStop else PeopleSheet.Stop }
+                                        else vm.toggleDoNotContact()
+                                    },
                                     onSaveContact = { LeadDevice.saveContact(context, lead.name, lead.phone.orEmpty(), lead.email) { showMsg(it) } },
-                                    onGoogle = vm::saveToGoogle)
+                                    onGoogle = vm::saveToGoogle,
+                                    dncLabel = when {
+                                        sharedAdmin -> if (lead.doNotContact) "Undo stop everyone" else "Stop everyone"
+                                        else -> if (lead.doNotContact) "Remove do not contact" else "Mark do not contact"
+                                    })
                             }
                             // web LeadDetail ScoreCard: why this lead has its score, AI temperature suggestions to confirm.
-                            item("score") { ScoreCard(vm.graph, vm.leadId, canEdit = !viewOnly) }
+                            item("score") { ScoreCard(vm.graph, vm.leadId, canEdit = !viewOnly, summary = sharedAdmin) }
                             item { DetailsCard(d) }
                             if (vm.session.can("lead.delete")) item { DangerCard { sheet = Sheet.Erase } }
                         }
@@ -405,8 +458,8 @@ fun LeadDetailScreen(
                         ActionTile(if (callUi.checkingLeadId != null) "Checking…" else "Call", Icons.Outlined.Call, Tone.Brand, enabled = canDial && callUi.checkingLeadId == null, solid = true) { vm.startCall() }
                     }
                     ActionTile("WhatsApp", Icons.AutoMirrored.Outlined.Chat, Tone.Wa, enabled = !lead.doNotContact) { openWhatsApp(lead) }
-                    ActionTile("Note", Icons.Outlined.EditNote, Tone.Slate) { sheet = Sheet.Note }
-                    ActionTile("Follow-up", Icons.Outlined.AlarmAdd, Tone.Slate) { sheet = Sheet.FollowUp }
+                    ActionTile("Note", Icons.Outlined.EditNote, Tone.Slate) { show(Sheet.Note) }
+                    ActionTile("Follow-up", Icons.Outlined.AlarmAdd, Tone.Slate) { show(Sheet.FollowUp) }
                 }
             }
         }
@@ -415,29 +468,36 @@ fun LeadDetailScreen(
     WinCelebration(visible = winName != null, title = "Booked!", subtitle = winName?.takeIf { it.isNotBlank() }) { winName = null }
 
     if (d != null) when (sheet) {
-        Sheet.Note -> NoteSheet(ui.busy, onDismiss = { sheet = Sheet.None }) { text -> vm.addNote(text) { sheet = Sheet.None } }
-        Sheet.Stage -> StageSheet(d.lead.stage, ui.stages, vm.session, ui.busy, onDismiss = { sheet = Sheet.None }) { s, r -> vm.setStage(s, r) { sheet = Sheet.None } }
-        Sheet.Temperature -> TemperatureSheet(d.lead.temperature, onDismiss = { sheet = Sheet.None }) { t -> vm.setTemperature(t) { sheet = Sheet.None } }
-        Sheet.FollowUp -> FollowUpSheet(ui.busy, onDismiss = { sheet = Sheet.None }) { type, at, notes -> vm.addTask(type, at, notes) { sheet = Sheet.None } }
-        Sheet.Labels -> LabelsSheet(d.lead.labels, ui.labelColors, ui.busy, onDismiss = { sheet = Sheet.None }) { l -> vm.setLabels(l) { sheet = Sheet.None } }
+        Sheet.Note -> NoteSheet(ui.busy, onDismiss = { sheet = Sheet.None }) { text -> vm.addNote(text, part?.userId) { sheet = Sheet.None } }
+        Sheet.Stage -> StageSheet(part?.stage ?: d.lead.stage, ui.stages, vm.session, ui.busy, onDismiss = { sheet = Sheet.None }) { s, r -> vm.setStage(s, r, part?.userId) { sheet = Sheet.None } }
+        Sheet.Temperature -> TemperatureSheet(if (part != null) part.temperature else d.lead.temperature, onDismiss = { sheet = Sheet.None }) { t -> vm.setTemperature(t, part?.userId) { sheet = Sheet.None } }
+        Sheet.FollowUp -> FollowUpSheet(ui.busy, onDismiss = { sheet = Sheet.None }) { type, at, notes -> vm.addTask(type, at, notes, part?.userId) { sheet = Sheet.None } }
+        Sheet.Labels -> LabelsSheet(part?.labels ?: d.lead.labels, ui.labelColors, ui.busy, onDismiss = { sheet = Sheet.None }) { l -> vm.setLabels(l, part?.userId) { sheet = Sheet.None } }
         Sheet.Team -> TeamDialog(d.flags) { sheet = Sheet.None }
         Sheet.Duplicates -> DuplicatesDialog(d.duplicates, onOpen = { id -> sheet = Sheet.None; onOpenLead(id) },
             onAll = onOpenDuplicates?.let { f -> { sheet = Sheet.None; f(vm.leadId) } }) { sheet = Sheet.None }
         Sheet.Actions -> ActionsSheet(
             leadActions(vm.session, d.lead, d.project, x.booking != null, canSms = Domain.dialable(d.lead.phone, d.lead.phoneMasked),
-                onAskAi = onAskAi != null, onCostSheet = onOpenCostSheet != null, onBookVisit = onBookVisit != null, onBooking = onOpenBooking != null),
+                onAskAi = onAskAi != null, onCostSheet = onOpenCostSheet != null, onBookVisit = onBookVisit != null, onBooking = onOpenBooking != null,
+                canShare = SharedRules.isAdmin(vm.session) && x.canShare, sharedAdmin = sharedAdmin),
             onDismiss = { sheet = Sheet.None }, onPick = ::pickAction,
         )
-        Sheet.Edit -> EditRequirementSheet(LeadRules.editForm(d.lead, profileFields(d.lead.profile)), ui.projects, ui.busy, onDismiss = { sheet = Sheet.None }) { f ->
-            vm.saveEdit(f) { sheet = Sheet.None }
+        Sheet.Edit -> {
+            val form = LeadRules.editForm(d.lead, profileFields(d.lead.profile))
+            // The page behind the form can load newer values meanwhile.
+            val opened = remember { form }
+            EditRequirementSheet(form, ui.projects, ui.busy, onDismiss = { sheet = Sheet.None }, customerOnly = sharedAdmin) { f ->
+                vm.saveEdit(f, opened.takeIf { sharedAdmin }) { sheet = Sheet.None }
+            }
         }
         Sheet.Script -> d.project?.let { ScriptSheet(it) { sheet = Sheet.None } } ?: run { sheet = Sheet.None }
         Sheet.Handoff -> HandoffSheet(ui.people, ui.busy, onDismiss = { sheet = Sheet.None }) { id, notes -> vm.handoff(id, notes) { sheet = Sheet.None } }
         Sheet.Assign -> AssignSheet(d.lead, ui.people, ui.assignReason, ui.busy, onDismiss = { vm.clearAssignReason(); sheet = Sheet.None }) { id, reason ->
             vm.assign(id, reason) { sheet = Sheet.None }
         }
-        Sheet.Book -> BookUnitSheet(vm.session, d.lead, ui.units?.takeIf { it.first == d.lead.projectId }?.second, ui.busy, onDismiss = { sheet = Sheet.None }) { unit, amount, discount, note ->
-            vm.book(unit, amount, discount, note) { sheet = Sheet.None }
+        Sheet.Book -> BookUnitSheet(vm.session, d.lead, ui.units?.takeIf { it.first == (part?.project?.id ?: d.lead.projectId) }?.second, ui.busy, onDismiss = { sheet = Sheet.None },
+            projectId = part?.project?.id ?: d.lead.projectId) { unit, amount, discount, note ->
+            vm.book(unit, amount, discount, note, part?.userId) { sheet = Sheet.None }
         }
         Sheet.Cost -> CostSheetPickSheet(vm.session, d.lead, ui.units?.takeIf { it.first == d.lead.projectId }?.second, onDismiss = { sheet = Sheet.None }) { unit, discount ->
             sheet = Sheet.None
@@ -455,6 +515,19 @@ fun LeadDetailScreen(
             "Erase data", onConfirm = { sheet = Sheet.None; vm.erase { onBack() } }, onDismiss = { sheet = Sheet.None }, danger = true,
         )
         Sheet.None -> Unit
+    }
+    if (d != null) PeopleSheets(peopleSheet, pui, vm.people, d.lead.ownerId, ui.projects, vm::loadProjects) { peopleSheet = it }
+    ask?.let { a ->
+        WhosePartSheet(a.title, pui, a.office, a.openOnly, onRetry = vm.people::reload, onDismiss = { ask = null }) { id ->
+            ask = null
+            a.then(pui.page?.people?.firstOrNull { it.userId == id })
+        }
+    }
+    openedCall?.let { o ->
+        // The row as it is now: a flag or a note may have changed since it was opened.
+        val call = pui.calls.firstOrNull { it["key"] == o.call["key"] } ?: o.call
+        LeadCallSheet(vm.graph, remember(vm) { com.archstone.connect.ui.admin.calls.CallsAdminApi(vm.graph.client) }, vm.session, call, pui.can,
+            onClose = { openedCall = null }, onChanged = { vm.people.loadTimeline(quiet = true) }, onOpenLead = onOpenLead, playFirst = o.play)
     }
     deleting?.let { doc ->
         ConfirmDialog(
@@ -571,14 +644,14 @@ private fun NextActionCard(action: String, reason: String, onAsk: (() -> Unit)?)
 }
 
 /** Only what carries a meaning is coloured: green for WhatsApp and money in, red for compliance. The icon says the rest. */
-private fun timelineTone(type: String): Tone = when (type) {
+internal fun timelineTone(type: String): Tone = when (type) {
     "whatsapp", "bot", "automation" -> Tone.Wa
     "payment" -> Tone.Ok
     "compliance" -> Tone.Danger
     else -> Tone.Slate
 }
 
-private fun timelineIcon(type: String) = when (type) {
+internal fun timelineIcon(type: String) = when (type) {
     "call", "phone_call", "ai_call" -> Icons.Outlined.Call
     "whatsapp", "bot", "automation" -> Icons.AutoMirrored.Outlined.Chat
     "note", "manager_note" -> Icons.Outlined.EditNote

@@ -119,6 +119,8 @@ import com.archstone.connect.ui.home.HomeScreen
 import com.archstone.connect.ui.home.HomeViewModel
 import com.archstone.connect.ui.lead.LeadDetailScreen
 import com.archstone.connect.ui.lead.LeadDetailViewModel
+import com.archstone.connect.ui.lead.SharedRules
+import com.archstone.connect.ui.lead.WhosePartSheet
 import com.archstone.connect.ui.leads.LeadsScreen
 import com.archstone.connect.ui.leads.LeadsViewModel
 import com.archstone.connect.ui.more.MoreScreen
@@ -730,5 +732,14 @@ private fun BookVisitSheet(graph: AppGraph, session: Session, leadId: Long, lead
     val detail by lead.ui.collectAsStateWithLifecycle()
     Messages(visits.messages)
     val l = detail.detail?.lead
-    ScheduleVisitSheet(graph, visits, vui.projects, busy, initial = Customer(leadId, l?.name.orEmpty(), l?.phone.orEmpty(), l?.stage.orEmpty()), onDone = onDone)
+    // An admin on a shared lead says whose visit it is. The lead page asks before it opens this; the + sheet comes straight here.
+    val people by lead.people.ui.collectAsStateWithLifecycle()
+    var person by remember { mutableStateOf(lead.visitFor) }
+    val done = { lead.visitFor = null; onDone() }
+    if (person == null && SharedRules.adminOn(session, detail.extras)) {
+        WhosePartSheet("Whose site visit?", people, office = false, openOnly = true, onRetry = lead.people::reload, onDismiss = done) { id -> person = people.page?.people?.firstOrNull { it.userId == id } }
+        return
+    }
+    ScheduleVisitSheet(graph, visits, vui.projects, busy, initial = Customer(leadId, l?.name.orEmpty(), l?.phone.orEmpty(), l?.stage.orEmpty()),
+        personId = person?.userId, projectId = person?.project?.id, onDone = done)
 }

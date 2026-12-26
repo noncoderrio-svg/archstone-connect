@@ -2,7 +2,8 @@ import { HttpError } from '../auth.ts';
 import { all, get, getSetting, nowIso, run, tx } from '../db.ts';
 import { alertUser } from './alerts.ts';
 import { broadcast, normalizePhone, notify } from './core.ts';
-import { matchRoute, nextFromRoute } from './routing.ts';
+import { matchRoute, nextFromRoute, sharePlan } from './routing.ts';
+import { isShared, memberOf, membersOf, restoreOwnSide, scorePart, settleConsent, shareNewLead, tagWork, tellAdmins, touchPart, typedConsent, untagWork, updatePart } from './sharedLeads.ts';
 import { assignmentExclusions, featureOn } from './workplace.ts';
 import { runWorkflows } from './workflows.ts';
 import { rescore } from './scoring.ts';
@@ -29,9 +30,30 @@ export interface LeadInput {
   partner_id?: number | null;
 }
 
-export function logActivity(leadId: number, type: string, title: string, body = '', actorId: number | null = null) {
-  run('INSERT INTO activities(lead_id, type, title, body, actor_id) VALUES(?, ?, ?, ?, ?)', leadId, type, title, body, actorId);
-  run('UPDATE leads SET last_activity_at = ?, updated_at = ?, inactive_alerted = 0 WHERE id = ?', nowIso(), nowIso(), leadId);
+/**
+ * Adds a timeline row and marks the lead as worked. Returns the row's id. `for` matters on shared leads only: the person whose
+ * work this is when someone else does it (they read an admin's or their manager's name, else "Office"), or 'everyone' for something the customer did.
+ * A row by an admin, or by nobody, with no `for` is read by admins only, except how the customer came in.
+ */
+export function logActivity(leadId: number, type: string, title: string, body = '', actorId: number | null = null, opts: { for?: number | 'everyone' } = {}): number {
+  const { id } = run('INSERT INTO activities(lead_id, type, title, body, actor_id) VALUES(?, ?, ?, ?, ?)', leadId, type, title, body, actorId);
+  if (!isShared(leadId)) {
+    run('UPDATE leads SET last_activity_at = ?, updated_at = ?, inactive_alerted = 0 WHERE id = ?', nowIso(), nowIso(), leadId);
+    return id;
+  }
+  untagWork('activity', id); // An id can be used again after its row was deleted.
+  if (opts.for === 'everyone') touchPart(leadId, 'everyone');
+  else if (opts.for != null) {
+    if (opts.for !== actorId) tagWork('activity', id, opts.for, leadId);
+    touchPart(leadId, opts.for);
+  } else {
+    const own = memberOf(leadId, actorId);
+    if (own && own.status !== 'removed') touchPart(leadId, own.user_id);
+    else if (actorId != null && get<{ role: string }>('SELECT role FROM users WHERE id = ?', actorId)?.role === 'admin') {
+      run('UPDATE leads SET last_activity_at = ?, updated_at = ? WHERE id = ?', nowIso(), nowIso(), leadId);
+    }
+  }
+  return id;
 }
 
 /** The score, with a reason, source and time for every change: see services/scoring.ts. */
@@ -84,6 +106,7 @@ export function ingestLead(input: LeadInput, actorId: number | null = null, opti
     const match = get<any>('SELECT id, owner_id, presales_id, deleted_at, merged_into FROM leads WHERE phone = ?', phone);
     // A merged number belongs to the lead it was merged into.
     const existing = match?.merged_into ? get<any>('SELECT id, owner_id, presales_id, deleted_at FROM leads WHERE id = ?', match.merged_into) : match;
+    if (existing && isShared(existing.id)) return enquiredOnShared(existing, input, actorId);
     if (existing) {
       if (existing.deleted_at) run('UPDATE leads SET deleted_at = NULL WHERE id = ?', existing.id);
       if (input.wa_opt_in) grantOptIn(existing.id, input.wa_opt_in_source || input.source);
@@ -100,7 +123,9 @@ export function ingestLead(input: LeadInput, actorId: number | null = null, opti
     // A campaign mapping decides first. Anything unmapped falls back to the usual routing.
     // Lead routing switched off: its rules are skipped and the lead is shared out the usual way. The rules are kept.
     const route = input.owner_id || !featureOn('routing') ? undefined : matchRoute(input);
-    const routed = route ? nextFromRoute(route) : null;
+    // A rule may give the lead to several people, each with their own part (services/sharedLeads.ts).
+    const plan = route ? sharePlan(route) : null;
+    const routed = plan ? get<{ id: number; role: string }>('SELECT id, role FROM users WHERE id = ?', plan.mainUserId)! : route ? nextFromRoute(route) : null;
     const projectId = input.project_id ?? route?.project_id ?? null;
     const telecaller = input.owner_id || routed ? undefined : nextTelecaller(projectId);
     const ownerId = input.owner_id ?? routed?.id ?? telecaller?.id ?? null;
@@ -117,7 +142,12 @@ export function ingestLead(input: LeadInput, actorId: number | null = null, opti
     );
     if (ownerId && (telecaller || routed)) run('UPDATE users SET last_assigned_at = ? WHERE id = ?', nowIso(), ownerId);
     logActivity(id, 'created', `Lead created from ${input.source}`, input.notes ?? '', actorId);
-    if (route && routed) logActivity(id, 'assign', `Assigned by mapping: ${route.name}`, '', actorId);
+    if (route && routed) logActivity(id, 'assign', `Assigned by mapping: ${route.name}`, '', plan ? null : actorId);
+    if (plan) {
+      shareNewLead(id, plan, actorId, { quiet: options.quiet, notes: input.notes ?? '' });
+      if (!options.quiet) broadcast('leads');
+      return { id, duplicate: false, created: true };
+    }
     rescore(id);
     if (!options.quiet) {
       alertUser(ownerId, 'new_lead', 'New lead assigned', `${input.name} · ${input.source}`, `/leads/${id}`, {
@@ -131,6 +161,42 @@ export function ingestLead(input: LeadInput, actorId: number | null = null, opti
   return result;
 }
 
+/**
+ * A number that is on a shared lead comes in again. From the customer, or entered by an admin: everyone on it hears the usual words.
+ * Typed in by a member of staff: the row is theirs alone and they get the same answer as for any lead. Only the admins are told, so
+ * a customer standing in the office is not missed.
+ */
+function enquiredOnShared(lead: { id: number; deleted_at: string | null }, input: LeadInput, actorId: number | null): IngestResult {
+  if (lead.deleted_at) run('UPDATE leads SET deleted_at = NULL WHERE id = ?', lead.id);
+  const actor = actorId == null ? undefined : get<{ id: number; name: string; role: string }>('SELECT id, name, role FROM users WHERE id = ?', actorId);
+  const byCustomer = !actor || actor.role === 'admin';
+  // Someone who had deleted the lead on their own side gets it back by typing the number, as with any deleted lead.
+  if (!byCustomer) restoreOwnSide({ user: actor }, lead.id, true);
+  if (input.wa_opt_in) {
+    // A yes a colleague typed in would change the others' page with nothing to explain it, so it is that person's alone.
+    if (byCustomer) settleConsent(lead.id);
+    if (byCustomer || typedConsent(lead.id, actor.id)) grantOptIn(lead.id, input.wa_opt_in_source || input.source);
+  }
+  if (input.email) {
+    if (byCustomer) run(`UPDATE leads SET email = ? WHERE id = ? AND email = ''`, input.email, lead.id);
+    for (const m of membersOf(lead.id, 'on_lead')) if (!m.email && (byCustomer || m.user_id === actorId)) updatePart(lead.id, m.user_id, { email: input.email });
+  }
+  logActivity(lead.id, 'enquiry', `Enquired again via ${input.source}`, input.notes ?? '', actorId, byCustomer ? { for: 'everyone' } : {});
+  if (byCustomer) {
+    run('UPDATE leads SET enquired_at = COALESCE(enquired_at, ?) WHERE id = ? AND call_list_id IS NOT NULL', nowIso(), lead.id);
+    // Nobody has it open any more: whoever marked it Lost hears it, as on any other lead, and so do the admins. A buyer who comes back is not lost.
+    const open = membersOf(lead.id, 'open');
+    for (const m of open.length ? open : membersOf(lead.id, 'active')) alertUser(m.user_id, 'new_lead', 'Existing lead enquired again', `${input.name} via ${input.source}`, `/leads/${lead.id}`);
+    if (!open.length) tellAdmins(lead.id, 'Existing lead enquired again', `${input.name} via ${input.source}. Nobody is working this lead now.`);
+  } else {
+    // Whoever types their own lead in hears it, as the owner of any lead does.
+    if (memberOf(lead.id, actor.id)?.status === 'active') alertUser(actor.id, 'new_lead', 'Existing lead enquired again', `${input.name} via ${input.source}`, `/leads/${lead.id}`);
+    tellAdmins(lead.id, 'Existing lead enquired again', `${input.name} via ${input.source}, entered by ${actor.name}. The other people on this lead were not told.${input.wa_opt_in ? ` ${actor.name} says the customer agreed to WhatsApp.` : ''}`);
+  }
+  broadcast('leads');
+  return { id: lead.id, duplicate: true, created: false };
+}
+
 export function grantOptIn(leadId: number, source: string) {
   run(
     `UPDATE leads SET wa_opt_in = 1, wa_opt_in_source = ?, wa_opt_in_at = ?, wa_opted_out_at = NULL WHERE id = ?`,
@@ -138,7 +204,12 @@ export function grantOptIn(leadId: number, source: string) {
   );
 }
 
-export function changeStage(lead: any, stage: string, actorId: number | null, lostReason = '', opts: { via?: 'screen' | 'ai' } = {}) {
+/**
+ * Changes the stage. On a shared lead it changes one person's part only: `for`, else the person whose view `lead` is, else the actor.
+ * `byHand`: someone chose this stage themselves. Without it (a visit, a call result) a booked part stays Booked.
+ */
+export function changeStage(lead: any, stage: string, actorId: number | null, lostReason = '', opts: { via?: 'screen' | 'ai'; for?: number; byHand?: boolean } = {}) {
+  if (isShared(lead.id)) return changePartStage(lead, stage, actorId, lostReason, opts);
   if (stage === lead.stage) return;
   if (stage === 'Lost' && !lostReason) throw new HttpError(400, 'Please choose a lost reason.');
   run('UPDATE leads SET stage = ?, lost_reason = ?, updated_at = ? WHERE id = ?', stage, stage === 'Lost' ? lostReason : '', nowIso(), lead.id);
@@ -148,9 +219,28 @@ export function changeStage(lead: any, stage: string, actorId: number | null, lo
   void runWorkflows('stage_changed', lead.id, `${stage}:${nowIso()}`).catch(() => undefined);
 }
 
-/** Records the first human contact, which stops the response-time alert. */
-export function markResponded(leadId: number) {
+function changePartStage(lead: any, stage: string, actorId: number | null, lostReason: string, opts: { via?: 'screen' | 'ai'; for?: number; byHand?: boolean }) {
+  const viewed = lead.part_id != null ? membersOf(lead.id).find((m) => m.id === lead.part_id)?.user_id : undefined;
+  const part = memberOf(lead.id, opts.for ?? viewed ?? actorId);
+  if (!part || part.status === 'removed') throw new HttpError(400, 'Choose whose part to change.');
+  if (stage === part.stage || (part.stage === 'Booked' && !opts.byHand)) return;
+  if (stage === 'Lost' && !lostReason) throw new HttpError(400, 'Please choose a lost reason.');
+  tx(() => {
+    updatePart(lead.id, part.user_id, { stage, lost_reason: stage === 'Lost' ? lostReason : '' });
+    logActivity(lead.id, 'stage', viaTitle(`Stage: ${part.stage} → ${stage}`, opts.via), lostReason, actorId, { for: part.user_id });
+    scorePart(lead.id, part.user_id);
+  });
+  broadcast('leads');
+  // The rules run on this person's own part.
+  const forPerson: (trigger: 'stage_changed', leadId: number, occasion: string, userId: number) => Promise<void> = runWorkflows;
+  void forPerson('stage_changed', lead.id, `${stage}:${nowIso()}`, part.user_id).catch(() => undefined);
+}
+
+/** Records the first human contact, which stops the response-time alert. `userId`: who made it, for their own part of a shared lead. */
+export function markResponded(leadId: number, userId?: number | null) {
   run('UPDATE leads SET first_response_at = COALESCE(first_response_at, ?) WHERE id = ?', nowIso(), leadId);
+  const part = userId != null ? memberOf(leadId, userId) : undefined;
+  if (part && part.status !== 'removed' && !part.first_response_at) updatePart(leadId, part.user_id, { first_response_at: nowIso() });
 }
 
 /** The timeline title for a change the AI assistant made after the employee's Yes. Screen titles stay as they are. */
@@ -161,6 +251,8 @@ export const viaTitle = (title: string, via?: 'screen' | 'ai') => (via === 'ai' 
  * `via: 'ai'` marks the timeline row as done through the AI assistant.
  */
 export function assignLead(leadId: number, ownerId: number, actorId: number, reason: string, opts: { quiet?: boolean; via?: 'screen' | 'ai' } = {}) {
+  // A shared lead has people, not one owner. Moving it here would hand one person's work to another: see movePart and addPeople.
+  if (isShared(leadId)) throw new Error('assignLead cannot be used on a shared lead.');
   const user = get<any>(`SELECT id, name, role, status FROM users WHERE id = ?`, ownerId);
   if (!user || user.status !== 'active') throw new HttpError(400, 'That user is not active.');
   run('UPDATE leads SET owner_id = ?, updated_at = ? WHERE id = ?', ownerId, nowIso(), leadId);

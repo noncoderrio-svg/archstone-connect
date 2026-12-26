@@ -1,6 +1,7 @@
 import { config } from '../config.ts';
 import { all, get, getSetting, minutesFromNow, nowIso, run, setSetting } from '../db.ts';
 import { ingestLead } from './leads.ts';
+import { partLead } from './sharedLeads.ts';
 import { decryptText } from './secrets.ts';
 import { sendAutomation } from './whatsapp.ts';
 
@@ -75,7 +76,9 @@ export async function saveMetaLead(data: any, formName = '') {
   });
   run('INSERT OR IGNORE INTO meta_seen(meta_lead_id, lead_id) VALUES(?, ?)', metaId, result.id);
   if (result.created) {
-    const lead = get<any>('SELECT * FROM leads WHERE id = ?', result.id);
+    const raw = get<any>('SELECT * FROM leads WHERE id = ?', result.id);
+    // A lead given to several people: one welcome, from the main person.
+    const lead = raw?.owner_id ? partLead(raw.id, raw.owner_id) : raw;
     if (lead) await sendAutomation('welcome', lead).catch((e) => console.error('Welcome message failed:', e.message));
   }
   return result;

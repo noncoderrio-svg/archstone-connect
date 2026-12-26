@@ -61,6 +61,9 @@ import com.archstone.connect.ui.design.ButtonVariant
 import com.archstone.connect.ui.design.CheckRow
 import com.archstone.connect.ui.design.ConfirmDialog
 import com.archstone.connect.ui.theme.Crm
+import com.archstone.connect.ui.lead.SharedLeads
+import com.archstone.connect.ui.lead.SharedRules
+import com.archstone.connect.data.call
 import com.archstone.connect.ui.design.CrmBottomSheet
 import com.archstone.connect.ui.design.CrmButton
 import com.archstone.connect.ui.design.CrmCard
@@ -122,7 +125,7 @@ fun LeadRoutingScreen(graph: AppGraph, session: Session, onBack: () -> Unit, onO
             }
         }
     }
-    editing?.let { d -> RuleForm(graph, d) { editing = null; launch { remote.reload() } } }
+    editing?.let { d -> RuleForm(graph, session, d) { editing = null; launch { remote.reload() } } }
 }
 
 @Composable
@@ -357,14 +360,21 @@ data class FeedbackForm(
 
 /** New / edit mapping (web RuleForm). */
 @Composable
-private fun RuleForm(graph: AppGraph, start: Growth.RuleDraft, onClose: () -> Unit) {
+private fun RuleForm(graph: AppGraph, session: Session, start: Growth.RuleDraft, onClose: () -> Unit) {
     val api = rememberGrowthApi(graph)
     val runner = rememberRunner()
     val launch = rememberLaunch()
     val projects = rememberRemote(graph, "projects")
     val directory by produceState<Directory?>(null) { value = graph.directory() }
     var d by remember { mutableStateOf(start) }
-    val staff = directory?.users?.filter { it.role in Session.LEAD_ROLES } ?: emptyList()
+    // Only an admin's app asks about sharing. No answer (or an older server) leaves the two old choices.
+    val sharing by produceState(false) {
+        if (SharedRules.isAdmin(session)) call { SharedLeads.api(graph.client).settings() }.onSuccess { value = it.settings.enabled }
+    }
+    val several = d.mode == "selected"
+    val roles = if (several) setOf("telecaller", "closing_manager") else Session.LEAD_ROLES
+    val staff = directory?.users?.filter { it.role in roles || it.id in d.userIds } ?: emptyList()
+    val projectList = projects.data.list("projects").map { it.long("id").toString() to it.str("name") }
     CrmBottomSheet(onDismiss = onClose, title = if (d.id != null) "Edit mapping" else "New campaign mapping", icon = CrmIcons.Shuffle) {
         Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
             CrmTextField(d.name, { d = d.copy(name = it) }, label = "Mapping name", placeholder = "e.g. 44 West campaigns")
@@ -374,13 +384,21 @@ private fun RuleForm(graph: AppGraph, start: Growth.RuleDraft, onClose: () -> Un
             CrmTextField(d.ad, { d = d.copy(ad = it) }, label = "Ad contains")
             CrmTextField(d.form, { d = d.copy(form = it) }, label = "Form contains")
             OptionField("Source", d.source, listOf("" to "Any source") + Growth.SOURCES.map { it to it }, { d = d.copy(source = it) })
-            OptionField("Set project to", d.projectId, listOf("" to "Leave as it is") + projects.data.list("projects").map { it.long("id").toString() to it.str("name") }, { d = d.copy(projectId = it) })
-            Text("Assign to", style = CrmText.label, color = Crm.colors.ink)
-            if (staff.isEmpty()) Text("Loading people…", style = CrmText.hint, color = Crm.colors.muted)
-            staff.forEach { u ->
-                CheckRow(u.name, u.id in d.userIds, { on -> d = d.copy(userIds = if (on) d.userIds + u.id else d.userIds - u.id) }, line = u.role.replace('_', ' '))
+            OptionField("Set project to", d.projectId, listOf("" to "Leave as it is") + projectList, { d = d.copy(projectId = it) })
+            OptionField("How to share", d.mode, Growth.modes(d.mode, sharing), { d = d.copy(mode = it) },
+                hint = if (several || d.mode == "on_duty") "Callers will not see each other. While shared leads are switched off, each lead goes to one person." else null)
+            if (d.mode != "on_duty") {
+                Text("Assign to", style = CrmText.label, color = Crm.colors.ink)
+                if (staff.isEmpty()) Text("Loading people…", style = CrmText.hint, color = Crm.colors.muted)
             }
-            OptionField("How to share", d.mode, Growth.MODES, { d = d.copy(mode = it) })
+            if (d.mode != "on_duty") staff.forEach { u ->
+                val chosen = u.id in d.userIds
+                CheckRow(u.name, chosen, { on -> d = d.copy(userIds = if (on) d.userIds + u.id else d.userIds - u.id) }, line = u.role.replace('_', ' '))
+                if (several && chosen) Column(Modifier.padding(start = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OptionField("Project for ${u.name}", d.people[u.id]?.projectId?.toString().orEmpty(), listOf("" to "Automatic") + projectList, { d = d.withProject(u.id, it.toLongOrNull()) })
+                    CheckRow("Always the main person", d.people[u.id]?.main == true, { on -> d = d.withMain(u.id, on) }, line = "They answer the WhatsApp chat. With nobody marked, people take turns.")
+                }
+            }
             CrmTextField(d.priority, { d = d.copy(priority = it.filter(Char::isDigit)) }, label = "Order", supporting = "Lower numbers are checked first.", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
             if (!d.canSave) Text("Give it a name of 3 letters or more and choose at least one person.", style = CrmText.hint, color = Crm.colors.muted)
             SheetActions("Save mapping", {

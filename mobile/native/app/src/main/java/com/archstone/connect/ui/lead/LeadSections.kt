@@ -272,13 +272,16 @@ fun PartnerCard(s: Session, partnerId: Long?, partnerName: String?, partners: Li
 
 /** Web "Consent": WhatsApp consent, do not contact, save the contact. */
 @Composable
-fun ConsentCard(readOnly: Boolean, dnc: Boolean, masked: Boolean, more: LeadMore, busy: Boolean, onDnc: () -> Unit, onSaveContact: () -> Unit, onGoogle: () -> Unit) {
+fun ConsentCard(
+    readOnly: Boolean, dnc: Boolean, masked: Boolean, more: LeadMore, busy: Boolean, onDnc: () -> Unit, onSaveContact: () -> Unit, onGoogle: () -> Unit,
+    dncLabel: String = if (dnc) "Remove do not contact" else "Mark do not contact",
+) {
     val c = Crm.colors
     SectionCard("Consent", icon = Icons.Outlined.Shield, iconTone = Tone.Slate) {
         Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(LeadRules.consentLine(more), style = CrmText.body, color = if (more.waOptIn) c.ink else c.muted)
             if (!readOnly) {
-                CrmButton(if (dnc) "Remove do not contact" else "Mark do not contact", onDnc, size = ButtonSize.Md, enabled = !busy)
+                CrmButton(dncLabel, onDnc, size = ButtonSize.Md, enabled = !busy)
                 if (!masked) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     CrmButton("Save contact", onSaveContact, size = ButtonSize.Md, icon = Icons.Outlined.ContactPhone)
                     GhostButton("To Google", onGoogle, enabled = !busy)

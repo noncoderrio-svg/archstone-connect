@@ -1,6 +1,6 @@
 import { AuditLog } from '../components/AuditLog.tsx';
 import { Bell, CircleCheck, CircleDashed, Cloud, Copy, Plug, Plus, Settings as SettingsIcon, ShieldCheck, Smartphone, Sparkles, Trash2, Workflow } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import { FEATURES, FEATURE_GROUPS, ROLES, ROLE_LABELS, SOURCES, STAGES, type FeatureDef } from '../../../shared/domain.ts';
 import { DatePill, FilterBar, FilterPill, SearchBox, dateBounds, filterRows, useFilters } from '../components/Filters.tsx';
@@ -12,6 +12,9 @@ import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Input, M
 import { api, uploadWithProgress, useApi } from '../lib/api.ts';
 import { dateTime } from '../lib/format.ts';
 import { useAuth } from '../lib/auth.tsx';
+import { lazyPage } from '../lib/lazy.ts';
+
+const SharedSettings = lazyPage(() => import('../components/shared/SharedSettings.tsx'));
 
 const TABS = ['Features', 'Mobile app', 'Rules', 'Calls and AI', 'Alerts', 'Sounds', 'Workflows', 'Labels', 'Reports', 'Integrations', 'Automations', 'Security', 'Deleted leads', 'Audit log'] as const;
 
@@ -294,6 +297,7 @@ function FeatureSwitches() {
   const names = (list: FeatureDef[]) => list.map((c) => (c.needs && f[c.key] && !f[c.needs] ? `${c.label} (because ${label(c.needs)} is off)` : c.label)).join(', ');
   return (
     <div className="max-w-3xl space-y-3">
+      <Suspense fallback={null}><SharedSettings /></Suspense>
       <p className="text-sm text-muted">Switch parts of the CRM on or off for the whole company. A part that is off is hidden from the menu and the dashboard, and the server refuses it too. No data is deleted: switching it back on brings everything back. Who can use a part that is on is still set in Team → Permissions.</p>
       {FEATURE_GROUPS.map((group) => {
         const rows = catalog.filter((c) => c.group === group);

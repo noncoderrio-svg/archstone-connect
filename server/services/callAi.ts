@@ -5,14 +5,15 @@
 // See docs/CALL-MODULE-PLAN.md sections 5.4 and 6.
 import { z } from 'zod';
 import { CALL_INTEREST, CALL_OBJECTIONS, CALL_QUALIFICATIONS, CALL_TASK_TYPES } from '../../shared/domain.ts';
-import { HttpError, type SessionUser } from '../auth.ts';
+import { HttpError, userById, type SessionUser } from '../auth.ts';
 import { config } from '../config.ts';
 import { all, get, getSetting, minutesFromNow, nowIso, run, setSetting, tx } from '../db.ts';
-import { audit, broadcast, notify, workableLead } from './core.ts';
+import { audit, broadcast, notify } from './core.ts';
 import { managerChain } from './hierarchy.ts';
 import { brain, generate } from './marketing/llm.ts';
-import { istDayStart } from './phoneCalls.ts';
+import { istDayStart, nameFor, quietRow } from './phoneCalls.ts';
 import { audioType, readRecording } from './recordings.ts';
+import { canSeeWork, isShared, partLead, seesPerson, workLead } from './sharedLeads.ts';
 
 // ---------- Settings ----------
 export const AI_LANGUAGES = ['en', 'hi', 'mr'] as const;
@@ -537,17 +538,31 @@ function audioSeconds(rec: { duration_seconds: number | null; phone_call_id: num
   return call && call.duration_seconds > 0 ? call.duration_seconds : null;
 }
 
-/** The recording, only if this person may work its lead. Answers "not found" for anything they may not see, so ids cannot be probed. */
+/** The recording, only if this person may work its lead and, on a shared lead, see this employee's work. Answers "not found" for anything they may not see, so ids cannot be probed. */
 export function recordingFor(user: SessionUser, recordingId: number) {
   const rec = get<any>('SELECT * FROM call_recordings WHERE id = ? AND deleted_at IS NULL', recordingId);
-  if (!rec) throw new HttpError(404, 'Recording not found.');
+  if (!rec || !canSeeWork(user, 'call_recordings', rec.id)) throw new HttpError(404, 'Recording not found.');
   try {
-    workableLead(user, rec.lead_id);
+    workLead(user, rec.lead_id);
   } catch (e) {
     if (e instanceof HttpError && e.status === 404) throw new HttpError(404, 'Recording not found.');
     throw e;
   }
   return rec;
+}
+
+/** Which "AI call summary" lines on a lead belong to one employee's recording. On other leads there is nobody to tell apart. */
+export const aiLineSql = (leadId: number, userId: number | null) => (isShared(leadId)
+  ? ` AND id IN (SELECT ref_id FROM lead_work_owner WHERE kind = 'activity' AND user_id = ${Number(userId ?? 0)})` : '');
+/** Removes the hidden line of a deleted summary for good, with the note of whose it was. */
+export function dropAiLine(leadId: number | null, summary: string | null, userId: number | null) {
+  if (!leadId || !summary) return;
+  const which = `lead_id = ? AND type = 'ai_call' AND body = ? AND hidden_at IS NOT NULL${aiLineSql(leadId, userId)}`;
+  const lines = all<{ id: number }>(`SELECT id FROM activities WHERE ${which}`, leadId, summary);
+  for (const l of lines) {
+    run('DELETE FROM activities WHERE id = ?', l.id);
+    run(`DELETE FROM lead_work_owner WHERE kind = 'activity' AND ref_id = ?`, l.id);
+  }
 }
 
 const IN_PROGRESS = ['queued', 'transcribing', 'analysing'];
@@ -573,7 +588,7 @@ export function requestJob(user: SessionUser, recordingId: number, step: 'full' 
     // AI results an admin deleted are gone: the call starts again from nothing, and the old row is reused.
     const old = get<any>('SELECT * FROM call_ai WHERE recording_id = ?', rec.id);
     // The hidden timeline line of the deleted summary goes for good, since that summary can no longer be restored.
-    if (old?.deleted_at && old.lead_id && old.summary) run(`DELETE FROM activities WHERE lead_id = ? AND type = 'ai_call' AND body = ? AND hidden_at IS NOT NULL`, old.lead_id, old.summary);
+    if (old?.deleted_at) dropAiLine(old.lead_id, old.summary, rec.user_id);
     const job = old?.deleted_at ? { ...old, status: 'failed', step: 'full', transcript: '', simulated: 0, audio_seconds: 0 } : old;
     if (job && IN_PROGRESS.includes(job.status)) throw new HttpError(409, 'This call is already being analysed.');
     const hasTranscript = Boolean(job?.transcript);
@@ -785,15 +800,12 @@ export function deriveRealEstateIntelligence(transcript: Transcript | null, a: A
   };
 }
 
-/** One job as the pages get it. The transcript, and the customer's quoted words, only go to people who may listen to recordings. */
-export function presentJob(job: any, canListen: boolean) {
+/** One job as `viewer` gets it. The transcript, and the customer's quoted words, only go to people who may listen to this recording. */
+export function presentJob(job: any, canListen: boolean, viewer: SessionUser) {
   const transcript = parse<Transcript | null>(job.transcript, null);
   const analysis = parse<Analysis | null>(job.analysis, null);
-  const by = job.requested_by ? get<{ name: string }>('SELECT name FROM users WHERE id = ?', job.requested_by) : null;
-  const editor = job.edited_by ? get<{ name: string }>('SELECT name FROM users WHERE id = ?', job.edited_by) : null;
-  const suggestions = all<any>(
-    `SELECT s.*, u.name AS decided_by_name FROM call_ai_suggestions s LEFT JOIN users u ON u.id = s.decided_by WHERE s.call_ai_id = ? ORDER BY s.id`, job.id,
-  );
+  const name = (userId: number | null) => nameFor(viewer, job.lead_id, userId) || null;
+  const suggestions = all<any>('SELECT s.* FROM call_ai_suggestions s WHERE s.call_ai_id = ? ORDER BY s.id', job.id).map((s) => ({ ...s, decided_by_name: name(s.decided_by) }));
   const storedRe = parse<RealEstateIntelligence | null>(job.real_estate, null);
   const realEstate = analysis ? (storedRe && storedRe.lead_temperature ? storedRe : deriveRealEstateIntelligence(transcript, analysis)) : null;
   return {
@@ -801,8 +813,8 @@ export function presentJob(job: any, canListen: boolean) {
     status: job.status as string, step: job.step as string, error: job.error as string, attempts: job.attempts as number,
     next_attempt_at: (job.status === 'queued' ? job.next_attempt_at : null) as string | null,
     simulated: Boolean(job.simulated), audio_seconds: job.audio_seconds as number,
-    requested_by_name: by?.name ?? null, created_at: job.created_at as string, updated_at: job.updated_at as string, completed_at: job.completed_at as string | null,
-    edited_by_name: editor?.name ?? null,
+    requested_by_name: name(job.requested_by), created_at: job.created_at as string, updated_at: job.updated_at as string, completed_at: job.completed_at as string | null,
+    edited_by_name: name(job.edited_by),
     edited_at: (job.edited_at ?? null) as string | null,
     original_summary: (job.original_summary ?? '') as string,
     providers: {
@@ -838,11 +850,13 @@ function failJob(job: any, e: unknown, attempts: number) {
 }
 
 function callContext(rec: any) {
-  const lead = get<any>('SELECT l.name, p.name AS project_name FROM leads l LEFT JOIN projects p ON p.id = l.project_id WHERE l.id = ?', rec.lead_id);
+  // The project this employee pitches: their own on a shared lead.
+  const lead = (rec.user_id ? partLead(rec.lead_id, rec.user_id) : undefined) ?? get<any>('SELECT name, project_id FROM leads WHERE id = ?', rec.lead_id);
+  const project = lead?.project_id ? get<{ name: string }>('SELECT name FROM projects WHERE id = ?', lead.project_id) : undefined;
   const call = rec.phone_call_id ? get<any>('SELECT type, match_method, started_at, duration_seconds FROM phone_calls WHERE id = ?', rec.phone_call_id) : null;
   const direction = !call ? 'outgoing (started from the CRM)' : call.type === 'outgoing' || call.match_method === 'crm_call' ? 'outgoing' : call.type === 'unknown' ? 'not known' : 'incoming';
   return {
-    lead_name: String(lead?.name ?? ''), project_name: String(lead?.project_name ?? ''),
+    lead_name: String(lead?.name ?? ''), project_name: String(project?.name ?? ''),
     call_started_at: String(call?.started_at ?? rec.recorded_at ?? rec.created_at), direction,
   };
 }
@@ -852,7 +866,7 @@ function storeAnalysis(jobId: number, result: AnalyseResult, s: AiSettings) {
   const a = tidyAnalysis(result.analysis);
   const simulated = result.simulated ? 1 : 0;
   return tx(() => {
-    const job = get<any>('SELECT id, lead_id, transcript, simulated, deleted_at FROM call_ai WHERE id = ?', jobId);
+    const job = get<any>('SELECT a.id, a.lead_id, a.transcript, a.simulated, a.deleted_at, r.user_id FROM call_ai a LEFT JOIN call_recordings r ON r.id = a.recording_id WHERE a.id = ?', jobId);
     if (!job || job.deleted_at) return false; // The recording was deleted or moved while the AI was working.
     const transcript = parse<Transcript | null>(job.transcript, null);
     const re = deriveRealEstateIntelligence(transcript, a);
@@ -866,15 +880,22 @@ function storeAnalysis(jobId: number, result: AnalyseResult, s: AiSettings) {
     const suggest = (kind: 'task' | 'whatsapp', payload: object) =>
       run('INSERT INTO call_ai_suggestions(call_ai_id, lead_id, kind, payload) VALUES(?, ?, ?, ?)', job.id, job.lead_id, kind, JSON.stringify(payload));
     if (s.task_suggestions) for (const t of a.suggested_tasks) suggest('task', { type: t.type, due_at: indiaToStored(t.due_at), notes: t.notes });
-    if (s.whatsapp_drafts && a.whatsapp_draft.needed) suggest('whatsapp', { language: a.whatsapp_draft.language, body: a.whatsapp_draft.body });
+    // On a shared lead only the main person has the WhatsApp chat, so nobody else is offered a message to send.
+    const shared = isShared(job.lead_id);
+    const hasChat = !shared || get<{ owner_id: number | null }>('SELECT owner_id FROM leads WHERE id = ?', job.lead_id)?.owner_id === job.user_id;
+    if (hasChat && s.whatsapp_drafts && a.whatsapp_draft.needed) suggest('whatsapp', { language: a.whatsapp_draft.language, body: a.whatsapp_draft.body });
     // Written straight to the timeline, not through logActivity(): an AI summary is not staff activity on the lead.
-    run(`INSERT INTO activities(lead_id, type, title, body, actor_id) VALUES(?, 'ai_call', ?, ?, NULL)`, job.lead_id, simulated ? 'AI call summary (sample)' : 'AI call summary', a.summary);
+    quietRow(job.lead_id, 'ai_call', simulated ? 'AI call summary (sample)' : 'AI call summary', a.summary, null, job.user_id);
 
     // Hot Lead Automation: notify the lead owner's managers when a Hot lead is identified from a real call.
+    // On a shared lead: the managers above the person who made the call, and only those who may read that person's work.
     if (a.qualification === 'hot' && !simulated && !job.simulated) {
       const lead = get<{ id: number; name: string; owner_id: number | null }>('SELECT id, name, owner_id FROM leads WHERE id = ?', job.lead_id);
-      if (lead?.owner_id) {
-        for (const mgrId of managerChain(lead.owner_id)) {
+      const person = shared ? job.user_id as number | null : lead?.owner_id;
+      if (lead && person) {
+        for (const mgrId of managerChain(person)) {
+          const manager = shared ? userById(mgrId) : undefined;
+          if (shared && (!manager || !seesPerson(manager, person))) continue;
           notify(mgrId, 'Hot lead identified on call', `${lead.name}: ${a.summary.slice(0, 120)}`, `/leads/${lead.id}`);
         }
       }

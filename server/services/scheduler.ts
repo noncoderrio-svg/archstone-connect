@@ -12,6 +12,7 @@ import { assignLead, logActivity, nextTelecaller } from './leads.ts';
 import { emailLive, sendMail } from './mail.ts';
 import { buildReport, reportPdf, reportWorkbook, summaryLine } from './reports.ts';
 import { dataDir } from './secrets.ts';
+import { BOOKING_PERSON_SQL, anyShared, heldUntil, isShared, liveTaskSql, partLead, personOf, sharedRules, sharedSql, touchPart, updatePart, type PartFields } from './sharedLeads.ts';
 import { formatIst, processQueue, queueCampaign, sendAutomation, sendToStaff } from './whatsapp.ts';
 import { runIdleWorkflows } from './workflows.ts';
 import { marketingTick } from './marketing/pipeline.ts';
@@ -56,7 +57,7 @@ export function checkResponseSla() {
   if (inHours && minutes > 2) {
     const soon = all<any>(
       `SELECT l.id, l.name, l.owner_id FROM leads l
-       WHERE l.first_response_at IS NULL AND l.sla_warned = 0 AND l.deleted_at IS NULL AND l.stage = 'Not Contacted' AND l.owner_id IS NOT NULL
+       WHERE NOT ${sharedSql('l.id')} AND l.first_response_at IS NULL AND l.sla_warned = 0 AND l.deleted_at IS NULL AND l.stage = 'Not Contacted' AND l.owner_id IS NOT NULL
          AND ${freshSql} AND l.created_at <= ? AND l.created_at > ?`,
       minutesFromNow(-(minutes - 2)), minutesFromNow(-minutes),
     );
@@ -73,7 +74,7 @@ export function checkResponseSla() {
   const tooOld = minutesFromNow(-(minutes + 35));
   const ignored = !inHours ? [] : all<any>(
     `SELECT l.id, l.name, l.owner_id, u.name AS owner_name FROM leads l LEFT JOIN users u ON u.id = l.owner_id
-     WHERE l.first_response_at IS NULL AND l.sla_alerted = 1 AND l.sla_escalated = 0 AND l.deleted_at IS NULL AND l.stage = 'Not Contacted'
+     WHERE NOT ${sharedSql('l.id')} AND l.first_response_at IS NULL AND l.sla_alerted = 1 AND l.sla_escalated = 0 AND l.deleted_at IS NULL AND l.stage = 'Not Contacted'
        AND ${freshSql} AND l.created_at <= ? AND l.created_at > ?`,
     escalateAt, tooOld,
   );
@@ -90,7 +91,7 @@ export function checkResponseSla() {
   const late = all<any>(
     `SELECT id, name, owner_id FROM leads
      WHERE first_response_at IS NULL AND sla_alerted = 0 AND deleted_at IS NULL AND stage = 'Not Contacted' AND created_at <= ?
-       AND call_list_id IS NULL`,
+       AND call_list_id IS NULL AND NOT ${sharedSql('leads.id')}`,
     minutesFromNow(-minutes),
   );
   // Calling-list numbers are not enquiries: nobody is waiting on them, so they never raise "new lead is waiting".
@@ -102,20 +103,89 @@ export function checkResponseSla() {
     const direct = lead.owner_id ? managerChain(lead.owner_id)[0] : undefined;
     for (const m of direct ? [{ id: direct }] : managers) notify(m.id, 'Response time missed', lead.name, `/leads/${lead.id}`);
   }
-  return late.length;
+  return late.length + checkPartSla(minutes, inHours);
 }
+
+const msOf = (at: string) => Date.parse(`${at.replace(' ', 'T').slice(0, 19)}Z`);
+
+/**
+ * When the first-call clock of a person's part began: when they were given it, or when the queue stopped holding the customer back
+ * from them, whichever is later. Null while it is held: nobody is told to hurry while they are made to wait.
+ */
+function clockStart(leadId: number, userId: number, addedAt: string): number | null {
+  if (heldUntil(leadId, userId)) return null;
+  const { gap_minutes: gap, daily_limit: limit } = sharedRules();
+  const starts = [msOf(addedAt)];
+  const calls = all<{ user_id: number; at: string; listed: number }>(
+    `SELECT user_id, created_at AS at, NOT EXISTS (SELECT 1 FROM phone_calls p WHERE p.call_id = c.id) AS listed FROM calls c WHERE c.lead_id = ?
+     UNION ALL SELECT user_id, datetime(started_at), 1 FROM phone_calls WHERE lead_id = ? AND deleted_at IS NULL AND (type = 'outgoing' OR answered = 1)
+     UNION ALL SELECT actor_id, created_at, 0 FROM activities WHERE lead_id = ? AND type = 'call' AND hidden_at IS NULL AND actor_id IS NOT NULL`, leadId, leadId, leadId,
+  );
+  const others = calls.filter((c) => c.user_id !== userId).map((c) => msOf(c.at));
+  if (gap && others.length) starts.push(Math.max(...others) + gap * 60_000);
+  // The daily limit was reached yesterday: the wait ended at midnight, India time.
+  const midnight = Math.floor((Date.now() + 330 * 60_000) / 86_400_000) * 86_400_000 - 330 * 60_000;
+  const yesterday = calls.filter((c) => c.listed && msOf(c.at) < midnight && msOf(c.at) >= midnight - 86_400_000).length;
+  if (limit && yesterday >= limit) starts.push(midnight);
+  return Math.max(...starts);
+}
+
+/** The same three steps for each person on a shared lead, on their own clock. Nobody but the admins hears about anyone outside their own team. */
+function checkPartSla(minutes: number, inHours: boolean) {
+  if (!anyShared()) return 0;
+  const waiting = all<any>(
+    `SELECT m.lead_id, m.user_id, m.project_id, m.added_at, m.updated_at, m.sla_warned, m.sla_alerted, m.sla_escalated, l.name, l.source, l.call_list_id, u.name AS person
+     FROM lead_members m JOIN leads l ON l.id = m.lead_id JOIN users u ON u.id = m.user_id
+     WHERE m.status = 'active' AND m.first_response_at IS NULL AND m.stage = 'Not Contacted' AND l.deleted_at IS NULL AND (m.sla_alerted = 0 OR m.sla_escalated = 0)`,
+  );
+  let late = 0;
+  for (const m of waiting) {
+    const start = clockStart(m.lead_id, m.user_id, m.added_at);
+    if (start == null) continue;
+    const waited = (Date.now() - start) / 60_000;
+    const mark = (fields: PartFields) => updatePart(m.lead_id, m.user_id, { ...fields, updated_at: m.updated_at });
+    const link = `/leads/${m.lead_id}`;
+    if (m.call_list_id != null) { if (waited >= minutes) mark({ sla_warned: 1, sla_alerted: 1, sla_escalated: 1 }); continue; }
+    const fresh = (FRESH_SOURCES as readonly string[]).includes(m.source);
+    if (inHours && minutes > 2 && fresh && !m.sla_warned && waited >= minutes - 2 && waited < minutes) {
+      mark({ sla_warned: 1 });
+      notify(m.user_id, 'Call this new lead now', `${m.name}: the first-call time ends in 2 minutes.`, link, { kind: 'new_lead' });
+    }
+    if (!m.sla_escalated && waited >= minutes + 35) mark({ sla_escalated: 1 });
+    else if (!m.sla_escalated && m.sla_alerted && inHours && fresh && waited >= minutes + 5) {
+      mark({ sla_escalated: 1 });
+      const bosses = all<{ id: number }>(
+        `SELECT u.id FROM users u WHERE u.status = 'active' AND (u.role = 'admin' OR (u.role = 'site_head' AND u.data_scope IN ('','projects')
+           AND EXISTS (SELECT 1 FROM user_projects up WHERE up.user_id = u.id AND up.project_id = ?)))`, m.project_id ?? 0,
+      );
+      for (const b of bosses) notifyUrgent(b.id, 'Fresh lead still not called', `${m.name} (${m.person}) has waited ${minutes + 5}+ minutes.`, link);
+    }
+    if (!m.sla_alerted && waited >= minutes) {
+      late += 1;
+      mark({ sla_alerted: 1 });
+      notifyUrgent(m.user_id, 'New lead is waiting', `${m.name} has had no response for ${minutes} minutes`, link);
+      const direct = managerChain(m.user_id)[0];
+      for (const boss of direct ? [{ id: direct }] : adminsNow()) notify(boss.id, 'Response time missed', m.name, link);
+    }
+  }
+  return late;
+}
+const adminsNow = () => all<{ id: number }>(`SELECT id FROM users WHERE role = 'admin' AND status = 'active'`);
 
 export async function sendVisitReminders() {
   if (!featureOn('visits')) return; // Site visits switched off in Settings → Features.
   const due = all<any>(
-    `SELECT l.*, v.scheduled_at, v.otp, v.id AS visit_id FROM site_visits v JOIN leads l ON l.id = v.lead_id
+    `SELECT l.*, v.scheduled_at, v.otp, v.id AS visit_id, CASE WHEN ${sharedSql('l.id')} THEN ${personOf('site_visits', 'v')} END AS visit_person FROM site_visits v JOIN leads l ON l.id = v.lead_id
      WHERE v.status IN ('Scheduled','Confirmed') AND v.reminder_sent = 0 AND v.scheduled_at <= ? AND v.scheduled_at > ?`,
     minutesFromNow(1440), nowIso(),
   );
   for (const row of due) {
+    // On a shared lead the reminder is about one person's visit: their project, their name, and none once their part is closed.
+    const part = isShared(row.id) && row.visit_person ? partLead(row.id, row.visit_person) : null;
+    if (isShared(row.id) && part?.part_status !== 'active') continue;
     run('UPDATE site_visits SET reminder_sent = 1 WHERE id = ?', row.visit_id);
-    const sent = await sendAutomation('visit_reminder', row, { visit_time: formatIst(row.scheduled_at), otp: row.otp });
-    if (sent) logActivity(row.id, 'whatsapp', 'Site visit reminder sent');
+    const sent = await sendAutomation('visit_reminder', part ?? row, { visit_time: formatIst(row.scheduled_at), otp: row.otp });
+    if (sent) logActivity(row.id, 'whatsapp', 'Site visit reminder sent', '', null, part ? { for: row.visit_person } : {});
   }
 }
 
@@ -125,7 +195,7 @@ export async function sendPaymentReminders() {
   const today = nowIso().slice(0, 10);
   const soon = minutesFromNow(3 * 1440).slice(0, 10);
   const due = all<any>(
-    `SELECT l.*, p.id AS payment_id, p.label, p.due_date, p.amount_lakhs, p.reminded FROM payments p
+    `SELECT l.*, p.id AS payment_id, p.label, p.due_date, p.amount_lakhs, p.reminded, ${BOOKING_PERSON_SQL} AS booked_by FROM payments p
      JOIN bookings b ON b.id = p.booking_id JOIN leads l ON l.id = b.lead_id
      WHERE p.paid_at IS NULL AND b.status = 'active' AND p.reminded < 2 AND p.due_date <= ?`,
     soon,
@@ -133,15 +203,15 @@ export async function sendPaymentReminders() {
   for (const row of due) {
     if (row.due_date < today) {
       run('UPDATE payments SET reminded = 2 WHERE id = ?', row.payment_id);
-      notify(row.owner_id, 'Payment overdue', row.name, `/leads/${row.id}`);
+      notify(row.booked_by, 'Payment overdue', row.name, `/leads/${row.id}`);
     } else if (row.reminded === 0) {
       run('UPDATE payments SET reminded = 1 WHERE id = ?', row.payment_id);
-      const sent = await sendAutomation('payment_reminder', row, {
+      const sent = await sendAutomation('payment_reminder', isShared(row.id) && row.booked_by ? partLead(row.id, row.booked_by) ?? row : row, {
         milestone: row.label,
         amount: `₹${row.amount_lakhs} Lakhs`,
         due_date: row.due_date,
       });
-      if (sent) logActivity(row.id, 'whatsapp', 'Payment reminder sent', row.label);
+      if (sent) logActivity(row.id, 'whatsapp', 'Payment reminder sent', row.label, null, isShared(row.id) && row.booked_by ? { for: row.booked_by } : {});
     }
   }
 }
@@ -163,12 +233,25 @@ export async function launchScheduledCampaigns() {
 export function checkInactiveLeads() {
   const alertDays = getSetting('inactive_alert_days', 3);
   const reassignDays = getSetting('auto_reassign_days', 0);
-  const open = `l.deleted_at IS NULL AND l.stage NOT IN ('Booked','Lost','Unqualified','Future Prospect') AND l.owner_id IS NOT NULL`;
+  const open = `l.deleted_at IS NULL AND l.stage NOT IN ('Booked','Lost','Unqualified','Future Prospect') AND l.owner_id IS NOT NULL AND NOT ${sharedSql('l.id')}`;
   if (alertDays) {
     const idle = all<any>(`SELECT l.id, l.name, l.owner_id FROM leads l WHERE ${open} AND l.inactive_alerted = 0 AND l.last_activity_at <= ?`, minutesFromNow(-alertDays * 1440));
     for (const l of idle) {
       run('UPDATE leads SET inactive_alerted = 1 WHERE id = ?', l.id);
       notify(l.owner_id, 'Lead has gone quiet', `${l.name}: no activity for ${alertDays} days`, `/leads/${l.id}`);
+    }
+  }
+  // Each person on a shared lead goes quiet on their own. Those leads are never moved to someone else here.
+  if (alertDays && anyShared()) {
+    const quiet = all<any>(
+      `SELECT m.lead_id, m.user_id, m.updated_at, l.name FROM lead_members m JOIN leads l ON l.id = m.lead_id
+       WHERE m.status = 'active' AND l.deleted_at IS NULL AND m.stage NOT IN ('Booked','Lost','Unqualified','Future Prospect') AND m.inactive_alerted = 0
+         AND m.last_activity_at <= ?`, minutesFromNow(-alertDays * 1440),
+    );
+    for (const m of quiet) {
+      if (heldUntil(m.lead_id, m.user_id)) continue;
+      updatePart(m.lead_id, m.user_id, { inactive_alerted: 1, updated_at: m.updated_at });
+      notify(m.user_id, 'Lead has gone quiet', `${m.name}: no activity for ${alertDays} days`, `/leads/${m.lead_id}`);
     }
   }
   if (reassignDays) {
@@ -191,7 +274,7 @@ export function sendFollowUpReminders() {
   const rules = alertRules();
   const due = all<any>(
     `SELECT t.id, t.type, t.owner_id, t.lead_id, t.due_at, l.name FROM tasks t JOIN leads l ON l.id = t.lead_id
-     WHERE t.completed_at IS NULL AND t.reminded = 0 AND l.deleted_at IS NULL AND t.due_at <= ? AND t.due_at >= ?`,
+     WHERE t.completed_at IS NULL AND t.reminded = 0 AND l.deleted_at IS NULL AND t.due_at <= ? AND t.due_at >= ? AND ${liveTaskSql('t')}`,
     minutesFromNow(rules.reminder_minutes), minutesFromNow(-60),
   );
   for (const t of due) {
@@ -224,7 +307,7 @@ export function sendOverdueAlerts() {
   const late = all<any>(
     `SELECT t.id, t.type, t.owner_id, t.lead_id, t.due_at, t.overdue_alerts, t.last_overdue_at, t.escalated, l.name, l.project_id, u.name AS owner_name
      FROM tasks t JOIN leads l ON l.id = t.lead_id JOIN users u ON u.id = t.owner_id
-     WHERE t.completed_at IS NULL AND l.deleted_at IS NULL AND u.status = 'active' AND t.due_at < ? AND t.due_at >= ?`,
+     WHERE t.completed_at IS NULL AND l.deleted_at IS NULL AND u.status = 'active' AND t.due_at < ? AND t.due_at >= ? AND ${liveTaskSql('t')}`,
     nowIso(), minutesFromNow(-3 * 1440),
   );
   const repeatBefore = minutesFromNow(-rules.overdue_repeat_minutes);
@@ -244,7 +327,7 @@ export function sendOverdueAlerts() {
     const waited = rules.escalate_after_minutes > 0 && t.due_at <= minutesFromNow(-rules.escalate_after_minutes * (t.escalated + 1));
     if (waited && t.escalated < levels) {
       run('UPDATE tasks SET escalated = escalated + 1 WHERE id = ?', t.id);
-      const people = chain.length ? [{ id: chain[t.escalated] }] : managersFor(t.owner_id, t.project_id);
+      const people = chain.length ? [{ id: chain[t.escalated] }] : isShared(t.lead_id) ? adminsNow() : managersFor(t.owner_id, t.project_id);
       for (const m of people) {
         alertUser(m.id, 'team', 'Team follow-up overdue', `${t.owner_name}: ${t.name}, ${t.type}`, `/followups?owner=${t.owner_id}`);
       }
@@ -264,7 +347,7 @@ export function sendMorningSummary() {
        SUM(t.due_at < ?) AS overdue,
        SUM(t.due_at >= ? AND date(t.due_at, '+330 minutes') = date('now', '+330 minutes')) AS today
      FROM tasks t JOIN users u ON u.id = t.owner_id JOIN leads l ON l.id = t.lead_id
-     WHERE t.completed_at IS NULL AND l.deleted_at IS NULL AND u.status = 'active' GROUP BY u.id`,
+     WHERE t.completed_at IS NULL AND l.deleted_at IS NULL AND u.status = 'active' AND ${liveTaskSql('t')} GROUP BY u.id`,
     nowIso(), nowIso(),
   );
   for (const r of rows) {
@@ -275,15 +358,22 @@ export function sendMorningSummary() {
   }
 }
 
-/** Up to two gentle template nudges for leads that stopped responding. */
+/** Up to two gentle template nudges for leads that stopped responding. On a shared lead: when the main person's own part did. */
 export async function sendFollowUpDrips() {
   const waitDays = getSetting('drip_wait_days', 3);
+  const quietSince = minutesFromNow(-waitDays * 1440);
+  // The summary on a shared lead mixes everyone's stage and activity, so there the main person's part is what counts.
   const leads = all<any>(
-    `SELECT * FROM leads WHERE deleted_at IS NULL AND stage IN ('Contacted','Did Not Respond') AND drip_count < 2 AND last_activity_at <= ?`,
-    minutesFromNow(-waitDays * 1440),
+    `SELECT l.* FROM leads l WHERE l.deleted_at IS NULL AND l.drip_count < 2 AND CASE WHEN ${sharedSql('l.id')}
+       THEN EXISTS (SELECT 1 FROM lead_members m WHERE m.lead_id = l.id AND m.user_id = l.owner_id AND m.status = 'active' AND m.stage IN ('Contacted','Did Not Respond') AND m.last_activity_at <= ?)
+       ELSE l.stage IN ('Contacted','Did Not Respond') AND l.last_activity_at <= ? END`, quietSince, quietSince,
   );
   for (const lead of leads) {
-    if (await sendAutomation('follow_up', lead)) run('UPDATE leads SET drip_count = drip_count + 1 WHERE id = ?', lead.id);
+    // A shared lead's chat is the main person's, so the message is in their name and about their project.
+    if (await sendAutomation('follow_up', lead.owner_id ? partLead(lead.id, lead.owner_id) ?? lead : lead)) {
+      run('UPDATE leads SET drip_count = drip_count + 1 WHERE id = ?', lead.id);
+      if (isShared(lead.id)) touchPart(lead.id, lead.owner_id); // The wait before the next one starts again, as on any other lead.
+    }
   }
 }
 

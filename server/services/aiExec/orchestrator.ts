@@ -6,7 +6,7 @@ import { HttpError, type SessionUser } from '../../auth.ts';
 import { config } from '../../config.ts';
 import { all, get, run, tx } from '../../db.ts';
 import { aiChoice } from '../aiChoice.ts';
-import { visibleLead } from '../core.ts';
+import { viewLead } from '../sharedLeads.ts';
 import type { VoiceLang } from '../../../shared/voiceText.ts';
 import type { JobView } from './jobs.ts';
 import { CALL_TIMEOUT_MS, ProviderError, providerFor, withSignal, type ModelReply, type ModelRequest, type ProviderName, type ToolCall, type ToolResult, type Turn } from './providers.ts';
@@ -535,7 +535,7 @@ export async function converse(user: SessionUser, input: ConverseInput, signal?:
   }
   let leadNote = '';
   if (input.lead_id) {
-    const lead = visibleLead(user, input.lead_id);
+    const lead = viewLead(user, input.lead_id);
     leadNote = ` The employee has lead "${hideDetails(String(lead.name)).replace(/[\]\n]/g, ' ').slice(0, 60)}" (#${lead.id}) open on screen.`;
   }
 

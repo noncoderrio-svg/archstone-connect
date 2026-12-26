@@ -2,8 +2,8 @@ import {
   AlarmClock, ArrowRightLeft, CalendarCheck, CalendarPlus, Check, ChevronLeft, ClipboardList, Contact, Ellipsis, FileText, FolderOpen, HardDriveUpload, Handshake,
   History, IndianRupee, Mail, MapPin, MessageCircle, MessageSquareText, Pencil, Phone, PhoneCall, ShieldAlert, ShieldCheck, Sparkles, TriangleAlert, Upload, Users,
 } from 'lucide-react';
-import { useRef, useState, type FormEvent, type ReactNode } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Suspense, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { BOARD_STAGES, BUYER_FIELDS, DISPOSITIONS, DOCUMENT_TYPES, LANGUAGES, LOST_REASONS, STAGES, isManager, isViewOnly, CLOSING_ROLES } from '../../../shared/domain.ts';
 import { ActivityTimeline, nextOpenStep } from '../components/ActivityTimeline.tsx';
 import { CallHistory } from '../components/CallHistory.tsx';
@@ -14,16 +14,27 @@ import { ScoreCard } from '../components/ScoreCard.tsx';
 import { LabelButton, LabelChip, useLabels } from '../components/Labels.tsx';
 import { DuplicateModal, FlagChips, LiveBanner, TeamModal, teamTag, useCallCheck, usePresence } from '../components/LeadFlags.tsx';
 import { Page } from '../components/Layout.tsx';
+import { changedOnly } from '../components/shared/noted.ts';
+import { whoBody, type PeoplePage, type Who } from '../components/shared/types.ts';
+import { useWhose } from '../components/shared/useWhose.tsx';
 import {
   Badge, Input, Button, Card, CardHeader, CountUp, Empty, ErrorNote, IconChip, LinkButton, Menu, Modal, Notice, Ring, Select, SelectField, Spinner, TempBadge, TextField, Textarea,
-  TextareaField, cx, useAction, useCardLink, useConfirm, useToast,
+  Skeleton, Tabs, TextareaField, cx, useAction, useCardLink, useConfirm, useToast,
 } from '../components/ui.tsx';
 import { downloadFile, useFileViewer } from '../components/FileViewer.tsx';
 import { api, useApi } from '../lib/api.ts';
 import { useAuth } from '../lib/auth.tsx';
 import { ago, dateTime, downloadVcard, googleCalendarLink, isOverdue, lakhs, localToUtc, prettyPhone } from '../lib/format.ts';
 import { callSeconds, emailLink, placeCall, smsLink } from '../lib/calling.ts';
+import { lazyPage } from '../lib/lazy.ts';
 import { postOrQueue } from '../lib/offline.ts';
+
+// Admins and managers only, so these load on their own.
+const PeopleView = lazyPage(() => import('../components/shared/PeopleView.tsx'));
+const ShareDialog = lazyPage(() => import('../components/shared/ShareDialog.tsx'));
+
+/** "Set follow-up", or "Set follow-up for Asha" when it goes on one person's part. */
+const titleFor = (title: string, who: Who) => (who.part ? `${title} for ${who.part.name}` : title);
 
 function CallModal({ id, onClose }: { id: number; onClose: () => void }) {
   const [disposition, setDisposition] = useState<string>('Connected');
@@ -50,15 +61,15 @@ function CallModal({ id, onClose }: { id: number; onClose: () => void }) {
   );
 }
 
-function TaskModal({ id, onClose }: { id: number; onClose: () => void }) {
+function TaskModal({ id, who, onClose }: { id: number; who: Who; onClose: () => void }) {
   const [f, setF] = useState({ type: 'Call back', due: '', notes: '' });
   const { busy, run } = useAction();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (await run(() => api.post(`/leads/${id}/tasks`, { type: f.type, due_at: localToUtc(f.due), notes: f.notes }), 'Follow-up set')) onClose();
+    if (await run(() => api.post(`/leads/${id}/tasks`, { type: f.type, due_at: localToUtc(f.due), notes: f.notes, ...whoBody(who) }), 'Follow-up set')) onClose();
   };
   return (
-    <Modal title="Set follow-up" onClose={onClose}>
+    <Modal title={titleFor('Set follow-up', who)} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
         <SelectField label="Type" value={f.type} onChange={(e) => setF({ ...f, type: e.target.value })}>
           {['Call back', 'Send WhatsApp', 'Send cost sheet', 'Meeting', 'Email'].map((t) => <option key={t}>{t}</option>)}
@@ -71,17 +82,17 @@ function TaskModal({ id, onClose }: { id: number; onClose: () => void }) {
   );
 }
 
-function VisitModal({ lead, onClose }: { lead: any; onClose: () => void }) {
+function VisitModal({ lead, who, onClose }: { lead: any; who: Who; onClose: () => void }) {
   const { data } = useApi('/projects');
   const [f, setF] = useState({ project_id: lead.project_id ?? '', when: '', pickup: false });
   const { busy, run } = useAction();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const r = await run(() => api.post('/visits', { lead_id: lead.id, project_id: Number(f.project_id), scheduled_at: localToUtc(f.when), pickup: f.pickup }));
+    const r = await run(() => api.post('/visits', { lead_id: lead.id, project_id: Number(f.project_id), scheduled_at: localToUtc(f.when), pickup: f.pickup, ...whoBody(who) }));
     if (r) onClose();
   };
   return (
-    <Modal title="Schedule site visit" onClose={onClose}>
+    <Modal title={titleFor('Schedule site visit', who)} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
         <SelectField label="Project" required value={f.project_id} onChange={(e) => setF({ ...f, project_id: e.target.value })}>
           <option value="">Choose a project</option>
@@ -96,16 +107,16 @@ function VisitModal({ lead, onClose }: { lead: any; onClose: () => void }) {
   );
 }
 
-function HandoffModal({ id, onClose }: { id: number; onClose: () => void }) {
+function HandoffModal({ id, who, onClose }: { id: number; who: Who; onClose: () => void }) {
   const { data } = useApi('/directory');
   const [f, setF] = useState({ sales_id: '', notes: '' });
   const { busy, run } = useAction();
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    if (await run(() => api.post(`/leads/${id}/handoff`, { sales_id: Number(f.sales_id), notes: f.notes }), 'Lead handed to closing manager')) onClose();
+    if (await run(() => api.post(`/leads/${id}/handoff`, { sales_id: Number(f.sales_id), notes: f.notes, ...whoBody(who) }), 'Lead handed to closing manager')) onClose();
   };
   return (
-    <Modal title="Hand off to a closing manager" onClose={onClose}>
+    <Modal title={who.part ? `Hand off ${who.part.name}'s part` : 'Hand off to a closing manager'} onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
         <SelectField label="Closing manager" required value={f.sales_id} onChange={(e) => setF({ ...f, sales_id: e.target.value })}>
           <option value="">Choose</option>
@@ -118,7 +129,7 @@ function HandoffModal({ id, onClose }: { id: number; onClose: () => void }) {
   );
 }
 
-function BookingModal({ lead, onClose }: { lead: any; onClose: () => void }) {
+function BookingModal({ lead, who, onClose }: { lead: any; who: Who; onClose: () => void }) {
   const { data } = useApi(lead.project_id ? `/projects/${lead.project_id}/units` : null, ['inventory']);
   const [f, setF] = useState({ unit_id: '', amount: '', discount: '0', note: '' });
   const { busy, run } = useAction();
@@ -131,12 +142,12 @@ function BookingModal({ lead, onClose }: { lead: any; onClose: () => void }) {
   };
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const body = { lead_id: lead.id, amount_lakhs: Number(f.amount), discount_percent: Number(f.discount), note: f.note };
+    const body = { lead_id: lead.id, amount_lakhs: Number(f.amount), discount_percent: Number(f.discount), note: f.note, ...whoBody(who) };
     const r = await run(() => api.post(`/units/${f.unit_id}/book`, body));
     if (r) { toast(r.status === 'booked' ? 'Flat booked' : 'Booking sent for approval'); onClose(); }
   };
   return (
-    <Modal title={user!.role === 'admin' ? 'Book a flat' : 'Request booking'} onClose={onClose}>
+    <Modal title={titleFor(user!.role === 'admin' ? 'Book a flat' : 'Request booking', who)} onClose={onClose}>
       {!lead.project_id ? <Notice>Choose a project for this lead first.</Notice> : (
         <form onSubmit={submit} className="space-y-3">
           <SelectField label="Unit" required value={f.unit_id} onChange={(e) => pick(e.target.value)}>
@@ -156,23 +167,30 @@ function BookingModal({ lead, onClose }: { lead: any; onClose: () => void }) {
   );
 }
 
-function EditModal({ lead, onClose }: { lead: any; onClose: () => void }) {
+/** `everyone`: an admin correcting the customer's details on a shared lead. Notes, labels and buyer details belong to each person, so they are not here. */
+function EditModal({ lead, everyone, onClose }: { lead: any; everyone?: boolean; onClose: () => void }) {
   const { data } = useApi('/projects');
   const [f, setF] = useState({
     name: lead.name, email: lead.email, project_id: lead.project_id ?? '', configuration: lead.configuration, budget_lakhs: lead.budget_lakhs ?? '',
     preferred_location: lead.preferred_location, timeline: lead.timeline, notes: lead.notes, labels: (lead.labels as string[]).join(', '),
   });
+  // As it was when the form opened: the page behind it can load newer values meanwhile.
+  const [opened] = useState(f);
   const [profile, setProfile] = useState<Record<string, string>>(JSON.parse(lead.profile || '{}'));
   const { busy, run } = useAction();
   const set = (k: string, v: string) => setF((s) => ({ ...s, [k]: v }));
   const submit = async (e: FormEvent) => {
     e.preventDefault();
-    const body = { ...f, profile, project_id: f.project_id ? Number(f.project_id) : null, budget_lakhs: f.budget_lakhs === '' ? null : Number(f.budget_lakhs), labels: f.labels.split(',').map((l: string) => l.trim()).filter(Boolean) };
+    const facts = ({ notes: _n, labels: _l, ...x }: typeof f) => ({ ...x, project_id: x.project_id ? Number(x.project_id) : null, budget_lakhs: x.budget_lakhs === '' ? null : Number(x.budget_lakhs) });
+    // On a shared lead only what was changed is sent, so what each person noted themselves stays.
+    const body = everyone ? changedOnly(facts(f), facts(opened)) : { ...facts(f), notes: f.notes, profile, labels: f.labels.split(',').map((l: string) => l.trim()).filter(Boolean) };
+    if (!Object.keys(body).length) return onClose();
     if (await run(() => api.patch(`/leads/${lead.id}`, body), 'Lead updated')) onClose();
   };
   return (
     <Modal title="Edit requirement" onClose={onClose}>
       <form onSubmit={submit} className="space-y-3">
+        {everyone && <p className="text-[13px] text-muted">These are the customer's own details. A change here reaches everyone on this lead. The project is the one the customer asked about: each person's own project is changed in People.</p>}
         <TextField label="Full name" required value={f.name} onChange={(e) => set('name', e.target.value)} />
         <TextField label="Email" type="email" value={f.email} onChange={(e) => set('email', e.target.value)} />
         <div className="grid grid-cols-2 gap-3">
@@ -186,7 +204,7 @@ function EditModal({ lead, onClose }: { lead: any; onClose: () => void }) {
         <SelectField label="Buying timeline" value={f.timeline} onChange={(e) => set('timeline', e.target.value)}>
           <option value="">Unknown</option>{['Immediately', 'Within 3 months', 'Within 6 months', 'Exploring'].map((t) => <option key={t}>{t}</option>)}
         </SelectField>
-        <details className="rounded-lg border border-line px-3 py-2">
+        {!everyone && <details className="rounded-lg border border-line px-3 py-2">
           <summary className="min-h-8 cursor-pointer py-1 text-sm font-medium text-ink">Buyer details</summary>
           <div className="mt-2 grid grid-cols-2 gap-3 pb-1">
             {BUYER_FIELDS.map((b) => ('options' in b ? (
@@ -197,9 +215,9 @@ function EditModal({ lead, onClose }: { lead: any; onClose: () => void }) {
               <TextField key={b.key} label={b.label} type={'type' in b ? b.type : 'text'} value={profile[b.key] ?? ''} onChange={(e) => setProfile({ ...profile, [b.key]: e.target.value })} />
             )))}
           </div>
-        </details>
-        <TextField label="Labels" hint="Separate with commas." value={f.labels} onChange={(e) => set('labels', e.target.value)} />
-        <TextareaField label="Notes" value={f.notes} onChange={(e) => set('notes', e.target.value)} />
+        </details>}
+        {!everyone && <TextField label="Labels" hint="Separate with commas." value={f.labels} onChange={(e) => set('labels', e.target.value)} />}
+        {!everyone && <TextareaField label="Notes" value={f.notes} onChange={(e) => set('notes', e.target.value)} />}
         <div className="flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button type="submit" variant="primary" busy={busy}>Save</Button></div>
       </form>
     </Modal>
@@ -386,15 +404,20 @@ function PartnerCard({ lead, onChange }: { lead: any; onChange: () => void }) {
   );
 }
 
-function StageSelect({ lead, onChange }: { lead: any; onChange: () => void }) {
+function StageSelect({ lead, onChange, ask }: { lead: any; onChange: () => void; ask?: () => Promise<Who | null> }) {
   const { data: directory } = useApi('/directory');
-  const [pendingLost, setPendingLost] = useState(false);
+  const [pendingLost, setPendingLost] = useState<Who | null>(null);
   const [reason, setReason] = useState<string>(LOST_REASONS[0]);
   const { busy, run } = useAction();
-  const change = async (stage: string, lost_reason?: string) => {
-    if (stage === 'Lost' && !lost_reason) return setPendingLost(true);
-    await run(() => api.post(`/leads/${lead.id}/stage`, { stage, lost_reason }));
-    setPendingLost(false);
+  const change = async (stage: string) => {
+    const who = ask ? await ask() : {};
+    if (!who) return;
+    if (stage === 'Lost') return setPendingLost(who);
+    await save(stage, who);
+  };
+  const save = async (stage: string, who: Who, lost_reason?: string) => {
+    await run(() => api.post(`/leads/${lead.id}/stage`, { stage, lost_reason, ...whoBody(who) }));
+    setPendingLost(null);
     onChange();
   };
   return (
@@ -403,11 +426,11 @@ function StageSelect({ lead, onChange }: { lead: any; onChange: () => void }) {
         {[...STAGES, ...(directory?.customStages ?? [])].map((s: string) => <option key={s} disabled={s === 'Booked'}>{s}</option>)}
       </Select>
       {pendingLost && (
-        <Modal title="Why was this lead lost?" onClose={() => setPendingLost(false)}>
+        <Modal title={pendingLost.part ? `Why is it lost for ${pendingLost.part.name}?` : 'Why was this lead lost?'} onClose={() => setPendingLost(null)}>
           <SelectField label="Reason" value={reason} onChange={(e) => setReason(e.target.value)}>
             {LOST_REASONS.map((r) => <option key={r}>{r}</option>)}
           </SelectField>
-          <div className="mt-3 flex justify-end gap-2"><Button onClick={() => setPendingLost(false)}>Cancel</Button><Button variant="primary" busy={busy} onClick={() => change('Lost', reason)}>Mark lost</Button></div>
+          <div className="mt-3 flex justify-end gap-2"><Button onClick={() => setPendingLost(null)}>Cancel</Button><Button variant="primary" busy={busy} onClick={() => save('Lost', pendingLost, reason)}>Mark lost</Button></div>
         </Modal>
       )}
     </>
@@ -497,7 +520,7 @@ export default function LeadDetail() {
   const [note, setNote] = useState('');
   const [managerNote, setManagerNote] = useState('');
   const catalog = useLabels();
-  const [summary, setSummary] = useState('');
+  const [aiSummary, setAiSummary] = useState('');
   const { busy, run } = useAction();
   const ai = useAction();
   const askConfirm = useConfirm();
@@ -507,16 +530,43 @@ export default function LeadDetail() {
   const [calling, setCalling] = useState(false);
   const live = usePresence(id, calling);
   const [flagModal, setFlagModal] = useState<'team' | 'duplicate' | null>(null);
+  // Who works this lead. The server answers admins, and managers whose own people are on it; for anyone else it is "not found".
+  const { data: people, reload: reloadPeople } = useApi<PeoplePage>(isManager(user!.role) ? `/leads/${id}/people` : null, ['leads', 'visits']);
+  const { ask, dialog: whoseDialog } = useWhose();
+  const [who, setWho] = useState<Who>({});
+  const [sharing, setSharing] = useState(false);
+  const [params, setParams] = useSearchParams();
 
   if (loading) return <Spinner shape="detail" />;
   if (error || !data) return <Page><ErrorNote>{error || 'Lead not found.'}</ErrorNote></Page>;
   const { lead, project, timeline, tasks, visits, approvals, documents, booking } = data;
   const leader = isManager(user!.role);
+  const team = people?.lead.id === id ? people : null;
+  /** An admin on a lead that several people work. Its stage, score and labels are then a summary of theirs. */
+  const summary = user!.role === 'admin' && Boolean(lead.shared);
+  // A manager with one person of theirs on it reads that person's work below, as on any lead. A tab for one would show that the lead is shared.
+  const showPeople = Boolean(team) && (user!.role === 'admin' ? summary || Boolean(data.can_share) : team!.people.length > 1);
+  const view = !showPeople ? 'lead' : params.get('view') === 'people' || params.get('view') === 'lead' ? params.get('view')! : summary ? 'people' : 'lead';
+  const setView = (v: 'people' | 'lead') => setParams((cur) => { const n = new URLSearchParams(cur); n.set('view', v); if (v === 'lead') n.delete('person'); return n; }, { replace: true });
+  // A change on a shared lead first asks whose part it is for. On a lead with one owner nothing is asked.
+  // Nor is a manager asked when only one person of theirs is on it: the change goes to that person, as on any lead.
+  const only = user!.role !== 'admin' && team?.people.length === 1 ? team.people[0] : null;
+  const choices = summary || (user!.role !== 'admin' && team) ? team?.people ?? [] : null;
+  const whose = (title: string, o: { none?: string; allowClosed?: boolean } = {}): Promise<Who | null> => (
+    only ? Promise.resolve({ person_id: only.user_id, part: only }) : choices?.length ? ask({ title, people: choices, first: Number(params.get('person')) || null, ...o }) : Promise.resolve({})
+  );
+  const askWhose = choices?.length ? () => whose('Whose part?') : undefined;
+  /** Opens a window for one person's part, on their own project. */
+  const openFor = async (name: 'task' | 'visit' | 'handoff' | 'book' | 'cost', title: string) => {
+    const w = await whose(title);
+    if (w) { setWho(w); setModal(name); }
+  };
+  const partOf = who.part ? { ...lead, project_id: who.part.project?.id ?? lead.project_id } : lead;
   const addManagerNote = async () => {
     if (await run(() => api.post(`/leads/${id}/manager-note`, { body: managerNote }), 'Manager note added')) { setManagerNote(''); void reload(); }
   };
   const buyer: Record<string, string> = JSON.parse(lead.profile || '{}');
-  const close = () => { setModal(null); setCalling(false); void reload(); void reloadNext(); };
+  const close = () => { setModal(null); setWho({}); setCalling(false); void reload(); void reloadNext(); void reloadPeople(); };
   const readOnly = isViewOnly(user!.role);
   const language = LANGUAGES.find((l) => l.code === lead.language)?.label;
   const canHandoff = isManager(user!.role) || (user!.role === 'telecaller' && lead.owner_id === user!.id);
@@ -528,16 +578,19 @@ export default function LeadDetail() {
   const step = nextOpenStep(tasks, visits);
   const lastActivity = lead.last_activity_at ?? timeline[0]?.created_at;
   const stageSince = sinceDays((timeline.find((t: any) => t.type === 'stage') ?? lead).created_at);
-  const callCount = timeline.filter((t: any) => ['call', 'phone_call'].includes(t.type)).length;
+  const callCount = summary && team ? [...team.people, ...team.earlier].reduce((n, p) => n + p.calls, 0) : timeline.filter((t: any) => ['call', 'phone_call'].includes(t.type)).length;
   const pickStage = async (i: number) => {
     const stage = BOARD_STAGES[i];
-    if (stage === lead.stage || stage === 'Booked') return;
-    await run(() => api.post(`/leads/${id}/stage`, { stage }));
+    if ((stage === lead.stage && !choices) || stage === 'Booked') return;
+    const w = await whose(`Move to ${stage}: whose part?`);
+    if (!w) return;
+    await run(() => api.post(`/leads/${id}/stage`, { stage, ...whoBody(w) }));
     void reload();
   };
 
   const addNote = async () => {
-    if (await run(() => postOrQueue(`/leads/${id}/note`, { body: note }))) { setNote(''); void reload(); }
+    const w = await whose('Who may read this note?', { none: user!.role === 'admin' ? 'Admins only' : 'Keep it on my own work', allowClosed: true });
+    if (w && await run(() => postOrQueue(`/leads/${id}/note`, { body: note, ...whoBody(w) }))) { setNote(''); void reload(); }
   };
   // Warns first if someone else called in the last 30 minutes, is on a call now, or the lead is someone else's.
   // "On a call" is shown to others only while the call is really being placed, and cleared again if it fails.
@@ -558,12 +611,16 @@ export default function LeadDetail() {
   const othersViewing = (live ?? []).filter((p) => p.mode === 'viewing');
   const saveToGoogle = () => run(() => api.post(`/leads/${id}/google-contact`), 'Saved to Google Contacts');
   const toggleDnc = async () => {
-    await run(() => api.patch(`/leads/${id}`, { do_not_contact: !lead.do_not_contact }));
+    const w = await whose('Do not contact: whose part?', { allowClosed: true });
+    if (!w) return;
+    // For one person's part the button turns that part over, not the lead.
+    const marked = w.part ? w.part.status !== 'active' : Boolean(lead.do_not_contact);
+    await run(() => api.patch(`/leads/${id}`, { do_not_contact: !marked, ...whoBody(w) }));
     void reload();
   };
   const summarize = async () => {
     const r = await ai.run(() => api.post(`/leads/${id}/ai/summary`));
-    if (r) setSummary(r.text);
+    if (r) setAiSummary(r.text);
   };
   const finishTask = async (taskId: number) => {
     await run(() => api.post(`/tasks/${taskId}/complete`));
@@ -582,10 +639,11 @@ export default function LeadDetail() {
     ...(canCall ? [{ section: 'Contact', label: 'SMS', icon: <MessageSquareText size={16} />, href: smsLink(lead.phone, lead.name), onClick: () => void api.post(`/leads/${id}/touch`, { channel: 'sms' }) }] : []),
     ...(lead.email && !lead.do_not_contact ? [{ section: 'Contact', label: 'Email', icon: <Mail size={16} />, href: emailLink(lead.email), onClick: () => void api.post(`/leads/${id}/touch`, { channel: 'email' }) }] : []),
     ...(project ? [{ section: 'Contact', label: 'Call script', icon: <ClipboardList size={16} />, onClick: () => setModal('script') }] : []),
-    ...(on('projects') ? [{ section: 'Deal', label: 'Cost sheet', icon: <IndianRupee size={16} />, onClick: () => setModal('cost') }] : []),
-    ...(canBook && lead.stage !== 'Booked' ? [{ section: 'Deal', label: 'Booking', icon: <FileText size={16} />, onClick: () => setModal('book') }] : []),
+    ...(on('projects') ? [{ section: 'Deal', label: 'Cost sheet', icon: <IndianRupee size={16} />, onClick: () => void openFor('cost', 'Cost sheet: whose project?') }] : []),
+    ...(canBook && lead.stage !== 'Booked' ? [{ section: 'Deal', label: 'Booking', icon: <FileText size={16} />, onClick: () => void openFor('book', 'Booking: who gets the credit?') }] : []),
     ...(booking ? [{ section: 'Deal', label: 'View booking', icon: <FileText size={16} />, to: '/bookings' }] : []),
-    ...(canHandoff ? [{ section: 'Lead', label: 'Hand off', icon: <ArrowRightLeft size={16} />, onClick: () => setModal('handoff') }] : []),
+    ...(canHandoff ? [{ section: 'Lead', label: 'Hand off', icon: <ArrowRightLeft size={16} />, onClick: () => void openFor('handoff', 'Hand off: whose part?') }] : []),
+    ...(data.can_share && !summary ? [{ section: 'Lead', label: 'Share with several people', icon: <Users size={16} />, onClick: () => setSharing(true) }] : []),
     { section: 'Lead', label: 'Edit requirement', icon: <Pencil size={16} />, onClick: () => setModal('edit') },
   ];
   const labels = lead.labels as string[];
@@ -595,8 +653,8 @@ export default function LeadDetail() {
     <Page>
       <Link to="/leads" className="-ml-1 mb-1 inline-flex min-h-9 items-center gap-0.5 rounded-lg pr-2 text-[13px] font-medium text-muted hover:text-ink max-sm:min-h-11"><ChevronLeft size={16} />Leads</Link>
 
-      <LiveBanner live={live ?? undefined} />
-      {!!lead.do_not_contact && <div className="mb-3"><Notice>Do not contact: calls and messages are blocked for this person.</Notice></div>}
+      <LiveBanner live={live ?? undefined} together={Boolean(summary)} />
+      {!!lead.do_not_contact && !(summary && view === 'people') && <div className="mb-3"><Notice>Do not contact: calls and messages are blocked for this person.</Notice></div>}
       {lead.wa_opted_out_at && <div className="mb-3"><Notice>This person opted out of WhatsApp. No messages can be sent.</Notice></div>}
 
       <Card className="mb-4">
@@ -612,6 +670,7 @@ export default function LeadDetail() {
               <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
                 <h1 className="page-title text-[28px] leading-tight font-bold break-words max-sm:text-[23px]">{lead.name}</h1>
                 <TempBadge value={lead.temperature} score={lead.score} />
+                {summary && team && <button type="button" onClick={() => setView('people')} className="rounded-full max-sm:-my-2 max-sm:py-2"><Badge tone="info"><Users size={12} />Shared, {team.people.length} {team.people.length === 1 ? 'person' : 'people'}</Badge></button>}
               </div>
               <p className="mt-0.5 text-[15px]"><span className="num font-semibold whitespace-nowrap text-ink">{prettyPhone(lead.phone)}</span>{lead.email && <span className="break-all text-muted"> · {lead.email}</span>}<span className="text-muted"> · {lead.source}</span></p>
               <div className="mt-2 flex flex-wrap items-center gap-1.5">
@@ -620,8 +679,8 @@ export default function LeadDetail() {
                 {lead.intent && lead.intent !== 'general' && <Badge>Asked about {lead.intent}</Badge>}
                 {language && <Badge>{language}</Badge>}
                 {labels.map((l) => <LabelChip key={l} name={l} catalog={catalog} />)}
-                <FlagChips flags={data.flags} onTeam={() => setFlagModal('team')} onDuplicate={() => setFlagModal('duplicate')} />
-                {!readOnly && <LabelButton leadId={id} labels={labels} onChange={reload} />}
+                <FlagChips flags={summary && data.flags ? { ...data.flags, callers: [] } : data.flags} onTeam={() => setFlagModal('team')} onDuplicate={() => setFlagModal('duplicate')} />
+                {!readOnly && <LabelButton leadId={id} labels={labels} onChange={reload} ask={askWhose} />}
               </div>
               {lead.score_reason && <p className="mt-2 text-[13px] text-muted max-sm:hidden">Score reason: {lead.score_reason}</p>}
             </div>
@@ -637,15 +696,16 @@ export default function LeadDetail() {
               {/* On a phone these become small tiles, the icon over the word, so all of them fit in one row. */}
               <div className="flex gap-2 max-sm:grid max-sm:auto-cols-fr max-sm:grid-flow-col">
                 <Button className={tile} onClick={() => setModal('call')}><ClipboardList size={16} />Log call</Button>
-                <Button className={tile} onClick={() => setModal('task')}><AlarmClock size={16} />Follow-up</Button>
-                {on('visits') && <Button className={tile} onClick={() => setModal('visit')}><CalendarPlus size={16} />Site visit</Button>}
+                <Button className={tile} onClick={() => void openFor('task', 'Follow-up: whose part?')}><AlarmClock size={16} />Follow-up</Button>
+                {on('visits') && <Button className={tile} onClick={() => void openFor('visit', 'Site visit: whose part?')}><CalendarPlus size={16} />Site visit</Button>}
                 <Menu label="More lead actions" className={cx(tile, 'max-sm:[&>svg:last-child]:hidden')} icon={<Ellipsis size={16} className="sm:hidden" />} items={moreItems}>More</Menu>
               </div>
             </div>
           )}
         </div>
 
-        {(next || step) && (
+        {/* The cards in People say what is next for each person, so it is not said twice. */}
+        {view !== 'people' && (next || step) && (
           <div className={cx('mx-5 grid gap-2 max-sm:mx-4', next && step && 'lg:grid-cols-2')}>
             {next && (
               <div className="flex items-center gap-3 rounded-2xl bg-brand-soft px-4 py-3">
@@ -664,7 +724,7 @@ export default function LeadDetail() {
                 <div className="min-w-0 flex-1">
                   <p className={cx('text-xs font-medium', step.when.tone === 'danger' ? 'text-danger-ink' : 'text-muted')}>{step.kind === 'visit' ? 'Next site visit' : 'Next follow-up'}</p>
                   <p className="text-[15px] leading-snug font-semibold text-ink">{step.text} <span className={cx('num whitespace-nowrap', step.when.tone === 'danger' ? 'text-danger-ink' : step.when.tone === 'warn' ? 'text-warn-ink' : 'text-body')}>{step.when.text}</span></p>
-                  <p className="text-[13px] text-body">{dateTime(step.at)}{step.notes ? ` · ${step.notes}` : ''}</p>
+                  <p className="text-[13px] text-body">{summary && step.owner ? `${step.owner} · ` : ''}{dateTime(step.at)}{step.notes ? ` · ${step.notes}` : ''}</p>
                 </div>
                 {!readOnly && step.taskId != null && <Button size="sm" busy={busy} onClick={() => finishTask(step.taskId!)}><Check size={15} />Mark done</Button>}
               </div>
@@ -672,33 +732,42 @@ export default function LeadDetail() {
           </div>
         )}
 
-        <dl className="grid grid-cols-4 gap-4 px-5 py-4 max-sm:grid-cols-2 max-sm:gap-x-4 max-sm:gap-y-3 max-sm:px-4">
+        <dl className={cx('grid grid-cols-4 gap-4 px-5 py-4 max-sm:grid-cols-2 max-sm:gap-x-4 max-sm:gap-y-3 max-sm:px-4', view === 'people' && 'pt-1 max-sm:hidden')}>
           <Fact label="Budget" value={lakhs(lead.budget_lakhs)} hint={[lead.configuration, project?.name].filter(Boolean).join(' · ') || 'No project yet'} title={project?.name} />
           <Fact label="In this stage" value={stageSince == null ? 'Not known' : stageSince === 0 ? 'Today' : `${stageSince} ${stageSince === 1 ? 'day' : 'days'}`} hint={callCount ? `${callCount} ${callCount === 1 ? 'call' : 'calls'} so far` : undefined} />
-          <Fact label="Last activity" value={lastActivity ? ago(lastActivity) : 'None yet'} hint={lead.owner_name ? `With ${lead.owner_name}` : 'Unassigned'} />
+          <Fact label="Last activity" value={lastActivity ? ago(lastActivity) : 'None yet'} hint={summary && team ? `${team.people.length} ${team.people.length === 1 ? 'person' : 'people'} on it` : lead.owner_name ? `With ${lead.owner_name}` : 'Unassigned'} />
           <Fact label="Site visits" value={<CountUp value={visits.length} duration={320} />} hint={step ? undefined : 'No follow-up set'} />
         </dl>
 
         <div className="flex items-center gap-x-5 gap-y-3 border-t border-line px-5 py-3.5 max-sm:flex-wrap max-sm:px-4">
           <div className="min-w-0 flex-1 max-sm:order-last max-sm:basis-full"><StageTrack stage={lead.stage} busy={busy} onPick={readOnly ? undefined : (i) => void pickStage(i)} /></div>
           {!readOnly
-            ? <div className="flex shrink-0 items-center gap-2 max-sm:w-full max-sm:justify-between"><span className="text-[13px] text-muted sm:hidden">Stage</span><StageSelect lead={lead} onChange={reload} /></div>
+            ? <div className="flex shrink-0 items-center gap-2 max-sm:w-full max-sm:justify-between"><span className="text-[13px] text-muted sm:hidden">Stage</span><StageSelect lead={lead} onChange={reload} ask={askWhose} /></div>
             : <span className="text-sm font-semibold text-ink sm:hidden">{lead.stage}</span>}
         </div>
       </Card>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      {showPeople && (
+        <div className="mb-4"><Tabs label="Lead view" value={view as 'people' | 'lead'} onChange={setView} tabs={[{ value: 'people', label: 'People', count: team!.people.length }, { value: 'lead', label: 'Lead details' }]} /></div>
+      )}
+      {view === 'people' && team && (
+        <Suspense fallback={<Skeleton kind="card" rows={3} />}>
+          <PeopleView key={id} leadId={id} team={team} canShare={Boolean(data.can_share)} onShare={() => setSharing(true)} onChanged={() => { void reload(); void reloadPeople(); }} />
+        </Suspense>
+      )}
+
+      {view === 'lead' && <div className="grid gap-4 lg:grid-cols-3">
         <div className="space-y-4 lg:col-span-2">
           {on('ai') && <Card>
             <div className="flex items-center gap-3 px-4 py-3">
               <Sparkles size={17} className="shrink-0 text-muted" aria-hidden="true" />
               <div className="min-w-0 flex-1">
                 <h2 className="text-[15px] font-semibold">AI assistant</h2>
-                {!summary && <p className="text-[13px] text-muted">{aiEnabled ? 'A quick overview from this lead\'s own history, and the next best action.' : 'AI is off until a Claude or Gemini key is added in Settings, Integrations.'}</p>}
+                {!aiSummary && <p className="text-[13px] text-muted">{aiEnabled ? 'A quick overview from this lead\'s own history, and the next best action.' : 'AI is off until a Claude or Gemini key is added in Settings, Integrations.'}</p>}
               </div>
               <Button size="sm" busy={ai.busy} disabled={!aiEnabled} onClick={summarize} title={aiEnabled ? undefined : 'Add a Claude or Gemini key in Settings, Integrations'}>Summarise</Button>
             </div>
-            {summary && <RichText text={summary} className="page-in px-4 pb-3.5 text-sm text-ink" />}
+            {aiSummary && <RichText text={aiSummary} className="page-in px-4 pb-3.5 text-sm text-ink" />}
           </Card>}
 
           <Card>
@@ -735,7 +804,7 @@ export default function LeadDetail() {
               <Info label="Configuration">{lead.configuration}</Info>
               <Info label="Budget">{lakhs(lead.budget_lakhs)}</Info>
               <Info label="Timeline">{lead.timeline}</Info>
-              <Info label="Assigned to">{lead.owner_name}</Info>
+              <Info label={summary ? 'Main person' : 'Assigned to'}>{lead.owner_name}</Info>
               <Info label="Pre-sales">{lead.presales_name}</Info>
               {BUYER_FIELDS.map((b) => buyer[b.key] ? <Info key={b.key} label={b.label}>{buyer[b.key]}</Info> : null)}
             </dl>
@@ -753,7 +822,7 @@ export default function LeadDetail() {
             {project && !project.rera_number && <p className="mt-2 text-[13px] text-warn-ink">This project's MahaRERA number is missing.</p>}
           </Card>
 
-          <ScoreCard leadId={id} canEdit={!isViewOnly(user!.role)} />
+          <ScoreCard leadId={id} canEdit={!isViewOnly(user!.role)} ask={askWhose} />
 
           <MatchingHomes leadId={id} />
 
@@ -813,7 +882,8 @@ export default function LeadDetail() {
               {lead.wa_opt_in ? <ShieldCheck size={16} className="mt-0.5 shrink-0 text-ok" /> : <ShieldAlert size={16} className="mt-0.5 shrink-0 text-muted" />}
               <span>{lead.wa_opt_in ? `WhatsApp consent: ${lead.wa_opt_in_source}` : 'No marketing consent recorded'}</span>
             </p>
-            {!readOnly && <Button size="sm" className="mt-2" onClick={toggleDnc}>{lead.do_not_contact ? 'Remove do not contact' : 'Mark do not contact'}</Button>}
+            {summary && <p className="mt-2 text-[13px] text-muted">To stop one person or everyone, open People.</p>}
+            {!readOnly && !summary && <Button size="sm" className="mt-2" onClick={toggleDnc}>{lead.do_not_contact ? 'Remove do not contact' : 'Mark do not contact'}</Button>}
             {!readOnly && !lead.phone_masked && (
               <div className="mt-2 flex flex-wrap gap-1.5">
                 <Button size="sm" onClick={() => downloadVcard(lead)}><Contact size={14} />Save contact</Button>
@@ -835,15 +905,21 @@ export default function LeadDetail() {
             </Card>
           )}
         </div>
-      </div>
+      </div>}
 
+      {whoseDialog}
+      {sharing && (
+        <Suspense fallback={null}>
+          <ShareDialog leadIds={[id]} name={lead.name} ownerId={lead.owner_id} onClose={() => setSharing(false)} onDone={() => { setSharing(false); setView('people'); void reload(); void reloadPeople(); }} />
+        </Suspense>
+      )}
       {modal === 'call' && <CallModal id={id} onClose={close} />}
-      {modal === 'task' && <TaskModal id={id} onClose={close} />}
-      {modal === 'visit' && <VisitModal lead={lead} onClose={close} />}
-      {modal === 'handoff' && <HandoffModal id={id} onClose={close} />}
-      {modal === 'book' && <BookingModal lead={lead} onClose={close} />}
-      {modal === 'cost' && <CostSheetModal lead={lead} onClose={close} />}
-      {modal === 'edit' && <EditModal lead={lead} onClose={close} />}
+      {modal === 'task' && <TaskModal id={id} who={who} onClose={close} />}
+      {modal === 'visit' && <VisitModal lead={partOf} who={who} onClose={close} />}
+      {modal === 'handoff' && <HandoffModal id={id} who={who} onClose={close} />}
+      {modal === 'book' && <BookingModal lead={partOf} who={who} onClose={close} />}
+      {modal === 'cost' && <CostSheetModal lead={partOf} onClose={close} />}
+      {modal === 'edit' && <EditModal lead={lead} everyone={summary} onClose={close} />}
       {modal === 'script' && project && <ScriptModal project={project} onClose={close} />}
       {flagModal === 'team' && data.flags && <TeamModal flags={data.flags} onClose={() => setFlagModal(null)} />}
       {flagModal === 'duplicate' && <DuplicateModal leadId={id} leads={data.duplicates ?? []} canMerge={can('lead.delete')} onClose={() => setFlagModal(null)} />}

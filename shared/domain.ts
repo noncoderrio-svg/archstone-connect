@@ -464,3 +464,17 @@ export const LANGUAGES = [
   { code: 'hi', label: 'Hindi' },
   { code: 'mr', label: 'Marathi' },
 ] as const;
+
+// ---------- Shared leads: one customer, several callers, each with their own work ----------
+/** Who an admin may put on a shared lead. */
+export const SHARED_LEAD_ROLES: readonly Role[] = ['telecaller', 'closing_manager'];
+/** Lowest to highest, for the one stage an admin sees on a shared lead. A custom stage ranks with Contacted. */
+export const SHARED_STAGE_ORDER = ['Not Contacted', 'Did Not Respond', 'Contacted', 'Future Prospect', 'Qualified',
+  'Site Visit Scheduled', 'Site Visit Done', 'Working Deal'] as const;
+/** The saved rules when an admin has changed nothing. Admin screens only: never sent to anyone else. */
+export const SHARED_DEFAULTS = { enabled: false, max_people: 5, gap_minutes: 60, daily_limit: 3 };
+/** Why a person's part is closed. Admin screens only. */
+export const PART_CLOSED_LABELS: Record<string, string> = {
+  do_not_contact: 'Marked do not contact', wrong_number: 'Wrong number', booked: 'Closed by a booking',
+  stopped: 'Stopped by an admin', handed_over: 'Handed over', admin: 'Closed by an admin', deleted: 'Deleted on their side',
+};

@@ -1,14 +1,16 @@
 import { Router } from 'express';
 import { z } from 'zod';
-import { HttpError, requirePermission } from '../auth.ts';
+import { SHARED_LEAD_ROLES } from '../../shared/domain.ts';
+import { HttpError, requirePermission, type SessionUser } from '../auth.ts';
 import { config } from '../config.ts';
 import { all, get, minutesFromNow, run, setSetting, tx } from '../db.ts';
 import { audit, broadcast } from '../services/core.ts';
 import { assignLead } from '../services/leads.ts';
 import { FUNNEL, feedbackSettings, feedbackStats, sendFeedback } from '../services/metaFeedback.ts';
 import { checkMetaPage, syncPage } from '../services/metaLeads.ts';
-import { matchRoute, nextFromRoute, routeMatches, type Route } from '../services/routing.ts';
+import { SHARING_MODES, matchRoute, nextFromRoute, routeMatches, sharePlan, type Route } from '../services/routing.ts';
 import { encryptText } from '../services/secrets.ts';
+import { isShared, shareNewLead } from '../services/sharedLeads.ts';
 
 export const routing = Router();
 const manage = requirePermission('settings.manage');
@@ -23,13 +25,50 @@ const ruleBody = z.object({
   match_ad: z.string().trim().max(120).default(''),
   match_form: z.string().trim().max(120).default(''),
   project_id: z.number().int().nullish(),
-  user_ids: z.array(z.number().int()).min(1, 'Choose at least one person.').max(100),
-  mode: z.enum(['round_robin', 'workload']).default('round_robin'),
-}).refine((b) => b.match_source || b.match_campaign || b.match_adset || b.match_ad || b.match_form, { message: 'Enter at least one thing to match, such as a campaign name.' });
+  user_ids: z.array(z.number().int()).max(100),
+  mode: z.enum(['round_robin', 'workload', 'selected', 'on_duty'], 'Choose how leads are shared out.').default('round_robin'),
+  /** For "everyone chosen": each person's own project, and who is the main person. An older app leaves it out: then what was saved stays. */
+  people_projects: z.array(z.object({ user_id: z.number().int(), project_id: z.number().int().nullish(), is_main: z.boolean().default(false) })).max(100).optional(),
+}).refine((b) => b.mode === 'on_duty' || b.user_ids.length > 0, { message: 'Choose at least one person.' }).refine((b) => b.match_source || b.match_campaign || b.match_adset || b.match_ad || b.match_form, { message: 'Enter at least one thing to match, such as a campaign name.' });
 
-const saved = (r: Route & { enabled: number }) => ({ ...r, user_ids: JSON.parse(r.user_ids) as number[] });
+/** Giving one lead to several people is an admin's choice. Anyone else who manages rules sees and saves only the older ways. */
+function readRule(user: SessionUser, body: unknown) {
+  const b = ruleBody.parse(body);
+  if (!SHARING_MODES.includes(b.mode)) return b;
+  if (user.role !== 'admin') throw new HttpError(400, 'Choose how leads are shared out.');
+  if (b.mode === 'on_duty') return { ...b, user_ids: [], people_projects: [] };
+  for (const userId of b.user_ids) {
+    const u = get<{ name: string; role: string }>(`SELECT name, role FROM users WHERE id = ? AND status = 'active'`, userId);
+    if (!u) throw new HttpError(400, 'That user is not active.');
+    if (!(SHARED_LEAD_ROLES as readonly string[]).includes(u.role)) throw new HttpError(400, `${u.name} is not a telecaller or closing manager.`);
+  }
+  const chosen = b.people_projects ?? [];
+  if (chosen.filter((p) => p.is_main).length > 1) throw new HttpError(400, 'Choose one main person.');
+  for (const p of chosen) if (p.project_id && !get('SELECT 1 AS x FROM projects WHERE id = ?', p.project_id)) throw new HttpError(400, 'That project was not found.');
+  return b;
+}
 
-routing.get('/routing', manage, (_req, res) => {
+function savePeople(routeId: number, b: z.infer<typeof ruleBody>) {
+  if (b.mode === 'selected' && !b.people_projects) {
+    run('DELETE FROM lead_route_people WHERE route_id = ? AND user_id NOT IN (SELECT value FROM json_each(?))', routeId, JSON.stringify(b.user_ids));
+    return;
+  }
+  run('DELETE FROM lead_route_people WHERE route_id = ?', routeId);
+  if (b.mode !== 'selected') return;
+  for (const p of b.people_projects ?? []) {
+    if (!b.user_ids.includes(p.user_id) || (!p.project_id && !p.is_main)) continue;
+    run('INSERT OR REPLACE INTO lead_route_people(route_id, user_id, project_id, is_main) VALUES(?, ?, ?, ?)', routeId, p.user_id, p.project_id ?? null, p.is_main ? 1 : 0);
+  }
+}
+
+const saved = (r: Route & { enabled: number }, user: SessionUser) => ({
+  ...r, user_ids: JSON.parse(r.user_ids) as number[],
+  ...(user.role === 'admin'
+    ? { people_projects: all<any>('SELECT user_id, project_id, is_main FROM lead_route_people WHERE route_id = ? ORDER BY user_id', r.id).map((p) => ({ ...p, is_main: Boolean(p.is_main) })) }
+    : SHARING_MODES.includes(r.mode) ? { mode: 'round_robin' } : {}),
+});
+
+routing.get('/routing', manage, (req, res) => {
   const since = minutesFromNow(-30 * 1440);
   const routes = all<any>('SELECT * FROM lead_routes ORDER BY priority, id');
   const rows = all<any>(
@@ -49,7 +88,7 @@ routing.get('/routing', manage, (_req, res) => {
   const active = routes.filter((r) => r.enabled);
   const names = new Map(all<any>('SELECT id, name FROM users').map((u) => [u.id, u.name]));
   res.json({
-    rules: routes.map((r) => ({ ...saved(r), people: (JSON.parse(r.user_ids) as number[]).map((id) => names.get(id) ?? 'Removed') })),
+    rules: routes.map((r) => ({ ...saved(r, req.user), people: (JSON.parse(r.user_ids) as number[]).map((id) => names.get(id) ?? 'Removed') })),
     campaigns: rows.map((c) => ({
       ...c,
       rule: active.find((r) => routeMatches(r, { source: c.source, utm_campaign: c.campaign }))?.name ?? null,
@@ -63,21 +102,26 @@ routing.get('/routing', manage, (_req, res) => {
 });
 
 routing.post('/routing/rules', manage, (req, res) => {
-  const b = ruleBody.parse(req.body);
+  const b = readRule(req.user, req.body);
   const { id } = run(
     `INSERT INTO lead_routes(name, enabled, priority, match_source, match_campaign, match_adset, match_ad, match_form, project_id, user_ids, mode) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     b.name, b.enabled ? 1 : 0, b.priority, b.match_source, b.match_campaign, b.match_adset, b.match_ad, b.match_form, b.project_id ?? null, JSON.stringify(b.user_ids), b.mode,
   );
+  savePeople(id, b);
   audit(req, 'routing.create', 'lead_route', id, b.name);
   res.status(201).json({ id });
 });
 
 routing.put('/routing/rules/:id', manage, (req, res) => {
-  const b = ruleBody.parse(req.body);
+  const b = readRule(req.user, req.body);
+  const before = get<{ mode: string }>('SELECT mode FROM lead_routes WHERE id = ?', Number(req.params.id))?.mode ?? '';
+  // Someone who was shown the older name for this rule's way of sharing keeps it as it is.
+  const kept = req.user.role !== 'admin' && SHARING_MODES.includes(before) && b.mode === 'round_robin';
   run(
     `UPDATE lead_routes SET name = ?, enabled = ?, priority = ?, match_source = ?, match_campaign = ?, match_adset = ?, match_ad = ?, match_form = ?, project_id = ?, user_ids = ?, mode = ? WHERE id = ?`,
-    b.name, b.enabled ? 1 : 0, b.priority, b.match_source, b.match_campaign, b.match_adset, b.match_ad, b.match_form, b.project_id ?? null, JSON.stringify(b.user_ids), b.mode, Number(req.params.id),
+    b.name, b.enabled ? 1 : 0, b.priority, b.match_source, b.match_campaign, b.match_adset, b.match_ad, b.match_form, b.project_id ?? null, JSON.stringify(b.user_ids), kept ? before : b.mode, Number(req.params.id),
   );
+  if (before && !kept) savePeople(Number(req.params.id), b);
   audit(req, 'routing.update', 'lead_route', String(req.params.id), b.name);
   res.json({ ok: true });
 });
@@ -95,6 +139,14 @@ routing.post('/routing/apply', manage, (req, res) => {
   tx(() => {
     for (const lead of waiting) {
       const route = matchRoute(lead);
+      // A lead that is booked or must not be contacted is never given to several people.
+      const plan = route && lead.stage !== 'Booked' && !lead.do_not_contact && !lead.merged_into && !isShared(lead.id) ? sharePlan(route) : null;
+      if (route && plan) {
+        if (route.project_id && !lead.project_id) run('UPDATE leads SET project_id = ? WHERE id = ?', route.project_id, lead.id);
+        shareNewLead(lead.id, plan, req.user.id);
+        assigned += 1;
+        continue;
+      }
       const person = route && nextFromRoute(route);
       if (!route || !person) continue;
       assignLead(lead.id, person.id, req.user.id, `Rule: ${route.name}`);

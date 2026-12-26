@@ -103,8 +103,8 @@ class VisitsViewModel(graph: AppGraph, val session: Session) : SalesViewModel(gr
 
     fun erase(v: Visit, onResult: (Boolean) -> Unit) = act("Erased", { api.eraseVisit(v.id) }, onResult) { changed() }
 
-    fun schedule(leadId: Long, projectId: Long, at: Instant, pickup: Boolean, onResult: (Boolean) -> Unit) =
-        act(null, { api.scheduleVisit(ScheduleVisitBody(leadId, projectId, SalesFormat.toServer(at), pickup)) }, onResult) { r ->
+    fun schedule(leadId: Long, projectId: Long, at: Instant, pickup: Boolean, personId: Long? = null, onResult: (Boolean) -> Unit) =
+        act(null, { api.scheduleVisit(ScheduleVisitBody(leadId, projectId, SalesFormat.toServer(at), pickup, personId)) }, onResult) { r ->
             say(if (r.whatsappSent) "Visit scheduled. The check-in code was sent on WhatsApp." else "Visit scheduled.")
             changed()
         }

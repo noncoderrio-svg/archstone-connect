@@ -10,6 +10,7 @@ import {
   DISMISSED_CAP, DISMISSED_KEY, DUPLICATE_REASONS, combineGroups, dismissEntry, dismissedPairs, duplicatesChanged, entryIds, leadFlags,
   scopeDuplicateGroups, type DuplicateKind,
 } from './leadFlags.ts';
+import { leadView } from './sharedLeads.ts';
 
 export const DUPLICATES_PAGE_SIZE = 20;
 /** Reasons a group can be filtered by: how the leads match, or what is happening on them. */
@@ -66,10 +67,11 @@ export function duplicatesPage(viewer: SessionUser, q: Query) {
   const byKind = Object.prototype.hasOwnProperty.call(DUPLICATE_REASONS, reason);
   const groups = combineGroups(byKind ? found.filter((g) => g.kind === reason as DuplicateKind) : found);
   const ids = [...new Set(groups.flatMap((g) => g.ids))];
+  const v = leadView(viewer);
   const leads = new Map(all<LeadRow>(
     `SELECT l.id, l.name, l.phone, l.email, l.stage, l.source, l.created_at, l.last_activity_at, l.project_id, p.name AS project_name,
        l.owner_id, u.name AS owner_name
-     FROM leads l LEFT JOIN projects p ON p.id = l.project_id LEFT JOIN users u ON u.id = l.owner_id WHERE l.id IN (SELECT value FROM json_each(?))`,
+     FROM ${v.from} l LEFT JOIN projects p ON p.id = l.project_id LEFT JOIN users u ON u.id = l.owner_id WHERE l.id IN (SELECT value FROM json_each(?))`,
     JSON.stringify(ids),
   ).map((l) => [l.id, l]));
 

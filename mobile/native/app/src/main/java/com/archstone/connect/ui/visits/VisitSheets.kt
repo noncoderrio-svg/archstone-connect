@@ -169,10 +169,12 @@ fun CloseVisitSheet(v: Visit, vm: VisitsViewModel, busy: Boolean, onDone: () -> 
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun ScheduleVisitSheet(graph: AppGraph, vm: VisitsViewModel, projects: List<Project>, busy: Boolean, initial: Customer? = null, onDone: () -> Unit) {
+fun ScheduleVisitSheet(graph: AppGraph, vm: VisitsViewModel, projects: List<Project>, busy: Boolean, initial: Customer? = null,
+    /** An admin booking for one person on a shared lead: whose visit it is, and their project to start with. */
+    personId: Long? = null, projectId: Long? = null, onDone: () -> Unit) {
     val now = salesNow()
     var customer by remember { mutableStateOf(initial) }
-    var project by remember { mutableStateOf("") }
+    var project by remember { mutableStateOf(projectId?.toString().orEmpty()) }
     var at by remember { mutableStateOf<Instant?>(null) }
     var pickup by remember { mutableStateOf(false) }
     val ready = customer != null && project.isNotEmpty() && VisitRules.inFuture(at, now)
@@ -186,7 +188,7 @@ fun ScheduleVisitSheet(graph: AppGraph, vm: VisitsViewModel, projects: List<Proj
         }
         SheetActions("Schedule", {
             val c = customer; val p = project.toLongOrNull(); val t = at
-            if (c != null && p != null && t != null) vm.schedule(c.id, p, t, pickup) { ok -> if (ok) onDone() }
+            if (c != null && p != null && t != null) vm.schedule(c.id, p, t, pickup, personId.takeIf { c.id == initial?.id }) { ok -> if (ok) onDone() }
         }, enabled = ready, loading = busy, secondary = stringResource(R.string.sales_cancel), onSecondary = onDone)
     }
 }

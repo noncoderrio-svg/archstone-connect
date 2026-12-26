@@ -9,13 +9,14 @@ import { config, googleReady } from '../config.ts';
 import { get, run } from '../db.ts';
 import { SPOKEN_KEYS } from '../../shared/spokenAlerts.ts';
 import { alertPrefs, alertRules, quietStatus, saveAlertPrefs, spokenAllowed } from '../services/alerts.ts';
-import { audit, notify, visibleLead, workableLead } from '../services/core.ts';
+import { audit, notify } from '../services/core.ts';
 import { deviceCount, fcmClient, fcmReady, removeDevice, saveDevice } from '../services/fcm.ts';
 import { authUrl, disconnect, finishConnect, isConnected, saveContact } from '../services/google.ts';
 import { hasSubscription, pushToUser, removeSubscription, saveSubscription, vapidPublicKey } from '../services/push.ts';
 import { base32Encode, decryptText, encryptText, matchTotp } from '../services/secrets.ts';
 import { dial, fetchRecording } from '../services/telephony.ts';
 import { logActivity } from '../services/leads.ts';
+import { canSeeWork, viewLead, workLead } from '../services/sharedLeads.ts';
 
 export const account = Router();
 export const publicGoogle = Router();
@@ -177,7 +178,7 @@ account.post('/account/device/remove', (req, res) => {
 
 // ---------- Calling ----------
 account.post('/leads/:id/dial', requirePermission('call.office'), async (req, res) => {
-  const lead = workableLead(req.user, Number(req.params.id));
+  const lead = workLead(req.user, Number(req.params.id));
   const result = await dial(lead, req.user);
   audit(req, 'call.dial', 'lead', lead.id);
   res.status(201).json(result);
@@ -185,8 +186,9 @@ account.post('/leads/:id/dial', requirePermission('call.office'), async (req, re
 
 account.get('/calls/:id/recording', async (req, res) => {
   const call = get<any>('SELECT * FROM calls WHERE id = ?', Number(req.params.id));
-  if (!call?.recording_url) throw new HttpError(404, 'No recording for this call.');
-  workableLead(req.user, call.lead_id);
+  // Someone else's call on a shared lead answers like a call that does not exist.
+  if (!call?.recording_url || !canSeeWork(req.user, 'calls', call.id)) throw new HttpError(404, 'No recording for this call.');
+  workLead(req.user, call.lead_id);
   audit(req, 'call.recording_played', 'call', call.id);
   const file = await fetchRecording(call.recording_url);
   res.setHeader('Content-Type', file.type);
@@ -207,7 +209,7 @@ account.post('/google/disconnect', (req, res) => {
 });
 
 account.post('/leads/:id/google-contact', async (req, res) => {
-  const lead = visibleLead(req.user, Number(req.params.id));
+  const lead = viewLead(req.user, Number(req.params.id));
   if (isViewOnly(req.user.role)) throw new HttpError(403, 'Not available for your role.');
   await saveContact(req.user.id, lead);
   logActivity(lead.id, 'note', 'Saved to Google Contacts', '', req.user.id);

@@ -4,12 +4,15 @@
 import { randomBytes } from 'node:crypto';
 import { DEFAULT_SCOPE, type Role } from '../../shared/domain.ts';
 import { HttpError, type SessionUser } from '../auth.ts';
-import { all, get, getSetting, minutesFromNow, nowIso, run, tx } from '../db.ts';
-import { broadcast, normalizePhone, notify, visibleLead } from './core.ts';
+import { all, get, getSetting, minutesFromNow, nowIso, run, setSetting, tx } from '../db.ts';
+import { broadcast, normalizePhone, notify } from './core.ts';
 import { teamOf } from './hierarchy.ts';
 import { logActivity, markResponded } from './leads.ts';
 import { screenProtection } from './screen.ts';
-import { applyCallLog, deleteParked, deleteRecording, fileParked, matchPhoneCall, unfileRecording } from './recordings.ts';
+import { applyCallLog, deleteParked, deleteRecording, fileParked, knowsNumberSql, matchPhoneCall, unfileRecording } from './recordings.ts';
+import {
+  canSeeWork, isShared, leadView, memberOf, membersOf, partLead, personSql, seesPerson, tagWork, tellAdmins, untagWork, viewLead, workPeople, workSql,
+} from './sharedLeads.ts';
 
 // ---------- Sync policy ----------
 export interface Policy {
@@ -85,7 +88,9 @@ export function policyAllowsRecording(call: any, policy: Policy = syncPolicy()):
     if (!policy.allowed_sims.includes(call.sim_id)) return 'This SIM is excluded from call recording.';
   }
   if (Array.isArray(policy.excluded_stages) && policy.excluded_stages.length > 0 && call.lead_id) {
-    const l = get<{ stage: string }>('SELECT stage FROM leads WHERE id = ?', call.lead_id);
+    // On a shared lead only the employee's own stage counts, and only theirs may be named to their phone.
+    const part = isShared(call.lead_id) && call.user_id ? partLead(call.lead_id, call.user_id) as { stage: string } | undefined : undefined;
+    const l = part ?? get<{ stage: string }>('SELECT stage FROM leads WHERE id = ?', call.lead_id);
     if (l?.stage && policy.excluded_stages.includes(l.stage)) return `Leads in stage "${l.stage}" are excluded from call recording.`;
   }
   return '';
@@ -178,8 +183,11 @@ function mergedTarget(leadId: number): number | null {
   return null;
 }
 
-/** Levels 1 and 2: the lead whose main number this is, then leads that list it as another number. */
-export function leadsForNumber(number: string): Pick<Match, 'status' | 'method' | 'lead_id' | 'candidates'> {
+/**
+ * Levels 1 and 2: the lead whose main number this is, then leads that list it as another number.
+ * `userId`: the employee whose call it is. A number that only a colleague added to a shared lead does not count for them.
+ */
+export function leadsForNumber(number: string, userId?: number): Pick<Match, 'status' | 'method' | 'lead_id' | 'candidates'> {
   const exact = get<any>('SELECT id, merged_into, deleted_at FROM leads WHERE phone = ?', number);
   if (exact && !exact.merged_into && !exact.deleted_at) return { status: 'matched', method: 'exact', lead_id: exact.id, candidates: [] };
   if (exact?.merged_into) {
@@ -187,7 +195,7 @@ export function leadsForNumber(number: string): Pick<Match, 'status' | 'method' 
     if (target) return { status: 'matched', method: 'merged_number', lead_id: target, candidates: [] };
   }
   const others = all<{ id: number }>(
-    `SELECT DISTINCT l.id FROM lead_phones p JOIN leads l ON l.id = p.lead_id WHERE p.phone = ? AND l.deleted_at IS NULL ORDER BY l.id`, number,
+    `SELECT DISTINCT l.id FROM lead_phones p JOIN leads l ON l.id = p.lead_id WHERE p.phone = ? AND l.deleted_at IS NULL${userId == null ? '' : ` AND ${knowsNumberSql('p', userId)}`} ORDER BY l.id`, number,
   ).map((r) => r.id);
   if (others.length === 1) return { status: 'matched', method: 'alternate', lead_id: others[0], candidates: [] };
   if (others.length > 1) return { status: 'ambiguous', method: '', lead_id: null, candidates: others };
@@ -207,7 +215,7 @@ export function matchNumber(userId: number, type: string, startedAtIso: string, 
   }
   if (crmOnly) return NO_MATCH;
   if (!n.usable) return { ...NO_MATCH, contact_kind: n.hidden ? 'hidden' : '' };
-  const found = leadsForNumber(n.number);
+  const found = leadsForNumber(n.number, userId);
   if (found.status !== 'unmatched') return { ...NO_MATCH, ...found };
   if (isIgnored(n.number)) return { ...NO_MATCH, contact_kind: 'ignored' };
   const known = knownContacts();
@@ -233,6 +241,128 @@ export function callScopeSql(user: SessionUser, column: string): { sql: string; 
   const scope = callScope(user);
   if (scope === null) return { sql: '1 = 1', params: [] };
   return { sql: `${column} IN (${scope.map(() => '?').join(',')})`, params: scope };
+}
+
+// ---------- Shared leads: what may be shown, and rows on the timeline ----------
+/** SQL: this lead is one the viewer may see, shared or not. No parameters. */
+export function seesLeadSql(viewer: SessionUser, leadExpr: string) {
+  return `EXISTS (SELECT 1 FROM ${viewer.role === 'admin' ? 'leads' : leadView(viewer).from} vl WHERE vl.id = ${leadExpr} AND vl.deleted_at IS NULL)`;
+}
+
+/** A person's name as this viewer may read it on this lead: 'Office' for a colleague on a shared lead. '' when there is nobody. */
+export function nameFor(viewer: SessionUser, leadId: number | null | undefined, userId: number | null | undefined) {
+  if (!userId) return '';
+  return get<{ name: string }>(`SELECT ${personSql(viewer, 'u', leadId ? String(Number(leadId)) : 'NULL')} AS name FROM users u WHERE u.id = ?`, userId)?.name ?? '';
+}
+
+/** A timeline row that is not work on the lead, so no clock is reset. On a shared lead it belongs to `forUser`, else to the actor. */
+export function quietRow(leadId: number, type: string, title: string, body: string, actorId: number | null, forUser?: number | null) {
+  const { id } = run('INSERT INTO activities(lead_id, type, title, body, actor_id) VALUES(?, ?, ?, ?, ?)', leadId, type, title, body, actorId);
+  if (isShared(leadId)) {
+    untagWork('activity', id); // An id can be used again after its row was deleted.
+    if (forUser != null && forUser !== actorId) tagWork('activity', id, forUser, leadId);
+  }
+  return id;
+}
+
+// ---------- Other numbers of a customer ----------
+// One row for each number. On a shared lead several people may each have added it: the first is `created_by`, the others have an
+// owner row, and what each of them typed is kept here, so nobody reads a colleague's label or time.
+// Each of the others also has a number of their own for it (`id`), because an old id would say that it was there before.
+interface NumberClaim { label: string; source: string; at: string; id?: number }
+const CLAIMS = 'lead_phone_claims';
+const claimKey = (phoneId: number, userId: number) => `${phoneId}-${userId}`;
+const claims = () => getSetting<Record<string, NumberClaim>>(CLAIMS, {});
+
+/** The next id for a number, above every row and every claim, so no two ever meet and each reads as just added. */
+const nextPhoneId = () => 1 + Math.max(get<{ n: number }>('SELECT COALESCE(MAX(id), 0) AS n FROM lead_phones')!.n, ...Object.values(claims()).map((c) => c.id ?? 0));
+
+function claimNumber(leadId: number, phoneId: number, userId: number, claim: NumberClaim) {
+  tagWork('lead_phone', phoneId, userId, leadId);
+  setSetting(CLAIMS, { ...claims(), [claimKey(phoneId, userId)]: { ...claim, id: nextPhoneId() } });
+}
+/** The first share of a lead: its owner keeps every number they could read, each with the same id, label and time. */
+export function keepNumbers(leadId: number, userId: number) {
+  const rows = all<{ id: number; label: string; source: string; created_at: string }>('SELECT id, label, source, created_at FROM lead_phones WHERE lead_id = ? AND created_by IS NOT NULL AND created_by != ?', leadId, userId);
+  if (!rows.length) return;
+  for (const r of rows) tagWork('lead_phone', r.id, userId, leadId);
+  setSetting(CLAIMS, { ...claims(), ...Object.fromEntries(rows.map((r) => [claimKey(r.id, userId), { label: r.label, source: r.source, at: r.created_at, id: r.id }])) });
+}
+/** The id this person knows the number by. */
+function shownPhoneId(viewer: SessionUser, phoneId: number, createdBy: number | null): number {
+  const people = workPeople(viewer);
+  if (people === 'all' || createdBy == null) return phoneId;
+  // Someone who added it after a colleague keeps their own id, also when the colleague's row passes to them.
+  const saved = claims();
+  return people.users.map((u) => saved[claimKey(phoneId, u)]?.id).find(Boolean) ?? phoneId;
+}
+function dropClaims(phoneId: number, userId?: number) {
+  untagWork('lead_phone', phoneId, userId);
+  const saved = claims();
+  const kept = Object.entries(saved).filter(([k]) => (userId == null ? !k.startsWith(`${phoneId}-`) : k !== claimKey(phoneId, userId)));
+  if (kept.length !== Object.keys(saved).length) setSetting(CLAIMS, Object.fromEntries(kept));
+}
+
+/** The other numbers of a lead that this person may see, each with their own label, source and time. */
+export function numbersOf(viewer: SessionUser, leadId: number): { id: number; phone: string; label: string; source: string; created_at: string }[] {
+  const rows = all<any>(`SELECT p.id, p.phone, p.label, p.source, p.created_at, p.created_by FROM lead_phones p WHERE p.lead_id = ? AND ${workSql(viewer, 'lead_phones', 'p')} ORDER BY p.id`, leadId);
+  const people = workPeople(viewer);
+  const shown = ({ created_by: _by, ...p }: any) => p;
+  if (people === 'all' || !isShared(leadId)) return rows.map(shown);
+  const saved = claims();
+  return rows.map((p) => {
+    const mine = people.users.map((u) => saved[claimKey(p.id, u)]).find(Boolean);
+    if (p.created_by == null || people.users.includes(p.created_by)) return shown({ ...p, id: shownPhoneId(viewer, p.id, p.created_by) });
+    return shown({ ...p, id: mine?.id ?? p.id, label: mine?.label ?? '', source: mine?.source ?? 'manual', created_at: mine?.at ?? p.created_at });
+  }).sort((a, b) => a.created_at.localeCompare(b.created_at) || a.id - b.id);
+}
+
+/**
+ * Adds another number. `added` is false when this person can already see it on the lead. A number a colleague added to a shared lead
+ * is added again without a word. An admin's number on a shared lead is a fact from the office, so everyone on it gets it.
+ */
+export function addNumber(user: SessionUser, leadId: number, phone: string, label: string, source: 'manual' | 'call_link', alsoFor?: number): { id: number; added: boolean } {
+  const claim = { label, source, at: nowIso() };
+  const old = get<{ id: number }>('SELECT id FROM lead_phones WHERE lead_id = ? AND phone = ?', leadId, phone);
+  const seen = old ? canSeeWork(user, 'lead_phones', old.id) : false;
+  const phoneId = old?.id ?? run('INSERT INTO lead_phones(id, lead_id, phone, label, source, created_by) VALUES(?, ?, ?, ?, ?, ?)', nextPhoneId(), leadId, phone, label, source, user.id).id as number;
+  if (!isShared(leadId)) return { id: phoneId, added: !seen };
+  if (!old) dropClaims(phoneId); // The id may have been used before.
+  const people = user.role === 'admin' ? (old ? [] : membersOf(leadId, 'on_lead').map((m) => m.user_id)) : old && !seen ? [user.id] : [];
+  if (alsoFor != null && memberOf(leadId, alsoFor)) people.push(alsoFor);
+  for (const u of new Set(people)) {
+    if (!get(`SELECT 1 AS x FROM lead_phones p WHERE p.id = ? AND (p.created_by = ? OR EXISTS (SELECT 1 FROM lead_work_owner co WHERE co.kind = 'lead_phone' AND co.ref_id = p.id AND co.user_id = ?))`, phoneId, u, u)) claimNumber(leadId, phoneId, u, claim);
+  }
+  const by = get<{ created_by: number | null }>('SELECT created_by FROM lead_phones WHERE id = ?', phoneId)!.created_by;
+  return { id: shownPhoneId(user, phoneId, by), added: !seen };
+}
+
+/** Takes a number off a lead, or, on a shared lead, off this person's side of it: the row goes when nobody else added it. Returns it, or null. */
+export function removeNumber(user: SessionUser, leadId: number, shownId: number): string | null {
+  // By the id this person was shown. A colleague's id for the same number is unknown to them.
+  const row = all<any>(`SELECT p.* FROM lead_phones p WHERE p.lead_id = ? AND ${workSql(user, 'lead_phones', 'p')}`, leadId)
+    .find((p) => (isShared(leadId) ? shownPhoneId(user, p.id, p.created_by) : p.id) === shownId);
+  if (!row) return null;
+  const phoneId: number = row.id;
+  const going = workPeople(user);
+  if (going !== 'all' && isShared(leadId)) {
+    const holders: number[] = row.created_by == null ? membersOf(leadId, 'on_lead').map((m) => m.user_id)
+      : [row.created_by, ...all<{ user_id: number }>(`SELECT user_id FROM lead_work_owner WHERE kind = 'lead_phone' AND ref_id = ?`, phoneId).map((o) => o.user_id)];
+    const left = [...new Set(holders)].filter((u) => !going.users.includes(u));
+    if (left.length) {
+      for (const u of going.users) dropClaims(phoneId, u);
+      if (row.created_by == null || going.users.includes(row.created_by)) {
+        // The next person who has it becomes the one who added it, with what they typed themselves.
+        const theirs = claims()[claimKey(phoneId, left[0])] ?? { label: row.created_by == null ? row.label : '', source: row.source, at: row.created_at };
+        run('UPDATE lead_phones SET created_by = ?, label = ?, source = ?, created_at = ? WHERE id = ?', left[0], theirs.label, theirs.source, theirs.at, phoneId);
+        if (row.created_by == null) for (const u of left.slice(1)) claimNumber(leadId, phoneId, u, { label: row.label, source: row.source, at: row.created_at });
+      }
+      return row.phone;
+    }
+  }
+  run('DELETE FROM lead_phones WHERE id = ?', phoneId);
+  dropClaims(phoneId);
+  return row.phone;
 }
 
 // ---------- Storing calls ----------
@@ -281,13 +411,14 @@ function callTitle(c: { type: string; answered: number; duration_seconds: number
 function addTimeline(c: any) {
   if (!c.lead_id || c.call_id || c.type === 'unknown') return;
   if (c.answered) {
-    logActivity(c.lead_id, 'phone_call', callTitle(c), 'From the company phone', c.user_id);
-    markResponded(c.lead_id);
+    const row = logActivity(c.lead_id, 'phone_call', callTitle(c), 'From the company phone', c.user_id);
+    markResponded(c.lead_id, c.user_id);
     // The timeline shows when the call happened, not when the phone got round to sending it.
-    run(`UPDATE activities SET created_at = ? WHERE id = (SELECT MAX(id) FROM activities WHERE lead_id = ? AND type = 'phone_call')`, c.started_at, c.lead_id);
+    run('UPDATE activities SET created_at = ? WHERE id = ?', c.started_at, row);
   } else {
     // Inserted directly, so a missed call does not reset the "lead has gone quiet" clock.
-    run(`INSERT INTO activities(lead_id, type, title, body, actor_id, created_at) VALUES(?, 'phone_call', ?, 'From the company phone', ?, ?)`, c.lead_id, callTitle(c), c.user_id, c.started_at);
+    const row = quietRow(c.lead_id, 'phone_call', callTitle(c), 'From the company phone', c.user_id);
+    run('UPDATE activities SET created_at = ? WHERE id = ?', c.started_at, row);
   }
 }
 
@@ -321,24 +452,31 @@ function claimCrmCall(c: any, callId: number): number | null {
 /**
  * When a missed or rejected call is matched to a lead and the admin's policy has
  * `auto_callback_task_on_missed` enabled, creates a callback task (if no open callback
- * task already exists on that lead) and notifies the assigned agent.
+ * task already exists on that lead) and notifies the assigned agent. On a shared lead it is all about the person who was called:
+ * their own later call, their own open task. When they are not working the lead, only the admins hear of it.
  */
 function maybeCreateMissedCallbackTask(c: any) {
   if (!c?.lead_id || (c.type !== 'missed' && c.type !== 'rejected') || c.callback_task_id) return;
   const policy = syncPolicy();
   if (!policy.auto_callback_task_on_missed) return;
+  const shared = isShared(c.lead_id);
   // If an answered call already happened after this missed call, no callback task is needed.
   const returned = get(
-    `SELECT 1 AS x FROM phone_calls WHERE deleted_at IS NULL AND answered = 1 AND lead_id = ? AND started_s > ? LIMIT 1`,
-    c.lead_id, c.started_s,
+    `SELECT 1 AS x FROM phone_calls WHERE deleted_at IS NULL AND answered = 1 AND lead_id = ? AND started_s > ?${shared ? ' AND user_id = ?' : ''} LIMIT 1`,
+    c.lead_id, c.started_s, ...(shared ? [c.user_id] : []),
   );
   if (returned) return;
   const lead = get<{ id: number; name: string; owner_id: number | null }>('SELECT id, name, owner_id FROM leads WHERE id = ? AND deleted_at IS NULL', c.lead_id);
   if (!lead) return;
-  const ownerId = lead.owner_id ?? c.user_id;
+  if (shared && memberOf(lead.id, c.user_id)?.status !== 'active') {
+    const who = get<{ name: string }>('SELECT name FROM users WHERE id = ?', c.user_id)?.name ?? 'someone';
+    tellAdmins(lead.id, 'Missed call needs a person', `${lead.name} (${c.number || 'customer'}) called ${who}, who is not working this lead now.`);
+    return;
+  }
+  const ownerId = shared ? c.user_id as number : lead.owner_id ?? c.user_id;
   const existing = get<{ id: number }>(
-    `SELECT id FROM tasks WHERE lead_id = ? AND completed_at IS NULL AND type IN ('Call', 'Call back') ORDER BY due_at LIMIT 1`,
-    lead.id,
+    `SELECT id FROM tasks WHERE lead_id = ? AND completed_at IS NULL AND type IN ('Call', 'Call back')${shared ? ' AND owner_id = ?' : ''} ORDER BY due_at LIMIT 1`,
+    lead.id, ...(shared ? [ownerId] : []),
   );
   if (existing) {
     run('UPDATE phone_calls SET callback_task_id = ? WHERE id = ?', existing.id, c.id);
@@ -540,19 +678,23 @@ export function resolveCallForRecording(device: DeviceRef, meta: RecordingMeta):
 }
 
 // ---------- Later matches ----------
-/** Matches waiting calls from this number now that a lead has it. Returns how many were attached. */
-export function rematchNumber(number: string, method: 'late' | 'manual' = 'late', by: number | null = null, sinceDays = 0) {
+/**
+ * Matches waiting calls from this number now that a lead has it. Returns how many were attached; with a `viewer`, how many of
+ * those are theirs to see, so the count does not speak of a colleague's calls.
+ */
+export function rematchNumber(number: string, method: 'late' | 'manual' = 'late', by: number | null = null, sinceDays = 0, viewer?: SessionUser) {
   if (!number) return 0;
-  const found = leadsForNumber(number);
-  if (found.status === 'unmatched') return 0;
+  if (leadsForNumber(number).status === 'unmatched') return 0;
   const waiting = all<any>(
     `SELECT * FROM phone_calls WHERE number = ? AND match_status = 'unmatched' AND dismissed_at IS NULL AND deleted_at IS NULL ${sinceDays ? 'AND started_at >= ?' : ''} ORDER BY id`,
     ...[number, ...(sinceDays ? [minutesFromNow(-sinceDays * 1440)] : [])],
   );
   let attached = 0;
   for (const c of waiting) {
+    const found = leadsForNumber(number, c.user_id);
+    if (found.status === 'unmatched') continue;
     const row = applyMatch(c, { ...NO_MATCH, ...found }, found.status === 'matched' ? method : undefined, by);
-    if (row.match_status === 'matched') attached += 1;
+    if (row.match_status === 'matched' && (!viewer || canSeeWork(viewer, 'phone_calls', row.id))) attached += 1;
   }
   return attached;
 }
@@ -580,7 +722,7 @@ export function rematchUnmatched(force = false) {
 // ---------- What a person does in the review queue ----------
 function scopedCall(user: SessionUser, id: number) {
   const c = rowById(id);
-  if (!c || c.deleted_at || !inCallScope(user, c.user_id)) throw new HttpError(404, 'Call not found.');
+  if (!c || c.deleted_at || !inCallScope(user, c.user_id) || !canSeeWork(user, 'phone_calls', c.id)) throw new HttpError(404, 'Call not found.');
   return c;
 }
 
@@ -590,7 +732,7 @@ function moveToLead(c: any, leadId: number, by: number) {
     // AI results were written about the other lead, so they are removed; the recording can be analysed again.
     run('DELETE FROM call_ai WHERE recording_id IN (SELECT id FROM call_recordings WHERE phone_call_id = ?)', c.id);
     run('UPDATE call_recordings SET lead_id = ?, call_id = NULL WHERE phone_call_id = ?', leadId, c.id);
-    run(`INSERT INTO activities(lead_id, type, title, body, actor_id) VALUES(?, 'note', 'A call was moved to another lead', '', ?)`, c.lead_id, by);
+    quietRow(c.lead_id, 'note', 'A call was moved to another lead', '', by, c.user_id);
   }
   run(
     `UPDATE phone_calls SET lead_id = ?, call_id = CASE WHEN lead_id = ? THEN call_id ELSE NULL END, match_status = 'matched', match_method = 'manual', match_candidates = '[]',
@@ -610,7 +752,7 @@ function moveToLead(c: any, leadId: number, by: number) {
  */
 export function linkCall(user: SessionUser, phoneCallId: number, leadId: number, remember: boolean) {
   const c = scopedCall(user, phoneCallId);
-  const lead = visibleLead(user, leadId);
+  const lead = viewLead(user, leadId);
   if (c.match_status === 'matched' && c.lead_id === lead.id) throw new HttpError(409, 'This call is already on that lead.');
   const was = c.match_status === 'matched' ? `lead ${c.lead_id}` : c.match_status;
   let moved = 0;
@@ -620,10 +762,17 @@ export function linkCall(user: SessionUser, phoneCallId: number, leadId: number,
     moved = moveToLead(c, lead.id, user.id);
     const n = normaliseCallNumber(c.number);
     if (remember && n.usable && n.number !== lead.phone) {
-      run(`INSERT INTO lead_phones(lead_id, phone, source, created_by) VALUES(?, ?, 'call_link', ?) ON CONFLICT(lead_id, phone) DO NOTHING`, lead.id, n.number, user.id);
+      addNumber(user, lead.id, n.number, '', 'call_link', c.user_id);
       remembered = true;
+      const shared = isShared(lead.id);
       const others = all<any>(`SELECT * FROM phone_calls WHERE number = ? AND match_status = 'unmatched' AND dismissed_at IS NULL AND deleted_at IS NULL AND id != ?`, n.number, c.id);
-      for (const o of others) { moved += moveToLead(o, lead.id, user.id); also += 1; }
+      for (const o of others) {
+        const mine = !shared || seesPerson(user, o.user_id);
+        // A colleague on this shared lead would see a call turn up by itself, from a number they never added.
+        if (!mine && ['active', 'closed'].includes(memberOf(lead.id, o.user_id)?.status ?? '')) continue;
+        const files = moveToLead(o, lead.id, user.id);
+        if (mine) { moved += files; also += 1; }
+      }
     }
   });
   broadcast('leads');
@@ -634,7 +783,7 @@ export function linkCall(user: SessionUser, phoneCallId: number, leadId: number,
 export function unlinkCall(user: SessionUser, phoneCallId: number) {
   const c = scopedCall(user, phoneCallId);
   if (c.match_status !== 'matched' || !c.lead_id) throw new HttpError(409, 'This call is not linked to a lead.');
-  visibleLead(user, c.lead_id);
+  viewLead(user, c.lead_id);
   tx(() => {
     const filed = all<{ id: number }>('SELECT id FROM call_recordings WHERE phone_call_id = ? AND deleted_at IS NULL', c.id);
     for (const r of filed) unfileRecording(r.id);
@@ -643,7 +792,7 @@ export function unlinkCall(user: SessionUser, phoneCallId: number) {
          recording_status = CASE WHEN ? > 0 THEN 'parked' ELSE recording_status END WHERE id = ?`,
       filed.length, c.id,
     );
-    run(`INSERT INTO activities(lead_id, type, title, body, actor_id) VALUES(?, 'note', 'A call was taken off this lead', '', ?)`, c.lead_id, user.id);
+    quietRow(c.lead_id, 'note', 'A call was taken off this lead', '', user.id, c.user_id);
   });
   broadcast('leads');
   return { detail: `was lead ${c.lead_id}` };
@@ -691,6 +840,7 @@ export function eraseLeadCalls(leadId: number) {
   for (const r of all<{ id: number }>('SELECT id FROM call_recordings WHERE lead_id = ?', leadId)) deleteRecording(r.id);
   run('DELETE FROM call_ai_suggestions WHERE lead_id = ?', leadId);
   run('DELETE FROM call_ai WHERE lead_id = ?', leadId);
+  for (const p of all<{ id: number }>('SELECT id FROM lead_phones WHERE lead_id = ?', leadId)) dropClaims(p.id);
   run('DELETE FROM lead_phones WHERE lead_id = ?', leadId);
   for (const c of all<{ id: number }>('SELECT id FROM phone_calls WHERE lead_id = ?', leadId)) {
     // Two calls can share a second only in theory; the fallback keeps the unique rule satisfied either way.

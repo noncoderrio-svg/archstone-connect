@@ -5,9 +5,10 @@ import { SOURCES, STAGES, TEMPLATE_VARS, isViewOnly } from '../../shared/domain.
 import { HttpError, assertCan, permissionsFor, requirePermission, type SessionUser } from '../auth.ts';
 import { config, whatsappLive } from '../config.ts';
 import { all, get, nowIso, run } from '../db.ts';
-import { audit, broadcast, leadScope, notify, phoneMasked, maskPhone, visibleLead, workableLead } from '../services/core.ts';
+import { audit, broadcast, notify, phoneMasked, maskPhone } from '../services/core.ts';
 import { clauseSql, leadFilters } from '../services/filters.ts';
-import { audiencePreview, creatorLeadIds, queueCampaign, receiveInbound, sendBlockers, sendDocument, sendTemplate, sendText, submitTemplate, templateVars, windowOpen, syncTemplateStatuses } from '../services/whatsapp.ts';
+import { leadView, personSql, viewLead, workLead, workOn, workSql } from '../services/sharedLeads.ts';
+import { NO_CHAT, assertChat, audiencePreview, hasChat, queueCampaign, receiveInbound, sendBlockers, sendDocument, sendTemplate, sendText, submitTemplate, templateVars, windowOpen, syncTemplateStatuses } from '../services/whatsapp.ts';
 
 export const messaging = Router();
 
@@ -26,28 +27,28 @@ export function inboxNumberSql(user: SessionUser, chosen: number | null = null) 
 
 // ---------- Inbox ----------
 messaging.get('/inbox', (req, res) => {
-  const scope = leadScope(req.user);
+  const v = leadView(req.user);
   const q = String(req.query.q ?? '');
   const numberSql = inboxNumberSql(req.user, Number(req.query.number) || null);
   const label = String(req.query.label ?? '');
   const filter = `${q ? 'AND (l.name LIKE ? OR l.phone LIKE ?)' : ''} ${numberSql} ${label ? 'AND l.labels LIKE ?' : ''}`;
-  const lastDirection = `(SELECT direction FROM wa_messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1)`;
+  const lastDirection = `(SELECT direction FROM wa_messages m WHERE m.lead_id = l.id AND ${workSql(req.user, 'wa_messages', 'm')} ORDER BY m.created_at DESC, m.id DESC LIMIT 1)`;
   const unread = req.query.unread === '1' ? 'AND l.unread_count > 0' : req.query.awaiting === '1' ? `AND ${lastDirection} = 'in'` : '';
   const { owner, project, stage, temperature, source } = req.query;
-  const more = leadFilters({ owner, project, stage, temperature, source });
+  const more = leadFilters({ owner, project, stage, temperature, source }, { viewer: req.user });
   const from = String(req.query.message_from ?? '');
   const to = String(req.query.message_to ?? '');
   if (from) { more.where.push('datetime(l.last_message_at) >= datetime(?)'); more.params.push(from); }
   if (to) { more.where.push('datetime(l.last_message_at) <= datetime(?)'); more.params.push(to); }
   const rows = all<any>(
     `SELECT l.id, l.name, l.phone, l.stage, l.temperature, l.sentiment, l.labels, l.unread_count, l.last_message_at, l.last_inbound_at, u.name AS owner_name,
-       (SELECT n.label FROM wa_numbers n WHERE n.id = l.wa_number_id) AS number_label,
-       (SELECT body FROM wa_messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_body,
-       (SELECT direction FROM wa_messages m WHERE m.lead_id = l.id ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_direction
-     FROM leads l LEFT JOIN users u ON u.id = l.owner_id
-     WHERE ${scope.sql} AND l.last_message_at IS NOT NULL ${filter} ${unread}${clauseSql(more)}
+       (SELECT n.label FROM wa_numbers n WHERE n.id = l.wa_number_id AND (n.user_id IS NULL OR ${workOn(req.user, 'l.id', 'n.user_id')})) AS number_label,
+       (SELECT body FROM wa_messages m WHERE m.lead_id = l.id AND ${workSql(req.user, 'wa_messages', 'm')} ORDER BY m.created_at DESC, m.id DESC LIMIT 1) AS last_body,
+       ${lastDirection} AS last_direction
+     FROM ${v.from} l LEFT JOIN users u ON u.id = l.owner_id
+     WHERE ${v.sql} AND l.last_message_at IS NOT NULL ${filter} ${unread}${clauseSql(more)}
      ORDER BY l.last_message_at DESC LIMIT 100`,
-    ...scope.params, ...(q ? [`%${q}%`, `%${q}%`] : []), ...(label ? [`%${JSON.stringify(label)}%`] : []), ...more.params,
+    ...v.params, ...(q ? [`%${q}%`, `%${q}%`] : []), ...(label ? [`%${JSON.stringify(label)}%`] : []), ...more.params,
   );
   const masked = phoneMasked(req.user);
   res.json({
@@ -56,15 +57,19 @@ messaging.get('/inbox', (req, res) => {
 });
 
 messaging.get('/inbox/:leadId', (req, res) => {
-  const lead = visibleLead(req.user, Number(req.params.leadId));
-  const messages = all(
-    `SELECT m.id, m.direction, m.body, m.status, m.error, m.simulated, m.created_at, m.media_url, m.media_type, m.source, t.buttons, u.name AS sender FROM wa_messages m
-     LEFT JOIN users u ON u.id = m.actor_id LEFT JOIN wa_templates t ON t.id = m.template_id WHERE m.lead_id = ? ORDER BY m.created_at DESC, m.id DESC LIMIT 200`,
+  const lead = viewLead(req.user, Number(req.params.leadId));
+  // On a shared lead the chat belongs to the main person. For the others this page opens empty, with neutral words.
+  const chat = hasChat(req.user, lead.id);
+  const messages = !chat ? [] : all(
+    `SELECT m.id, m.direction, m.body, m.status, m.error, m.simulated, m.created_at, m.media_url, m.media_type, m.source, t.buttons, ${personSql(req.user, 'u', 'm.lead_id')} AS sender FROM wa_messages m
+     LEFT JOIN users u ON u.id = m.actor_id LEFT JOIN wa_templates t ON t.id = m.template_id WHERE m.lead_id = ? AND ${workSql(req.user, 'wa_messages', 'm')} ORDER BY m.created_at DESC, m.id DESC LIMIT 200`,
     lead.id,
   ).reverse();
   const project = lead.project_id ? get<any>('SELECT name, brochure_url FROM projects WHERE id = ?', lead.project_id) : null;
   // Reading someone else's chat to monitor it must not hide it from them as unread.
-  if (!isViewOnly(req.user.role) && lead.owner_id === req.user.id && lead.unread_count) {
+  if (!isViewOnly(req.user.role) && lead.owner_id === req.user.id && lead.unread_count
+    // A manager with a part of their own is the owner in their own view, but not of the chat.
+    && get('SELECT 1 AS x FROM leads WHERE id = ? AND owner_id = ?', lead.id, req.user.id)) {
     run('UPDATE leads SET unread_count = 0 WHERE id = ?', lead.id);
     broadcast('inbox');
   }
@@ -84,19 +89,19 @@ messaging.get('/inbox/:leadId', (req, res) => {
     },
     brochure_url: project?.brochure_url ?? '',
     notes: all(
-      `SELECT a.id, a.body, a.created_at, u.name AS sender FROM activities a LEFT JOIN users u ON u.id = a.actor_id
-       WHERE a.lead_id = ? AND a.type = 'note' ORDER BY a.id DESC LIMIT 50`,
+      `SELECT a.id, a.body, a.created_at, ${personSql(req.user, 'u', 'a.lead_id')} AS sender FROM activities a LEFT JOIN users u ON u.id = a.actor_id
+       WHERE a.lead_id = ? AND a.type = 'note' AND ${workSql(req.user, 'activities', 'a')} ORDER BY a.id DESC LIMIT 50`,
       lead.id,
     ),
-    window_open: windowOpen(lead),
-    blockers: sendBlockers(lead),
+    window_open: chat && windowOpen(lead),
+    blockers: chat ? sendBlockers(assertChat(req.user, lead)) : [NO_CHAT],
     messages,
   });
 });
 
 messaging.post('/inbox/:leadId/brochure', async (req, res) => {
   assertCan(req.user, 'whatsapp.send');
-  const lead = workableLead(req.user, Number(req.params.leadId));
+  const lead = assertChat(req.user, workLead(req.user, Number(req.params.leadId)));
   const project = lead.project_id ? get<any>('SELECT name, brochure_url FROM projects WHERE id = ?', lead.project_id) : null;
   if (!project?.brochure_url) throw new HttpError(422, 'Add a brochure link to this project first.');
   res.status(201).json(await sendDocument(lead, project.brochure_url, `${project.name} brochure`, req.user.id));
@@ -104,14 +109,14 @@ messaging.post('/inbox/:leadId/brochure', async (req, res) => {
 
 messaging.post('/inbox/:leadId/text', async (req, res) => {
   assertCan(req.user, 'whatsapp.send');
-  const lead = workableLead(req.user, Number(req.params.leadId));
+  const lead = assertChat(req.user, workLead(req.user, Number(req.params.leadId)));
   const { body } = z.object({ body: z.string().trim().min(1).max(4096) }).parse(req.body);
   res.status(201).json(await sendText(lead, body, req.user.id));
 });
 
 messaging.post('/inbox/:leadId/template', async (req, res) => {
   assertCan(req.user, 'whatsapp.send');
-  const lead = workableLead(req.user, Number(req.params.leadId));
+  const lead = assertChat(req.user, workLead(req.user, Number(req.params.leadId)));
   const { template_id } = z.object({ template_id: z.number().int() }).parse(req.body);
   res.status(201).json(await sendTemplate(lead, template_id, req.user.id));
 });
@@ -119,7 +124,7 @@ messaging.post('/inbox/:leadId/template', async (req, res) => {
 /** Demo only: lets a tester play the customer. Refuses to run when WhatsApp is live. */
 messaging.post('/inbox/:leadId/simulate', requirePermission('settings.manage'), async (req, res) => {
   if (whatsappLive() || !config.demoMode) throw new HttpError(403, 'Simulation is only available in demo mode.');
-  const lead = visibleLead(req.user, Number(req.params.leadId));
+  const lead = viewLead(req.user, Number(req.params.leadId));
   const { body } = z.object({ body: z.string().trim().min(1).max(1000) }).parse(req.body);
   await receiveInbound({ phone: lead.phone, body, simulated: true, numberId: lead.wa_number_id });
   res.json({ ok: true });
@@ -221,7 +226,7 @@ const segmentSchema = z.object({
 
 messaging.post('/campaigns/preview', requirePermission('campaign.create'), (req, res) => {
   const b = z.object({ segment: segmentSchema, template_id: z.number().int().nullish() }).parse(req.body);
-  res.json(audiencePreview(b.segment, b.template_id ?? null, creatorLeadIds(req.user.id)));
+  res.json(audiencePreview(b.segment, b.template_id ?? null, req.user.id));
 });
 
 messaging.get('/campaigns', requirePermission('campaign.create'), (req, res) => {
@@ -238,11 +243,11 @@ messaging.get('/campaigns', requirePermission('campaign.create'), (req, res) => 
         (SELECT COUNT(*) FROM wa_messages m WHERE m.campaign_id = c.id AND m.status = 'read') AS read,
         (SELECT COUNT(*) FROM wa_messages m WHERE m.campaign_id = c.id AND m.status = 'failed') AS failed,
         (SELECT COUNT(DISTINCT r.lead_id) FROM wa_messages r JOIN wa_messages m ON m.lead_id = r.lead_id AND m.campaign_id = c.id
-           WHERE r.direction = 'in' AND r.created_at >= c.sent_at) AS replied,
+           WHERE r.direction = 'in' AND r.created_at >= c.sent_at AND ${workSql(req.user, 'wa_messages', 'r')}) AS replied,
         (SELECT COUNT(DISTINCT v.lead_id) FROM site_visits v JOIN wa_messages m ON m.lead_id = v.lead_id AND m.campaign_id = c.id
-           WHERE v.created_at >= c.sent_at) AS visits,
+           WHERE v.created_at >= c.sent_at AND ${workSql(req.user, 'site_visits', 'v')}) AS visits,
         (SELECT COUNT(DISTINCT b.lead_id) FROM bookings b JOIN wa_messages m ON m.lead_id = b.lead_id AND m.campaign_id = c.id
-           WHERE b.status = 'active' AND b.created_at >= c.sent_at) AS bookings,
+           WHERE b.status = 'active' AND b.created_at >= c.sent_at AND ${workSql(req.user, 'bookings', 'b')}) AS bookings,
         (SELECT MAX(m.simulated) FROM wa_messages m WHERE m.campaign_id = c.id) AS simulated
        FROM wa_campaigns c JOIN wa_templates t ON t.id = c.template_id LEFT JOIN projects p ON p.id = c.project_id
        LEFT JOIN users u ON u.id = c.created_by ${scope} ORDER BY c.id DESC`,

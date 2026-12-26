@@ -3,8 +3,9 @@ import { z } from 'zod';
 import { REDEVELOPMENT_SCHEMES, REDEVELOPMENT_STAGES } from '../../shared/domain.ts';
 import { HttpError, requirePermission } from '../auth.ts';
 import { all, get, nowIso, run, tx } from '../db.ts';
-import { audit, normalizePhone, visibleLead } from '../services/core.ts';
-import { logActivity } from '../services/leads.ts';
+import { audit, normalizePhone } from '../services/core.ts';
+import { partnerSeen, seesCommission, setPartner } from '../services/partnerClaims.ts';
+import { canSeeWork, viewLead } from '../services/sharedLeads.ts';
 
 export const growth = Router();
 
@@ -12,11 +13,10 @@ export const growth = Router();
 // The partner list, contact log and partner leads live in partners.ts.
 
 growth.post('/leads/:id/partner', requirePermission('partner.manage'), (req, res) => {
-  const lead = visibleLead(req.user, Number(req.params.id));
+  const lead = viewLead(req.user, Number(req.params.id));
   const { partner_id } = z.object({ partner_id: z.number().int().nullable() }).parse(req.body);
-  if (lead.partner_id && req.user.role !== 'admin') throw new HttpError(403, 'Only an admin can change an existing partner attribution.');
-  run('UPDATE leads SET partner_id = ? WHERE id = ?', partner_id, lead.id);
-  logActivity(lead.id, 'partner', 'Channel partner updated', '', req.user.id);
+  if (partnerSeen(req.user, lead.id) && req.user.role !== 'admin') throw new HttpError(403, 'Only an admin can change an existing partner attribution.');
+  setPartner(req.user, lead, partner_id);
   audit(req, 'lead.partner', 'lead', lead.id, String(partner_id));
   res.json({ ok: true });
 });
@@ -24,7 +24,8 @@ growth.post('/leads/:id/partner', requirePermission('partner.manage'), (req, res
 growth.post('/commissions/:id/status', requirePermission('booking.manage'), (req, res) => {
   const { status } = z.object({ status: z.enum(['approved', 'paid']) }).parse(req.body);
   const c = get<any>('SELECT * FROM commissions WHERE id = ?', Number(req.params.id));
-  if (!c) throw new HttpError(404, 'Commission not found.');
+  // A commission is as private as the booking it is for.
+  if (!c || !canSeeWork(req.user, 'bookings', c.booking_id) || !seesCommission(req.user, c.id)) throw new HttpError(404, 'Commission not found.');
   if (c.status === 'cancelled' || c.status === 'paid') throw new HttpError(409, `This commission is already ${c.status}.`);
   if (status === 'paid' && (c.status !== 'approved' || req.user.role !== 'admin')) throw new HttpError(403, 'An admin pays commissions after approval.');
   run('UPDATE commissions SET status = ? WHERE id = ?', status, c.id);

@@ -1,8 +1,9 @@
 import { LEAD_ROLES, isManager } from '../../shared/domain.ts';
 import type { SessionUser } from '../auth.ts';
-import { projectIdsOf, roleTargets } from './targets.ts';
+import { projectIdsOf, projectOfSql, roleTargets, visitPersonSql } from './targets.ts';
 import { all, nowIso } from '../db.ts';
 import { teamOf } from './hierarchy.ts';
+import { BOOKING_PERSON_SQL, LEAD_PEOPLE_SQL, keptTaskSql } from './sharedLeads.ts';
 import { istDayStart } from './phoneCalls.ts';
 
 /** A follow-up finished within this many minutes of its time still counts as on time. */
@@ -53,7 +54,8 @@ export function agentPerformance(user: SessionUser, q: Record<string, string>) {
   const from = q.created_from || new Date(istMoment(-29)).toISOString();
   const to = q.created_to || new Date(istMoment(1) - 1).toISOString();
   const project = Number(q.project) || 0;
-  const leadFilter = 'l.deleted_at IS NULL AND (? = 0 OR l.project_id = ?)';
+  /** Leads not deleted, on the chosen project. On a shared lead that is the project of the person counted. */
+  const leadFilter = (person: string) => `l.deleted_at IS NULL AND (? = 0 OR ${project ? projectOfSql(person) : 'l.project_id'} = ?)`;
   const inRange = (column: string) => `datetime(${column}) >= datetime(?) AND datetime(${column}) <= datetime(?)`;
   const byId = <T extends { id: number }>(rows: T[]) => new Map(rows.map((r) => [r.id, r]));
   const onTimeTest = `datetime(t.completed_at) <= datetime(t.due_at, '+${GRACE_MINUTES} minutes')`;
@@ -69,35 +71,35 @@ export function agentPerformance(user: SessionUser, q: Record<string, string>) {
        SUM(${due} AND t.completed_at IS NULL AND datetime(t.due_at) >= datetime(?)) AS pending,
        SUM(CASE WHEN ${due} THEN t.snoozes ELSE 0 END) AS moved,
        AVG(CASE WHEN ${due} AND t.completed_at IS NOT NULL AND NOT ${onTimeTest} THEN (julianday(t.completed_at) - julianday(t.due_at)) * 1440 END) AS avg_delay
-     FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE ${leadFilter} GROUP BY t.owner_id`,
+     FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE ${leadFilter('t.owner_id')} AND (t.completed_at IS NOT NULL OR ${keptTaskSql('t')}) GROUP BY t.owner_id`,
     from, to, from, to, from, to, from, to, from, to, nowIso(), from, to, nowIso(), from, to, from, to, project, project,
   ));
   const calls = byId(all<any>(
     `SELECT a.actor_id AS id, COUNT(*) AS calls, SUM(a.title LIKE '%Connected%') AS connected
-     FROM activities a JOIN leads l ON l.id = a.lead_id WHERE a.type = 'call' AND ${inRange('a.created_at')} AND ${leadFilter} GROUP BY a.actor_id`,
+     FROM activities a JOIN leads l ON l.id = a.lead_id WHERE a.type = 'call' AND ${inRange('a.created_at')} AND ${leadFilter('a.actor_id')} GROUP BY a.actor_id`,
     from, to, project, project,
   ));
   const visits = byId(all<any>(
-    `SELECT v.host_id AS id, COUNT(*) AS visits FROM site_visits v JOIN leads l ON l.id = v.lead_id
-     WHERE v.status IN ('Checked In','Completed') AND ${inRange('v.scheduled_at')} AND ${leadFilter} GROUP BY v.host_id`,
+    `SELECT ${visitPersonSql()} AS id, COUNT(*) AS visits FROM site_visits v JOIN leads l ON l.id = v.lead_id
+     WHERE v.status IN ('Checked In','Completed') AND ${inRange('v.scheduled_at')} AND ${leadFilter(visitPersonSql())} GROUP BY 1`,
     from, to, project, project,
   ));
   const leads = byId(all<any>(
-    `SELECT l.owner_id AS id, SUM(${inRange('l.created_at')}) AS new_leads,
-       AVG(CASE WHEN l.first_response_at IS NOT NULL AND ${inRange('l.created_at')} THEN (julianday(l.first_response_at) - julianday(l.created_at)) * 1440 END) AS response
-     FROM leads l WHERE ${leadFilter} GROUP BY l.owner_id`,
+    `SELECT lp.user_id AS id, SUM(${inRange('lp.given_at')}) AS new_leads,
+       AVG(CASE WHEN lp.first_response_at IS NOT NULL AND ${inRange('lp.given_at')} THEN (julianday(lp.first_response_at) - julianday(lp.given_at)) * 1440 END) AS response
+     FROM ${LEAD_PEOPLE_SQL} lp WHERE (? = 0 OR lp.project_id = ?) GROUP BY lp.user_id`,
     from, to, from, to, project, project,
   ));
   // Bookings made in the period on the person's leads. (A lead's updated_at moves with every call or note,
   // so "stage Booked and updated in the period" counted old bookings again.)
   const booked = byId(all<any>(
-    `SELECT l.owner_id AS id, COUNT(*) AS booked FROM bookings b JOIN leads l ON l.id = b.lead_id
-     WHERE b.status = 'active' AND ${inRange('b.created_at')} AND ${leadFilter} GROUP BY l.owner_id`,
+    `SELECT ${BOOKING_PERSON_SQL} AS id, COUNT(*) AS booked FROM bookings b JOIN leads l ON l.id = b.lead_id
+     WHERE b.status = 'active' AND ${inRange('b.created_at')} AND ${leadFilter(BOOKING_PERSON_SQL)} GROUP BY 1`,
     from, to, project, project,
   ));
   const messages = byId(all<any>(
     `SELECT m.actor_id AS id, COUNT(*) AS messages FROM wa_messages m JOIN leads l ON l.id = m.lead_id
-     WHERE m.direction = 'out' AND ${inRange('m.created_at')} AND ${leadFilter} GROUP BY m.actor_id`,
+     WHERE m.direction = 'out' AND ${inRange('m.created_at')} AND ${leadFilter('m.actor_id')} GROUP BY m.actor_id`,
     from, to, project, project,
   ));
 

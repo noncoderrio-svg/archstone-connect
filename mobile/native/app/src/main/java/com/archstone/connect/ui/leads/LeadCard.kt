@@ -56,6 +56,7 @@ import com.archstone.connect.ui.design.Pill
 import com.archstone.connect.ui.design.TemperatureChip
 import com.archstone.connect.ui.design.nowInstant
 import com.archstone.connect.ui.design.tone
+import com.archstone.connect.ui.lead.SharedRules
 import com.archstone.connect.ui.theme.Crm
 import java.time.Instant
 
@@ -195,10 +196,18 @@ private fun LastSaid(lead: LeadSummary) {
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun QuietTags(lead: LeadSummary, labelColors: Map<String, String>) {
-    val flags = Domain.flagTags(lead.flags)
-    if (lead.labels.isEmpty() && flags.isEmpty()) return
+    // Only an admin's list carries this (SharedRules.listFor).
+    val shared = SharedRules.sharedChip(lead)
+    // On a shared lead several callers are the plan, so the admin does not get the red warning about them as well.
+    val flags = Domain.flagTags(lead.flags).filter { shared == null || it.kind != "team" }
+    if (lead.labels.isEmpty() && flags.isEmpty() && shared == null) return
     val c = Crm.colors
     FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        if (shared != null) Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Icons.Outlined.Groups, null, Modifier.size(14.dp), tint = c.brandInk)
+            Spacer(Modifier.width(4.dp))
+            Text(shared, style = CrmText.caption, color = c.brandInk, maxLines = 1)
+        }
         lead.labels.forEach { label ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.size(6.dp).clip(CircleShape).background(tone(Domain.labelTone(labelColors[label])).dot))

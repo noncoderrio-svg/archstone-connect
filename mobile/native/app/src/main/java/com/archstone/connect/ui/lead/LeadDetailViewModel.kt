@@ -80,6 +80,12 @@ class LeadDetailViewModel(internal val graph: AppGraph, val session: Session, va
     @Volatile private var calling = false
     private var beatJob: Job? = null
 
+    /** The people on a shared lead (admins, and managers for their own people). Empty for everyone else. */
+    val people = PeopleController(graph, viewModelScope, session, leadId, say = { _messages.tryEmit(it) }, onChanged = { load(quiet = true) })
+
+    /** Whose part the next site visit is for, chosen by an admin on a shared lead just before the visit sheet opens. */
+    var visitFor: PersonCard? = null
+
     val calls = CallController(
         graph, viewModelScope,
         onCalling = { _, on -> calling = on; syncHeartbeat() },
@@ -106,6 +112,7 @@ class LeadDetailViewModel(internal val graph: AppGraph, val session: Session, va
                 .onSuccess { (d, x) ->
                     _ui.update { it.copy(loading = false, detail = d, extras = x, error = null, live = d.live) }
                     loadSideCards()
+                    people.refresh(x)
                 }
                 .onFailure { e ->
                     if ((e as? ApiError)?.signedOut == true) graph.auth.signedOutByServer()
@@ -184,8 +191,10 @@ class LeadDetailViewModel(internal val graph: AppGraph, val session: Session, va
         calls.openResult(l.id, l.name, dialer = false)
     }
 
-    fun setLabels(labels: List<String>, after: () -> Unit) =
-        act("Labels saved.", { graph.client.api.setLabels(leadId, LabelsBody(labels.map { it.trim().take(30) }.filter { it.isNotEmpty() }.distinct().take(12))) }, after)
+    // [person]: whose part of a shared lead this is for. Only an admin on a shared lead is asked; null everywhere else.
+
+    fun setLabels(labels: List<String>, person: Long? = null, after: () -> Unit) =
+        act("Labels saved.", { graph.client.api.setLabels(leadId, LabelsBody(labels.map { it.trim().take(30) }.filter { it.isNotEmpty() }.distinct().take(12), person)) }, after)
 
     /** SMS / email opened from the lead page: the server logs it on the timeline (web smsLink / emailLink onClick). */
     fun touched(channel: String) {
@@ -203,17 +212,17 @@ class LeadDetailViewModel(internal val graph: AppGraph, val session: Session, va
         }
     }
 
-    fun addNote(text: String, after: () -> Unit) =
-        act("Note added.", { graph.client.api.addNote(leadId, NoteBody(text.trim().take(2000))) }, after)
+    fun addNote(text: String, person: Long? = null, after: () -> Unit) =
+        act("Note added.", { graph.client.api.addNote(leadId, NoteBody(text.trim().take(2000), person)) }, after)
 
-    fun setStage(stage: String, lostReason: String?, after: () -> Unit) =
-        act("Stage changed to $stage.", { graph.client.api.setStage(leadId, StageBody(stage, lostReason)) }, after)
+    fun setStage(stage: String, lostReason: String?, person: Long? = null, after: () -> Unit) =
+        act("Stage changed to $stage.", { graph.client.api.setStage(leadId, StageBody(stage, lostReason, person)) }, after)
 
-    fun setTemperature(t: String?, after: () -> Unit) =
-        act(if (t == null) "Temperature cleared." else "Marked $t.", { graph.client.api.setTemperature(leadId, TemperatureBody(t)) }, after)
+    fun setTemperature(t: String?, person: Long? = null, after: () -> Unit) =
+        act(if (t == null) "Temperature cleared." else "Marked $t.", { graph.client.api.setTemperature(leadId, TemperatureBody(t, person)) }, after)
 
-    fun addTask(type: String, at: Instant, notes: String, after: () -> Unit) =
-        act("Follow-up added.", { graph.client.api.addTask(leadId, TaskBody(type, CrmTime.toDb(at), notes.trim().take(500).ifEmpty { null })) }) {
+    fun addTask(type: String, at: Instant, notes: String, person: Long? = null, after: () -> Unit) =
+        act("Follow-up added.", { graph.client.api.addTask(leadId, TaskBody(type, CrmTime.toDb(at), notes.trim().take(500).ifEmpty { null }, person)) }) {
             graph.live.emit("tasks") // follow-up alarms on this phone are re-synced (alerts/FollowUpSync)
             after()
         }
@@ -222,9 +231,14 @@ class LeadDetailViewModel(internal val graph: AppGraph, val session: Session, va
 
     // ---- The rest of the web lead page ----
 
-    /** Edit requirement (web EditModal): PATCH /leads/:id with every field; "Lead updated" only once the server says so. */
-    fun saveEdit(f: LeadRules.EditForm, after: () -> Unit) =
-        act("Lead updated.", { leadApi.patchLead(leadId, LeadRules.editBody(f)) }, after)
+    /**
+     * Edit requirement (web EditModal): PATCH /leads/:id with every field; "Lead updated" only once the server says so.
+     * [opened]: an admin on a shared lead sends only what changed since the form opened. Null = one owner.
+     */
+    fun saveEdit(f: LeadRules.EditForm, opened: LeadRules.EditForm? = null, after: () -> Unit) {
+        val body = if (opened == null) LeadRules.editBody(f) else LeadRules.sharedEditBody(f, opened)
+        if (body.isEmpty()) after() else act("Lead updated.", { leadApi.patchLead(leadId, body) }, after)
+    }
 
     fun toggleDoNotContact() {
         val on = _ui.value.detail?.lead?.doNotContact ?: return
@@ -283,11 +297,11 @@ class LeadDetailViewModel(internal val graph: AppGraph, val session: Session, va
     fun clearAssignReason() = _ui.update { it.copy(assignReason = null) }
 
     /** Book unit (web BookingModal): "Flat booked" for an admin, "Booking sent for approval" for anyone else. */
-    fun book(unitId: Long, amount: Double, discount: Double, note: String, after: () -> Unit) {
+    fun book(unitId: Long, amount: Double, discount: Double, note: String, person: Long? = null, after: () -> Unit) {
         if (_ui.value.busy) return
         _ui.update { it.copy(busy = true) }
         viewModelScope.launch {
-            call { leadApi.book(unitId, BookBody(leadId, amount, discount, note.trim().take(500))) }
+            call { leadApi.book(unitId, BookBody(leadId, amount, discount, note.trim().take(500), person)) }
                 .onSuccess { r ->
                     _messages.tryEmit(if (r.status == "booked") "Flat booked." else "Booking sent for approval.")
                     if (r.status == "booked") _wins.tryEmit(_ui.value.detail?.lead?.name.orEmpty())

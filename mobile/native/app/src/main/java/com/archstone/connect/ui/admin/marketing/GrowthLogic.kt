@@ -235,18 +235,33 @@ object Growth {
     // ---------- Lead routing ----------
     val MODES = listOf("round_robin" to "Take turns", "workload" to "Fewest open leads first")
 
+    /** Shared leads: every new lead goes to several people. The server shows and takes these from an admin only. */
+    val SHARE_MODES = listOf("selected" to "Everyone chosen gets the lead", "on_duty" to "All callers on duty get the lead")
+
+    /** The choices of "How to share": the new ones for an admin while sharing is on, or when the mapping already has one. */
+    fun modes(current: String, sharing: Boolean) = if (sharing || SHARE_MODES.any { it.first == current }) MODES + SHARE_MODES else MODES
+
+    /** One person on a mapping that sends the lead to everyone chosen: their own project, and who is the main person. */
+    data class RulePerson(val projectId: Long? = null, val main: Boolean = false)
+
     data class RuleDraft(
         val id: Long? = null, val name: String = "", val enabled: Boolean = true, val priority: String = "100",
         val source: String = "", val campaign: String = "", val adset: String = "", val ad: String = "", val form: String = "",
         val projectId: String = "", val userIds: Set<Long> = emptySet(), val mode: String = "round_robin",
+        val people: Map<Long, RulePerson> = emptyMap(),
     ) {
-        val canSave get() = name.trim().length >= 3 && userIds.isNotEmpty()
+        val canSave get() = name.trim().length >= 3 && (userIds.isNotEmpty() || mode == "on_duty")
+
+        /** At most one main person: choosing another takes the mark off the first. */
+        fun withMain(id: Long, on: Boolean) = copy(people = people.mapValues { it.value.copy(main = false) } + (id to (people[id] ?: RulePerson()).copy(main = on)))
+        fun withProject(id: Long, project: Long?) = copy(people = people + (id to (people[id] ?: RulePerson()).copy(projectId = project)))
     }
 
     fun ruleDraft(r: JsonElement): RuleDraft = RuleDraft(
         id = r.num("id")?.toLong(), name = r.str("name"), enabled = r.flag("enabled"), priority = (r.num("priority")?.toLong() ?: 100L).toString(),
         source = r.str("match_source"), campaign = r.str("match_campaign"), adset = r.str("match_adset"), ad = r.str("match_ad"), form = r.str("match_form"),
         projectId = r.num("project_id")?.toLong()?.toString() ?: "", userIds = ruleUserIds(r), mode = r.str("mode").ifBlank { "round_robin" },
+        people = r.list("people_projects").mapNotNull { p -> p.num("user_id")?.toLong()?.let { it to RulePerson(p.num("project_id")?.toLong(), p.flag("is_main")) } }.toMap(),
     )
 
     /** The server keeps user_ids as a JSON text; newer answers may send an array. */
@@ -264,7 +279,11 @@ object Growth {
         "name" to d.name.trim(), "enabled" to enabled, "priority" to (d.priority.toIntOrNull() ?: 100),
         "match_source" to d.source, "match_campaign" to d.campaign.trim(), "match_adset" to d.adset.trim(), "match_ad" to d.ad.trim(),
         "match_form" to d.form.trim(), "project_id" to d.projectId.toLongOrNull(), "user_ids" to d.userIds.sorted(), "mode" to d.mode,
-    )
+    ).let { body ->
+        // Left out for the old modes, so they send what they always did. Kept for this one, or saving would wipe each person's project.
+        if (d.mode != "selected") body
+        else JsonObject(body + jsonOf("people_projects" to d.people.filterKeys { it in d.userIds }.map { (id, p) -> mapOf("user_id" to id, "project_id" to p.projectId, "is_main" to p.main) }))
+    }
 
     fun ruleMatchLine(r: JsonElement): String = listOfNotNull(
         r.str("match_source").ifBlank { null },
@@ -275,7 +294,9 @@ object Growth {
     ).joinToString(" · ").ifBlank { "Every lead" }
 
     fun rulePeopleLine(r: JsonElement): String =
-        (if (r.str("mode") == "workload") "Fewest open leads" else "Takes turns") + ": " + r.strings("people").joinToString(", ").ifBlank { "nobody" }
+        if (r.str("mode") == "on_duty") "All callers on duty get the lead"
+        else if (r.str("mode") == "selected") "Shared with: " + r.strings("people").joinToString(", ").ifBlank { "nobody" }
+        else (if (r.str("mode") == "workload") "Fewest open leads" else "Takes turns") + ": " + r.strings("people").joinToString(", ").ifBlank { "nobody" }
 
     data class CampaignFilter(val q: String = "", val mapped: String = "", val source: String = "") {
         val active get() = listOf(q, mapped, source).count { it.isNotBlank() }

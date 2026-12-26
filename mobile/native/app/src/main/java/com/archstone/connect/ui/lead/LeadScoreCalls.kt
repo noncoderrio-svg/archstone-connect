@@ -128,7 +128,11 @@ object LeadCallsRules {
  * the score again" (temperature null) and the score history.
  */
 @Composable
-fun ScoreCard(graph: AppGraph, leadId: Long, canEdit: Boolean) {
+fun ScoreCard(
+    graph: AppGraph, leadId: Long, canEdit: Boolean,
+    /** An admin on a shared lead sees the summary of several people here. Heat is set on one person's part instead. */
+    summary: Boolean = false,
+) {
     val api = remember(graph) { CallsAdminApi(graph.client) }
     var data by remember(leadId) { mutableStateOf<JsonObject?>(null) }
     var error by remember(leadId) { mutableStateOf<String?>(null) }
@@ -187,8 +191,8 @@ fun ScoreCard(graph: AppGraph, leadId: Long, canEdit: Boolean) {
                             style = CrmText.hint, color = Crm.colors.muted)
                     } else Text("Temperature follows the score.", style = CrmText.hint, color = Crm.colors.muted)
                     FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (canDecide) CrmButton("Set temperature", { setting = true }, size = ButtonSize.Sm, icon = CrmIcons.Flame)
-                        if (canDecide && setBy != null) CrmButton("Follow the score again", { run("Temperature follows the score again") { api.post("leads/$leadId/temperature", jsonOf("temperature" to null)) } }, size = ButtonSize.Sm, loading = busy)
+                        if (canDecide && !summary) CrmButton("Set temperature", { setting = true }, size = ButtonSize.Sm, icon = CrmIcons.Flame)
+                        if (canDecide && !summary && setBy != null) CrmButton("Follow the score again", { run("Temperature follows the score again") { api.post("leads/$leadId/temperature", jsonOf("temperature" to null)) } }, size = ButtonSize.Sm, loading = busy)
                         if (d.objs("events").isNotEmpty()) CrmButton("Score history", { history = true }, variant = ButtonVariant.Ghost, size = ButtonSize.Sm)
                     }
                 }
@@ -356,10 +360,15 @@ private fun CallRow(c: JsonObject, onOpen: () -> Unit) {
 
 /** One call on the lead (web CallDetail): facts, recording, flag, notes and tags, delete. Playback and the AI panel use the player. */
 @Composable
-private fun LeadCallSheet(graph: AppGraph, api: CallsAdminApi, session: Session, c: JsonObject, can: JsonObject?, onClose: () -> Unit, onChanged: () -> Unit, onOpenLead: (Long) -> Unit) {
+internal fun LeadCallSheet(
+    graph: AppGraph, api: CallsAdminApi, session: Session, c: JsonObject, can: JsonObject?, onClose: () -> Unit, onChanged: () -> Unit, onOpenLead: (Long) -> Unit,
+    /** Opened with Play on the row: the player starts at once and closing it closes everything. */
+    playFirst: Boolean = false,
+) {
     val rec = c.obj("recording")
+    val canPlay = SharedRules.canPlay(rec, can)
     val (recWords, upload) = LeadCallsRules.RECORDING[c.str("recording_status")] ?: LeadCallsRules.RECORDING.getValue("none")
-    var playing by remember { mutableStateOf(false) }
+    var playing by remember { mutableStateOf(playFirst && canPlay) }
     var flagging by remember { mutableStateOf(false) }
     var reason by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -388,7 +397,7 @@ private fun LeadCallSheet(graph: AppGraph, api: CallsAdminApi, session: Session,
             Hairline()
             Text("Recording", style = CrmText.cardTitle, color = Crm.colors.ink)
             when {
-                rec != null && can.bool("listen") -> CrmButton("Play recording, AI summary and transcript", { playing = true }, Modifier.fillMaxWidth(), variant = ButtonVariant.Primary, icon = CrmIcons.Play)
+                canPlay -> CrmButton("Play recording, AI summary and transcript", { playing = true }, Modifier.fillMaxWidth(), variant = ButtonVariant.Primary, icon = CrmIcons.Play)
                 rec != null -> Text("This call has a recording. Ask an admin for permission to listen to recordings.", style = CrmText.hint, color = Crm.colors.muted)
                 c.str("recording_status") == "pending" -> Text("Waiting for upload. The phone has a recording of this call and sends it by itself when it is online and allowed to upload.", style = CrmText.hint, color = Crm.colors.muted)
                 c.str("recording_status") == "deleted" -> Text("The recording was deleted from the CRM, by a person or by the \"keep recordings for\" rule in Settings.", style = CrmText.hint, color = Crm.colors.muted)
@@ -400,7 +409,7 @@ private fun LeadCallSheet(graph: AppGraph, api: CallsAdminApi, session: Session,
                 if (rec.bool("flagged")) Row(verticalAlignment = Alignment.CenterVertically) {
                     Text("Flagged for review${rec.str("flag_reason").takeIf { it.isNotBlank() }?.let { ": $it" }.orEmpty()}", style = CrmText.body, color = Crm.colors.dangerInk, modifier = Modifier.weight(1f))
                     if (can.bool("manage")) CrmButton("Remove flag", { run("Flag removed") { api.delete("call-recordings/${rec.long("id")}/flag") } }, size = ButtonSize.Sm, loading = busy)
-                } else if (can.bool("listen") && can.bool("edit")) {
+                } else if (canPlay && can.bool("edit")) {
                     if (flagging) {
                         CrmTextField(reason, { reason = it.take(300) }, label = "Why should a manager check this recording?", singleLine = false, minLines = 2,
                             placeholder = "For example: the customer complained about a promise made earlier")
@@ -438,7 +447,7 @@ private fun LeadCallSheet(graph: AppGraph, api: CallsAdminApi, session: Session,
             ai = c.obj("ai")?.let { Ai(it.str("status"), it.str("summary").ifBlank { null }, it.str("qualification").ifBlank { null }) },
         ).copy(lead = Who(-1, "This lead"))
         RecordingPlayerSheet(
-            row, url, graph.cookieHeader(url), can.bool("manage"), busy, onDismiss = { playing = false }, onLead = { _ -> playing = false },
+            row, url, graph.cookieHeader(url), can.bool("manage"), busy, onDismiss = { if (playFirst) onClose() else playing = false }, onLead = { _ -> playing = false },
             onFlag = { why -> run("Recording flagged. Managers have been told.") { api.post("call-recordings/${rec.long("id")}/flag", jsonOf("reason" to why)) } },
             onUnflag = { run("Flag removed") { api.delete("call-recordings/${rec.long("id")}/flag") } },
             whenText = Fmt.dateTime(c.str("started_at")), graph = graph, session = session, onChanged = onChanged, showOpenLead = false,

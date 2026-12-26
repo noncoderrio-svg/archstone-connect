@@ -1,6 +1,7 @@
 import { Tag } from 'lucide-react';
 import { useState } from 'react';
 import { api, useApi } from '../lib/api.ts';
+import { whoBody, type Who } from './shared/types.ts';
 import { Button, Modal, cx, useAction } from './ui.tsx';
 
 export const LABEL_COLORS: Record<string, string> = {
@@ -23,33 +24,41 @@ export function useLabels() {
   return (data?.labels ?? []) as { name: string; color: string }[];
 }
 
-/** Lets staff tag a lead or chat with one tap. */
-export function LabelButton({ leadId, labels, onChange }: { leadId: number; labels: string[]; onChange: () => void }) {
+/** Picks the labels of a lead. `who` is only given when the labels belong to one person's part of it. */
+export function LabelModal({ title = 'Labels', leadId, labels, who, onClose, onSaved }: { title?: string; leadId: number; labels: string[]; who?: Who; onClose: () => void; onSaved: () => void }) {
   const catalog = useLabels();
-  const [open, setOpen] = useState(false);
   const [picked, setPicked] = useState<string[]>(labels);
   const { busy, run } = useAction();
   const save = async () => {
-    if (await run(() => api.post(`/leads/${leadId}/labels`, { labels: picked }), 'Labels saved')) { setOpen(false); onChange(); }
+    if (await run(() => api.post(`/leads/${leadId}/labels`, { labels: picked, ...whoBody(who) }), 'Labels saved')) onSaved();
   };
   return (
+    <Modal title={title} onClose={onClose}>
+      <div className="flex flex-wrap gap-2">
+        {catalog.map((l) => {
+          const on = picked.includes(l.name);
+          return (
+            <button key={l.name} aria-pressed={on} onClick={() => setPicked(on ? picked.filter((x) => x !== l.name) : [...picked, l.name])}
+              className={cx('rounded-full border-2 px-2.5 py-1 text-[13px] font-medium', LABEL_COLORS[l.color], on ? 'border-brand' : 'border-transparent opacity-70')}>
+              {on ? '✓ ' : ''}{l.name}
+            </button>
+          );
+        })}
+      </div>
+      <div className="mt-4 flex justify-end gap-2"><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} onClick={save}>Save</Button></div>
+    </Modal>
+  );
+}
+
+/** Lets staff tag a lead or chat with one tap. `ask` first finds out whose labels they are; null means the person changed their mind. */
+export function LabelButton({ leadId, labels, onChange, ask }: { leadId: number; labels: string[]; onChange: () => void; ask?: () => Promise<Who | null> }) {
+  const [open, setOpen] = useState<Who | null>(null);
+  return (
     <>
-      <Button size="sm" onClick={() => { setPicked(labels); setOpen(true); }}><Tag size={14} />Label</Button>
+      <Button size="sm" onClick={async () => setOpen(ask ? await ask() : {})}><Tag size={14} />Label</Button>
       {open && (
-        <Modal title="Labels" onClose={() => setOpen(false)}>
-          <div className="flex flex-wrap gap-2">
-            {catalog.map((l) => {
-              const on = picked.includes(l.name);
-              return (
-                <button key={l.name} aria-pressed={on} onClick={() => setPicked(on ? picked.filter((x) => x !== l.name) : [...picked, l.name])}
-                  className={cx('rounded-full border-2 px-2.5 py-1 text-[13px] font-medium', LABEL_COLORS[l.color], on ? 'border-brand' : 'border-transparent opacity-70')}>
-                  {on ? '✓ ' : ''}{l.name}
-                </button>
-              );
-            })}
-          </div>
-          <div className="mt-4 flex justify-end gap-2"><Button onClick={() => setOpen(false)}>Cancel</Button><Button variant="primary" busy={busy} onClick={save}>Save</Button></div>
-        </Modal>
+        <LabelModal title={open.part ? `Labels for ${open.part.name}` : undefined} leadId={leadId} labels={open.part?.labels ?? labels} who={open}
+          onClose={() => setOpen(null)} onSaved={() => { setOpen(null); onChange(); }} />
       )}
     </>
   );

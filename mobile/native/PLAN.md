@@ -57,3 +57,11 @@ Single-activity Compose app, Navigation Compose, ViewModel + StateFlow, Kotlin c
 - Design pass "calm cockpit" on web and app: one main action per screen, large figures, colour only for meaning. No server change.
 - New: `ui/home/NextUp.kt` (next best action), `ui/design/MotionKit.kt` (shared motion), web `components/FigureStrip.tsx`.
 - Tests: screens can rarely time out because the test rule resumes loads on a worker thread; see `UiWait.kt`.
+
+## 3.2 (26 Dec 2026)
+
+- versionName 3.2, versionCode 12. Shared leads (`docs/SHARED-LEADS-SPEC.md`): one customer, several callers, one admin view.
+- Admin: People tab on a shared lead (cards, one timeline with names, person filter, recordings), share one or many leads, Stop everyone, "Whose part?" before a change, sharing rules in Lead routing, the switch in Settings, Features.
+- Manager: the same tab, read only, with their own people only.
+- Caller: nothing new. The app never asks for the shared-lead routes and drops those fields if it ever got them.
+- Code: `ui/lead/SharedLeadData.kt` (routes, shapes, rules), `PeopleController.kt`, `PeopleSection.kt`. Tests: `lead/Shared*Test.kt`, `ui/leads/SharedLeadsListTest.kt`.

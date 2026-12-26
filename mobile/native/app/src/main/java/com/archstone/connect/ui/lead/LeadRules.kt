@@ -156,19 +156,30 @@ object LeadRules {
 
     fun labelsOf(text: String) = text.split(',').map { it.trim() }.filter { it.isNotEmpty() }
 
-    /** Web EditModal body: every field, the profile, project/budget as numbers or null, labels split on commas. */
-    fun editBody(f: EditForm): JsonObject = buildJsonObject {
+    /**
+     * Web EditModal body: every field, the profile, project/budget as numbers or null, labels split on commas.
+     * [customerOnly]: an admin on a shared lead corrects only what is the same for everyone. The project, tags, notes and
+     * buyer details belong to one person each, so they are left out and nobody's own work is written over.
+     */
+    fun editBody(f: EditForm, customerOnly: Boolean = false): JsonObject = buildJsonObject {
         put("name", f.name.trim())
         put("email", f.email.trim())
-        if (f.projectId == null) put("project_id", JsonNull) else put("project_id", f.projectId)
+        if (!customerOnly) { if (f.projectId == null) put("project_id", JsonNull) else put("project_id", f.projectId) }
         put("configuration", f.configuration.trim())
         val b = f.budget.trim().toDoubleOrNull()
         if (b == null) put("budget_lakhs", JsonNull) else put("budget_lakhs", b)
         put("preferred_location", f.location.trim())
         put("timeline", f.timeline)
+        if (customerOnly) return@buildJsonObject
         put("notes", f.notes)
         put("labels", kotlinx.serialization.json.JsonArray(labelsOf(f.labels).map { JsonPrimitive(it) }))
         put("profile", JsonObject(f.profile.filterKeys { k -> BUYER_FIELDS.any { it.key == k } }.mapValues { JsonPrimitive(it.value.trim()) }))
+    }
+
+    /** An admin's edit of a shared lead: only the fields that are not as they were when the form [opened], so what each person noted stays. */
+    fun sharedEditBody(f: EditForm, opened: EditForm): JsonObject {
+        val before = editBody(opened, customerOnly = true)
+        return JsonObject(editBody(f, customerOnly = true).filter { (key, value) -> value != before[key] })
     }
 
     // ---------- KYC (shared/domain.ts panValid, aadhaarValid) ----------

@@ -1,12 +1,12 @@
 import { LEAD_ROLES, isViewOnly } from '../../shared/domain.ts';
-import { currentMonth, monthStart, projectIdsOf, roleTargets, targetFor } from './targets.ts';
+import { bookingCredit, currentMonth, monthStart, ownVisitSql, projectIdsOf, roleTargets, targetFor, visitPersonSql } from './targets.ts';
 import { existsSync } from 'node:fs';
 import ExcelJS from 'exceljs';
 import PDFDocument from 'pdfkit';
 import type { SessionUser } from '../auth.ts';
 import { all, get } from '../db.ts';
-import { leadScope } from './core.ts';
 import { clauseSql, leadFilters } from './filters.ts';
+import { anyShared, leadView, sharedSql, workOn, workSql } from './sharedLeads.ts';
 
 const FUNNEL = ['Not Contacted', 'Contacted', 'Qualified', 'Site Visit Scheduled', 'Site Visit Done', 'Working Deal', 'Booked'];
 
@@ -20,9 +20,9 @@ const istDateOf = (stored: string) => {
 
 /** One report for every use: the screen, exports, schedules and AI answers. Always limited to what this user may see. */
 export function buildReport(user: SessionUser, days: number, q: Record<string, unknown> = {}) {
-  const base = leadScope(user);
+  const base = leadView(user);
   // Real enquiries, like the Leads page these numbers open. Calling-list numbers are on the Campaign leads page.
-  const filter = leadFilters({ project: q.project, owner: q.owner, source: q.source, created_to: q.created_to, kind: 'enquiries' });
+  const filter = leadFilters({ project: q.project, owner: q.owner, source: q.source, created_to: q.created_to, kind: 'enquiries' }, { viewer: user });
   const scope = { sql: base.sql + clauseSql(filter), params: [...base.params, ...filter.params] };
   const since = typeof q.created_from === 'string' && q.created_from ? q.created_from.slice(0, 19).replace('T', ' ') : sinceDays(days);
   // The end of the chosen range as a stored time, or null for "up to now".
@@ -35,7 +35,7 @@ export function buildReport(user: SessionUser, days: number, q: Record<string, u
   const projectId = Number(q.project) || 0;
   const ownerId = Number(q.owner) || 0;
   const count = (extra: string, ...p: (string | number)[]) =>
-    get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE ${scope.sql} AND ${extra}`, ...scope.params, ...p)!.n;
+    get<{ n: number }>(`SELECT COUNT(*) n FROM ${base.from} l WHERE ${scope.sql} AND ${extra}`, ...scope.params, ...p)!.n;
 
   const canSeeSpend = user.role === 'admin';
   const spend = all<any>(
@@ -46,9 +46,9 @@ export function buildReport(user: SessionUser, days: number, q: Record<string, u
     `SELECT l.source,
        COUNT(*) AS leads,
        SUM(l.stage NOT IN ('Not Contacted','Contacted','Unqualified','Did Not Respond')) AS qualified,
-       SUM(EXISTS (SELECT 1 FROM site_visits v WHERE v.lead_id = l.id AND v.status IN ('Checked In','Completed'))) AS visits,
+       SUM(EXISTS (SELECT 1 FROM site_visits v WHERE v.lead_id = l.id AND v.status IN ('Checked In','Completed') AND ${workSql(user, 'site_visits', 'v')})) AS visits,
        SUM(l.stage = 'Booked') AS booked
-     FROM leads l WHERE ${scope.sql} AND l.created_at >= ? GROUP BY l.source ORDER BY leads DESC`,
+     FROM ${base.from} l WHERE ${scope.sql} AND l.created_at >= ? GROUP BY l.source ORDER BY leads DESC`,
     ...scope.params, since,
   ).map((s) => {
     const amount = canSeeSpend ? (spend.find((x) => x.source === s.source)?.amount ?? 0) : null;
@@ -60,20 +60,35 @@ export function buildReport(user: SessionUser, days: number, q: Record<string, u
        SUM(l.stage = 'Booked') AS booked,
        SUM(l.temperature = 'Hot') AS hot,
        COALESCE((SELECT SUM(b.amount_lakhs) FROM bookings b JOIN units u ON u.id = b.unit_id
-                 WHERE u.project_id = p.id AND b.status = 'active' AND b.created_at >= ? AND ${before('b.created_at')}), 0) AS revenue_lakhs
-     FROM leads l JOIN projects p ON p.id = l.project_id WHERE ${scope.sql} AND l.created_at >= ? GROUP BY p.id ORDER BY leads DESC`,
+                 WHERE u.project_id = p.id AND b.status = 'active' AND b.created_at >= ? AND ${before('b.created_at')} AND ${workSql(user, 'bookings', 'b')}), 0) AS revenue_lakhs
+     FROM ${base.from} l JOIN projects p ON p.id = l.project_id WHERE ${scope.sql} AND l.created_at >= ? GROUP BY p.id ORDER BY leads DESC`,
     since, untilAt, untilAt, ...scope.params, since,
   );
 
+  // People's own numbers. A shared lead counts once for each person on it, by their own stage and from when they were given it.
+  // For anyone but an admin, work on shared leads counts only for people whose work they may see: a colleague's "booked" that goes up
+  // in the minute one's own lead closes would say who took the customer.
+  const some = anyShared();
+  const single = some ? `AND NOT ${sharedSql('l.id')}` : '';
+  const seen = (lead: string, person: string) => (some ? `AND ${workOn(user, lead, person)}` : '');
+  const parts = (extra: string, lead = '1 = 1') => (some
+    ? `+ (SELECT COUNT(*) FROM lead_members mb JOIN leads l ON l.id = mb.lead_id WHERE mb.user_id = u.id AND mb.status != 'removed' ${seen('mb.lead_id', 'mb.user_id')} AND ${extra} AND ${lead})` : '');
+  // Both halves take the same three dates, so the dates sit in the outer query.
+  const responseSql = !some
+    ? `(SELECT ROUND(AVG((julianday(l.first_response_at) - julianday(l.created_at)) * 1440), 1) FROM leads l
+          WHERE (l.owner_id = u.id OR l.presales_id = u.id) AND l.first_response_at IS NOT NULL AND l.created_at >= ? AND ${before('l.created_at')})`
+    : `(SELECT ROUND(AVG((julianday(r.answered) - julianday(r.given_at)) * 1440), 1) FROM (
+          SELECT l.first_response_at AS answered, l.created_at AS given_at FROM leads l WHERE (l.owner_id = u.id OR l.presales_id = u.id) ${single}
+          UNION ALL SELECT mb.first_response_at, mb.added_at FROM lead_members mb WHERE mb.user_id = u.id AND mb.status != 'removed' ${seen('mb.lead_id', 'mb.user_id')}) r
+          WHERE r.answered IS NOT NULL AND r.given_at >= ? AND ${before('r.given_at')})`;
   const team = isViewOnly(user.role) ? [] : all<any>(
     `SELECT u.id, u.name, u.role,
-       (SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.deleted_at IS NULL) AS leads,
-       (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.created_at >= ? AND ${before('a.created_at')}) AS calls,
-       (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.title LIKE '%Connected%' AND a.created_at >= ? AND ${before('a.created_at')}) AS connected,
-       (SELECT COUNT(*) FROM site_visits v WHERE v.host_id = u.id AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ? AND ${before('v.scheduled_at')}) AS visits,
-       (SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.stage = 'Booked') AS booked,
-       (SELECT ROUND(AVG((julianday(l.first_response_at) - julianday(l.created_at)) * 1440), 1) FROM leads l
-          WHERE (l.owner_id = u.id OR l.presales_id = u.id) AND l.first_response_at IS NOT NULL AND l.created_at >= ? AND ${before('l.created_at')}) AS avg_response_minutes
+       (SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.deleted_at IS NULL ${single}) ${parts('1 = 1', 'l.deleted_at IS NULL')} AS leads,
+       (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.created_at >= ? AND ${before('a.created_at')} ${seen('a.lead_id', 'a.actor_id')}) AS calls,
+       (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.title LIKE '%Connected%' AND a.created_at >= ? AND ${before('a.created_at')} ${seen('a.lead_id', 'a.actor_id')}) AS connected,
+       (SELECT COUNT(*) FROM site_visits v WHERE ${visitPersonSql()} = u.id AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ? AND ${before('v.scheduled_at')} ${seen('v.lead_id', visitPersonSql())}) AS visits,
+       (SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.stage = 'Booked' ${single}) ${parts(`mb.stage = 'Booked'`)} AS booked,
+       ${responseSql} AS avg_response_minutes
      FROM users u WHERE u.role IN (${LEAD_ROLES.map((r) => `'${r}'`).join(',')}) AND u.status = 'active' AND (? = 0 OR u.id = ?) ORDER BY booked DESC, visits DESC`,
     since, untilAt, untilAt, since, untilAt, untilAt, since, untilAt, untilAt, since, untilAt, untilAt, ownerId, ownerId,
   );
@@ -85,7 +100,7 @@ export function buildReport(user: SessionUser, days: number, q: Record<string, u
     projects,
     team,
     lost: all<any>(
-      `SELECT l.lost_reason AS label, COUNT(*) AS value FROM leads l WHERE ${scope.sql} AND l.stage = 'Lost' AND l.lost_reason != '' GROUP BY l.lost_reason ORDER BY value DESC`,
+      `SELECT l.lost_reason AS label, COUNT(*) AS value FROM ${base.from} l WHERE ${scope.sql} AND l.stage = 'Lost' AND l.lost_reason != '' GROUP BY l.lost_reason ORDER BY value DESC`,
       ...scope.params,
     ),
     canSeeSpend,
@@ -93,8 +108,8 @@ export function buildReport(user: SessionUser, days: number, q: Record<string, u
       `SELECT COALESCE(SUM(x.amount_lakhs), 0) AS scheduled,
         COALESCE(SUM(CASE WHEN x.paid_at IS NOT NULL THEN x.amount_lakhs END), 0) AS collected,
         COALESCE(SUM(CASE WHEN x.paid_at IS NULL AND x.due_date < date('now', '+330 minutes') THEN x.amount_lakhs END), 0) AS overdue
-       FROM payments x JOIN bookings b ON b.id = x.booking_id JOIN leads l ON l.id = b.lead_id
-       WHERE ${scope.sql} AND b.status = 'active'`,
+       FROM payments x JOIN bookings b ON b.id = x.booking_id JOIN ${base.from} l ON l.id = b.lead_id
+       WHERE ${scope.sql} AND b.status = 'active' AND ${workSql(user, 'bookings', 'b')}`,
       ...scope.params,
     ),
     newLeads: count('l.created_at >= ?', since),
@@ -235,10 +250,10 @@ export function targetProgress(userId: number) {
   const calls = get<{ n: number }>(`SELECT COUNT(*) n FROM activities WHERE actor_id = ? AND type = 'call' AND created_at >= ?`, userId, start)!.n;
   const connected = get<{ n: number }>(`SELECT COUNT(*) n FROM activities WHERE actor_id = ? AND type = 'call' AND title LIKE '%Connected%' AND created_at >= ?`, userId, start)!.n;
   const talk = get<{ s: number }>(`SELECT COALESCE(SUM(duration_seconds), 0) s FROM calls WHERE user_id = ? AND created_at >= ?`, userId, start)!.s;
-  const visits = get<{ n: number }>(`SELECT COUNT(*) n FROM site_visits WHERE (host_id = ? OR created_by = ?) AND status IN ('Checked In','Completed') AND scheduled_at >= ?`, userId, userId, start)!.n;
+  const visits = get<{ n: number }>(`SELECT COUNT(*) n FROM site_visits v WHERE ${ownVisitSql(userId)} AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ?`, start)!.n;
   const bookings = get<{ n: number }>(
-    `SELECT COUNT(*) n FROM bookings b JOIN leads l ON l.id = b.lead_id WHERE b.status = 'active' AND b.created_at >= ? AND (l.owner_id = ? OR l.presales_id = ?)`,
-    start, userId, userId,
+    `SELECT COUNT(*) n FROM bookings b JOIN leads l ON l.id = b.lead_id WHERE b.status = 'active' AND b.created_at >= ? AND ${bookingCredit(userId)}`,
+    start,
   )!.n;
   const qualified = get<{ n: number }>(
     `SELECT COUNT(DISTINCT a.lead_id) n FROM activities a WHERE a.actor_id = ? AND a.type = 'stage' AND a.title LIKE '%→ Qualified' AND a.created_at >= ?`,

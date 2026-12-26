@@ -101,6 +101,8 @@ data class LeadExtras(
     val approvals: List<LeadApproval> = emptyList(),
     val booking: BookingRef? = null,
     val visits: List<VisitRow> = emptyList(),
+    /** Sent to admins only: this lead can be shared with several people now. */
+    @SerialName("can_share") val canShare: Boolean = false,
 )
 
 @Serializable
@@ -111,6 +113,8 @@ data class LeadMore(
     @SerialName("wa_opt_in_source") val waOptInSource: String? = null,
     val sentiment: String? = null,
     val intent: String? = null,
+    /** Sent to admins only: several people work this lead. For everyone else the field does not exist. */
+    @Serializable(with = FlexBool::class) val shared: Boolean = false,
 )
 
 @Serializable
@@ -250,6 +254,8 @@ data class BookBody(
     @SerialName("amount_lakhs") val amountLakhs: Double,
     @SerialName("discount_percent") val discountPercent: Double = 0.0,
     val note: String = "",
+    /** Whose part of a shared lead the booking is for (an admin chooses). Null is not sent. */
+    @SerialName("person_id") val personId: Long? = null,
 )
 
 @Serializable

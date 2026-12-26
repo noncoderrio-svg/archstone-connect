@@ -19,8 +19,8 @@ android {
         applicationId = "com.archstone.connect"
         minSdk = 26
         targetSdk = 36
-        versionCode = 11
-        versionName = "3.1"
+        versionCode = 12
+        versionName = "3.2"
         buildConfigField("String", "CRM_SERVER", "\"$crmServer\"")
         buildConfigField("String", "PRODUCTION_SERVER", "\"https://crm.pyunoraomkar.com\"")
         // Plain HTTP only for a local sandbox build (-Parchstone.server=http://...); the normal APK allows none.

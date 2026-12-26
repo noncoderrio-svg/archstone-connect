@@ -6,14 +6,17 @@ import { z } from 'zod';
 import { CALL_INTEREST, CALL_QUALIFICATIONS, isManager, type Action } from '../../shared/domain.ts';
 import { HttpError, assertCan, requirePermission } from '../auth.ts';
 import { all, get, nowIso, run, tx } from '../db.ts';
-import { audit, broadcast, leadScope, workableLead } from '../services/core.ts';
+import { audit, broadcast } from '../services/core.ts';
 import {
   aiSettings, aiStatus, deriveRealEstateIntelligence, jobFor, parseBudgetLakhs, presentJob, recordingFor, requestJob, saveAiSettings, settingsBody, tidyAnalysis, usageToday,
   type Analysis, type Transcript,
 } from '../services/callAi.ts';
 import { logActivity } from '../services/leads.ts';
+import { mayListen } from '../services/recordings.ts';
 import { suggestTemperature } from '../services/scoring.ts';
-import { sendText } from '../services/whatsapp.ts';
+import { takesFollowUp } from '../services/leadWrites.ts';
+import { canSeeWork, isShared, leadView, partFor, partLead, personSql, updatePart, workLead, workSql, type PartFields } from '../services/sharedLeads.ts';
+import { assertChat, sendText } from '../services/whatsapp.ts';
 
 export const callAi = Router();
 
@@ -58,7 +61,7 @@ const start = (step: 'full' | 'transcript_only'): RequestHandler => (req, res) =
   // Sending a recording to an AI service is a use of that recording, so it is on the record like a play.
   audit(req, step === 'full' ? 'call_ai.analyse' : 'call_ai.transcribe', 'call_recording', recordingId, `lead ${job.lead_id}${force ? '; run again' : ''}`);
   broadcast('leads');
-  res.status(202).json({ job: presentJob(job, true) });
+  res.status(202).json({ job: presentJob(job, true, req.user) });
 };
 callAi.post('/call-ai/recordings/:id/analyse', start('full'));
 callAi.post('/call-ai/recordings/:id/transcribe', start('transcript_only'));
@@ -78,9 +81,9 @@ function noteTranscriptRead(req: Request, recordingId: number, leadId: number) {
 callAi.get('/call-ai/recordings/:id', (req, res) => {
   const rec = recordingFor(req.user, id(req.params.id));
   const job = jobFor(rec.id);
-  const canListen = req.user.permissions.includes('recording.listen');
+  const canListen = mayListen(req.user, rec);
   if (job?.transcript && canListen) noteTranscriptRead(req, rec.id, rec.lead_id);
-  res.json({ job: job ? presentJob(job, canListen) : null, status: aiStatus() });
+  res.json({ job: job ? presentJob(job, canListen, req.user) : null, status: aiStatus() });
 });
 
 const QUAL_KEYS = CALL_QUALIFICATIONS.map((q) => q[0]) as [(typeof CALL_QUALIFICATIONS)[number][0], ...(typeof CALL_QUALIFICATIONS)[number][0][]];
@@ -131,12 +134,14 @@ callAi.patch('/call-ai/recordings/:id', (req, res) => {
       JSON.stringify(updated), updated.summary, job.summary, updated.qualification, updated.interest_level,
       req.user.id, now, now, JSON.stringify(re), re.conversion_probability, re.agent_performance.score, re.customer_sentiment, job.id,
     );
-    logActivity(rec.lead_id, 'note', `AI call summary edited by ${req.user.name}`, updated.summary, req.user.id);
+    // On a shared lead the employee reads this line too, and is not told who in the office wrote it.
+    const shared = isShared(rec.lead_id);
+    logActivity(rec.lead_id, 'note', shared ? 'AI call summary edited' : `AI call summary edited by ${req.user.name}`, updated.summary, req.user.id, shared && rec.user_id ? { for: rec.user_id } : {});
   });
   audit(req, 'call_ai.edit_summary', 'call_recording', rec.id, `lead ${rec.lead_id}; edited by ${req.user.name}`);
   broadcast('leads');
   const fresh = jobFor(rec.id)!;
-  res.json({ ok: true, job: presentJob(fresh, req.user.permissions.includes('recording.listen')) });
+  res.json({ ok: true, job: presentJob(fresh, mayListen(req.user, rec), req.user) });
 });
 
 /**
@@ -146,22 +151,23 @@ callAi.patch('/call-ai/recordings/:id', (req, res) => {
 callAi.post('/call-ai/recordings/:id/apply-to-lead', (req, res) => {
   const { only_empty = false } = z.object({ only_empty: z.boolean().optional() }).parse(req.body ?? {});
   const rec = recordingFor(req.user, id(req.params.id));
-  const lead = workableLead(req.user, rec.lead_id);
+  const seen = workLead(req.user, rec.lead_id);
+  // On a shared lead this fills in the part of the person who made the call, and nobody else's.
+  const part = partFor(req.user, seen, rec.user_id);
+  const lead = part ? partLead(seen.id, part.user_id) : seen;
   const job = jobFor(rec.id);
   if (!job || job.status !== 'done' || !job.analysis) throw new HttpError(409, 'This call has not been analysed yet.');
   const analysis = parse<Analysis | null>(job.analysis, null)!;
   const transcript = parse<Transcript | null>(job.transcript, null);
   const re = parse<any>(job.real_estate, null) ?? deriveRealEstateIntelligence(transcript, analysis);
 
-  const updates: string[] = [];
-  const params: (string | number | null)[] = [];
+  const updates: Record<string, string | number | null> = {};
   const changedFields: string[] = [];
   const put = (col: string, val: string | number | null, currentVal: unknown, label: string) => {
     if (val === null || val === '') return;
     if (only_empty && currentVal !== null && currentVal !== '' && currentVal !== 0) return;
     if (String(currentVal ?? '') === String(val)) return;
-    updates.push(`${col} = ?`);
-    params.push(val);
+    updates[col] = val;
     changedFields.push(`${label}: ${val}`);
   };
 
@@ -171,7 +177,7 @@ callAi.post('/call-ai/recordings/:id/apply-to-lead', (req, res) => {
   put('preferred_location', (analysis.location_preference || '').slice(0, 120), lead.preferred_location, 'Location');
   put('timeline', (analysis.purchase_timeline || re.possession_timeline || '').slice(0, 120), lead.timeline, 'Timeline');
   // The AI never sets the temperature itself: it is left as a suggestion for a person to confirm on the lead page.
-  if (re.lead_temperature && suggestTemperature(lead.id, re.lead_temperature, `From the call on ${String(rec.created_at ?? '').slice(0, 10)}`, 'Call AI')) {
+  if (re.lead_temperature && suggestTemperature(lead.id, re.lead_temperature, `From the call on ${String(rec.created_at ?? '').slice(0, 10)}`, 'Call AI', part?.user_id)) {
     changedFields.push(`Temperature suggested: ${re.lead_temperature} (confirm it on the lead page)`);
   }
 
@@ -191,17 +197,16 @@ callAi.post('/call-ai/recordings/:id/apply-to-lead', (req, res) => {
     profileChanged = true;
     changedFields.push('Funding: Self');
   }
-  if (profileChanged) {
-    updates.push('profile = ?');
-    params.push(JSON.stringify(profile));
-  }
+  if (profileChanged) updates.profile = JSON.stringify(profile);
 
-  if (updates.length > 0) {
-    updates.push('updated_at = ?');
-    params.push(nowIso());
+  const keys = Object.keys(updates);
+  if (keys.length > 0) {
     tx(() => {
-      run(`UPDATE leads SET ${updates.join(', ')} WHERE id = ?`, ...params, lead.id);
-      logActivity(lead.id, 'note', 'Lead updated from AI Call Intelligence', changedFields.join(' · '), req.user.id);
+      // The lead row of a shared lead keeps the main person's version, for the admin's list.
+      const main = part && get<{ owner_id: number | null }>('SELECT owner_id FROM leads WHERE id = ?', lead.id)?.owner_id === part.user_id;
+      if (!part || main) run(`UPDATE leads SET ${keys.map((k) => `${k} = ?`).join(', ')}, updated_at = ? WHERE id = ?`, ...keys.map((k) => updates[k]), nowIso(), lead.id);
+      if (part) updatePart(lead.id, part.user_id, updates as PartFields);
+      logActivity(lead.id, 'note', 'Lead updated from AI Call Intelligence', changedFields.join(' · '), req.user.id, part ? { for: part.user_id } : {});
     });
     audit(req, 'call_ai.apply_to_lead', 'lead', lead.id, `from recording ${rec.id}: ${changedFields.join(', ')}`);
     broadcast('leads');
@@ -215,14 +220,14 @@ callAi.get('/call-ai/jobs', anyOf('settings.manage', 'recording.manage'), (req, 
     page: z.coerce.number().int().min(1).max(100000).default(1),
     page_size: z.coerce.number().int().min(1).max(200).default(50),
   }).parse(Object.fromEntries(Object.entries(req.query).filter(([, v]) => typeof v === 'string' && v.trim() !== '')));
-  // Only jobs on leads this person may see.
-  const scope = leadScope(req.user);
-  const where = `a.deleted_at IS NULL AND ${scope.sql}${q.status ? ' AND a.status = ?' : ''}`;
-  const params = [...scope.params, ...(q.status ? [q.status] : [])];
-  const from = 'call_ai a JOIN leads l ON l.id = a.lead_id LEFT JOIN users u ON u.id = a.requested_by';
+  // Only jobs on leads this person may see, and on a shared lead only of calls that are theirs to see.
+  const v = leadView(req.user);
+  const where = `a.deleted_at IS NULL AND ${v.sql} AND ${workSql(req.user, 'call_ai', 'a')}${q.status ? ' AND a.status = ?' : ''}`;
+  const params = q.status ? [q.status] : [];
+  const from = `call_ai a JOIN ${v.from} l ON l.id = a.lead_id LEFT JOIN users u ON u.id = a.requested_by`;
   const total = get<{ n: number }>(`SELECT COUNT(*) n FROM ${from} WHERE ${where}`, ...params)!.n;
   const rows = all<any>(
-    `SELECT a.recording_id, a.lead_id, l.name AS lead_name, a.status, a.error, a.attempts, a.audio_seconds, u.name AS requested_by_name, a.created_at, a.completed_at
+    `SELECT a.recording_id, a.lead_id, l.name AS lead_name, a.status, a.error, a.attempts, a.audio_seconds, ${personSql(req.user, 'u', 'a.lead_id')} AS requested_by_name, a.created_at, a.completed_at
      FROM ${from} WHERE ${where} ORDER BY a.updated_at DESC, a.id DESC LIMIT ? OFFSET ?`,
     ...params, q.page_size, (q.page - 1) * q.page_size,
   );
@@ -236,11 +241,14 @@ callAi.get('/call-ai/jobs', anyOf('settings.manage', 'recording.manage'), (req, 
 // ---------- Approving or dismissing what the AI suggested ----------
 /** The suggestion and its lead, only when this person may work that lead. */
 function suggestionFor(req: Request) {
-  const s = get<any>('SELECT s.* FROM call_ai_suggestions s JOIN call_ai a ON a.id = s.call_ai_id WHERE s.id = ? AND a.deleted_at IS NULL', id(req.params.id));
-  if (!s) throw new HttpError(404, 'Suggestion not found.');
+  const s = get<any>(
+    `SELECT s.*, r.user_id AS caller_id FROM call_ai_suggestions s JOIN call_ai a ON a.id = s.call_ai_id LEFT JOIN call_recordings r ON r.id = a.recording_id
+     WHERE s.id = ? AND a.deleted_at IS NULL`, id(req.params.id),
+  );
+  if (!s || !canSeeWork(req.user, 'call_ai', s.call_ai_id)) throw new HttpError(404, 'Suggestion not found.');
   let lead: any;
   try {
-    lead = workableLead(req.user, s.lead_id);
+    lead = workLead(req.user, s.lead_id);
   } catch (e) {
     if (e instanceof HttpError && e.status === 404) throw new HttpError(404, 'Suggestion not found.');
     throw e;
@@ -279,12 +287,15 @@ callAi.post('/call-ai/suggestions/:id/approve', async (req, res) => {
     const due = taskTime(b.due_at ?? (typeof payload.due_at === 'string' ? payload.due_at : ''));
     if (!due) throw new HttpError(400, 'Choose a date and time.');
     const notes = (b.notes ?? String(payload.notes ?? '')).slice(0, 500);
+    // On a shared lead the follow-up is for the person who made the call.
+    const part = partFor(req.user, lead, s.caller_id);
+    if (part && !takesFollowUp(part)) throw new HttpError(422, 'This contact is marked do not contact.');
     // The same two steps as POST /api/leads/:id/tasks: the task row, then the "Follow-up set" line on the timeline.
     const taskId = tx(() => {
       decide(req, s.id, 'approved');
-      const owner = lead.owner_id ?? req.user.id;
+      const owner = part?.user_id ?? lead.owner_id ?? req.user.id;
       const task = run('INSERT INTO tasks(lead_id, owner_id, type, due_at, notes) VALUES(?, ?, ?, ?, ?)', lead.id, owner, type, due, notes);
-      logActivity(lead.id, 'task', `Follow-up set: ${type}`, [notes, `Suggested by AI, approved by ${req.user.name}`].filter(Boolean).join('\n'), req.user.id);
+      logActivity(lead.id, 'task', `Follow-up set: ${type}`, [notes, part && part.user_id !== req.user.id ? 'Suggested by AI' : `Suggested by AI, approved by ${req.user.name}`].filter(Boolean).join('\n'), req.user.id, part ? { for: part.user_id } : {});
       run('UPDATE call_ai_suggestions SET result_id = ? WHERE id = ?', task.id, s.id);
       return task.id;
     });
@@ -294,13 +305,15 @@ callAi.post('/call-ai/suggestions/:id/approve', async (req, res) => {
   }
 
   assertCan(req.user, 'whatsapp.send');
+  // On a shared lead the chat belongs to the main person. Nobody else can write in it.
+  const chat = assertChat(req.user, lead);
   const { body } = z.object({ body: z.string().trim().min(1, 'Write the message first.').max(4096) }).parse(req.body ?? {});
   // Taken first, so a second tap cannot send the message twice. Given back if the send is refused.
   decide(req, s.id, 'approved');
   let message: any;
   try {
     // The existing WhatsApp path, with all its rules: opt-out, do-not-contact and the 24-hour window.
-    message = await sendText(lead, body, req.user.id);
+    message = await sendText(chat, body, req.user.id);
   } catch (e) {
     run(`UPDATE call_ai_suggestions SET status = 'suggested', decided_by = NULL, decided_at = NULL WHERE id = ?`, s.id);
     throw e;

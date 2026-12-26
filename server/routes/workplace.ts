@@ -4,10 +4,11 @@ import { z } from 'zod';
 import { FEATURES, ROLES, aadhaarValid, panValid, type FeatureSwitches } from '../../shared/domain.ts';
 import { HttpError, assertCan, requirePermission, type SessionUser } from '../auth.ts';
 import { all, get, run, setSetting, tx } from '../db.ts';
-import { audit, broadcast, notify, visibleLead, workableLead } from '../services/core.ts';
+import { audit, broadcast, notify } from '../services/core.ts';
 import { teamOf } from '../services/hierarchy.ts';
 import { assignLead, logActivity } from '../services/leads.ts';
 import { decryptText, encryptText } from '../services/secrets.ts';
+import { leadView, memberOf, membersOf, movePart, partFor, sharedSql, updatePart, viewLead, workLead } from '../services/sharedLeads.ts';
 import { aadhaarHash, assertFeature, dutyState, features, istClock, savedFeatures, maskPan, preferOnDuty, weeklyOffDays } from '../services/workplace.ts';
 
 export const workplace = Router();
@@ -186,25 +187,48 @@ workplace.post('/duty/absences', (req, res) => {
       target.id, date, b.reason, req.user.id);
     let followups = 0;
     let leads = 0;
+    // Shared leads: the customer still has other callers, so for an admin the absent person's work there stays with them, unless nobody
+    // else works it. A manager must not learn that from what stays behind, so for them it moves like the work on any other lead.
+    const admin = req.user.role === 'admin';
+    const kept = new Set<number>();
+    /** A stand-in who works the same lead would read the absent person's follow-up on it, so that one stays. */
+    const onIt = (lead: string) => `EXISTS (SELECT 1 FROM lead_members th WHERE th.lead_id = ${lead} AND th.user_id = ${Number(to?.id ?? 0)} AND th.status != 'removed')`;
     if (to && b.hand_over_followups) {
       // Overdue follow-ups and those due on the absent day (India time).
       followups = run(
-        `UPDATE tasks SET owner_id = ? WHERE owner_id = ? AND completed_at IS NULL AND date(due_at, '+330 minutes') <= ?`,
+        `UPDATE tasks SET owner_id = ? WHERE owner_id = ? AND completed_at IS NULL AND date(due_at, '+330 minutes') <= ?
+           AND NOT ${admin ? sharedSql('tasks.lead_id') : onIt('tasks.lead_id')}`,
         to.id, target.id, date,
       ).changes;
+      for (const t of all<{ lead_id: number }>(
+        `SELECT DISTINCT t.lead_id FROM tasks t WHERE t.owner_id = ? AND t.completed_at IS NULL AND date(t.due_at, '+330 minutes') <= ? AND ${sharedSql('t.lead_id')}`, target.id, date,
+      )) kept.add(t.lead_id);
     }
     if (to && b.hand_over_leads) {
-      const open = all<{ id: number }>(`SELECT id FROM leads WHERE owner_id = ? AND deleted_at IS NULL AND stage NOT IN ('Booked','Lost','Unqualified')`, target.id);
+      const open = all<{ id: number }>(`SELECT id FROM leads WHERE owner_id = ? AND deleted_at IS NULL AND stage NOT IN ('Booked','Lost','Unqualified')
+        AND NOT ${sharedSql('leads.id')}`, target.id);
       for (const l of open) assignLead(l.id, to.id, req.user.id, `${target.name} absent on ${date}`);
       leads = open.length;
+      const parts = all<{ lead_id: number }>(
+        `SELECT m.lead_id FROM lead_members m JOIN leads l ON l.id = m.lead_id
+         WHERE m.user_id = ? AND m.status = 'active' AND m.stage NOT IN ('Booked','Lost','Unqualified') AND l.deleted_at IS NULL`, target.id,
+      );
+      for (const { lead_id: leadId } of parts) {
+        const there = memberOf(leadId, to.id);
+        if (admin && (membersOf(leadId, 'active').length > 1 || (there && there.status !== 'removed'))) { kept.add(leadId); continue; }
+        movePart({ user: req.user, ip: req.ip }, leadId, target.id, to.id, 'handover', `${target.name} absent on ${date}`);
+        kept.delete(leadId);
+        leads += 1;
+      }
     }
-    return { followups, leads };
+    return { followups, leads, kept: kept.size };
   });
   if (to && moved.followups) notify(to.id, 'Follow-ups handed to you', `${moved.followups} from ${target.name}, absent on ${date}`, '/followups');
   audit(req, 'duty.absent', 'user', target.id, `${date}${b.reason ? `: ${b.reason}` : ''}; ${moved.followups} follow-ups, ${moved.leads} leads to ${to?.name ?? 'nobody'}`);
   broadcast('duty');
   broadcast('tasks');
-  res.status(201).json({ date, to, ...moved });
+  // Only an admin is told about shared leads.
+  res.status(201).json({ date, to, followups: moved.followups, leads: moved.leads, ...(req.user.role === 'admin' ? { shared_kept: moved.kept } : {}) });
 });
 
 workplace.delete('/duty/absences/:userId/:date', (req, res) => {
@@ -219,11 +243,17 @@ workplace.delete('/duty/absences/:userId/:date', (req, res) => {
 // ---------- KYC numbers ----------
 workplace.get('/leads/:id/kyc', requirePermission('kyc.view'), (req, res) => {
   assertFeature('kyc');
-  const lead = visibleLead(req.user, Number(req.params.id));
+  const lead = viewLead(req.user, Number(req.params.id));
   const pan = lead.kyc_pan_enc ? decryptText(lead.kyc_pan_enc) : '';
-  const sameAadhaar = lead.kyc_aadhaar_hash
+  // A shared lead is named only by the viewer's own copy of the number: a colleague's copy would say that they work the customer.
+  const view = leadView(req.user);
+  const sameAadhaar = !lead.kyc_aadhaar_hash ? [] : req.user.role === 'admin'
     ? all<any>(`SELECT id, name FROM leads WHERE kyc_aadhaar_hash = ? AND id != ? AND deleted_at IS NULL LIMIT 5`, lead.kyc_aadhaar_hash, lead.id)
-    : [];
+    : all<any>(
+      `SELECT id FROM leads WHERE kyc_aadhaar_hash = ? AND id != ? AND deleted_at IS NULL AND NOT ${sharedSql('leads.id')}
+       UNION SELECT l.id FROM ${view.from} l WHERE l.kyc_aadhaar_hash = ? AND l.id != ? AND l.shared = 1 LIMIT 5`,
+      lead.kyc_aadhaar_hash, lead.id, lead.kyc_aadhaar_hash, lead.id,
+    );
   audit(req, 'kyc.view', 'lead', lead.id);
   res.json({
     pan,
@@ -235,26 +265,35 @@ workplace.get('/leads/:id/kyc', requirePermission('kyc.view'), (req, res) => {
 
 workplace.put('/leads/:id/kyc', requirePermission('kyc.view'), (req, res) => {
   assertFeature('kyc');
-  const lead = workableLead(req.user, Number(req.params.id));
+  const lead = workLead(req.user, Number(req.params.id));
   const b = z.object({
+    person_id: z.number().int().nullish(),
     pan: z.string().trim().max(20).nullable().optional(),
     aadhaar: z.string().trim().max(20).nullable().optional(),
   }).parse(req.body);
+  const part = partFor(req.user, lead, b.person_id);
   const changed: string[] = [];
+  /** On a shared lead the numbers go to the person's own part, and to the lead for the admin when it has none yet. */
+  const save = (fields: { kyc_pan_enc: string } | { kyc_aadhaar_last4: string; kyc_aadhaar_hash: string }) => {
+    const [first] = Object.keys(fields);
+    const set = Object.keys(fields).map((k) => `${k} = ?`).join(', ');
+    if (part) updatePart(lead.id, part.user_id, fields);
+    run(`UPDATE leads SET ${set} WHERE id = ?${part ? ` AND ${first} = ''` : ''}`, ...Object.values(fields), lead.id);
+  };
   if (b.pan !== undefined) {
     const pan = (b.pan ?? '').toUpperCase().replace(/\s/g, '');
     if (pan && !panValid(pan)) throw new HttpError(400, 'That PAN does not look right. It should be 5 letters, 4 digits and 1 letter, like ABCPE1234F.');
-    run('UPDATE leads SET kyc_pan_enc = ? WHERE id = ?', pan ? encryptText(pan) : '', lead.id);
+    save({ kyc_pan_enc: pan ? encryptText(pan) : '' });
     changed.push(pan ? `PAN ${maskPan(pan)}` : 'PAN removed');
   }
   if (b.aadhaar !== undefined) {
     const digits = (b.aadhaar ?? '').replace(/[\s-]/g, '');
     if (digits && !aadhaarValid(digits)) throw new HttpError(400, 'That Aadhaar number is not valid. Please check all 12 digits.');
-    run('UPDATE leads SET kyc_aadhaar_last4 = ?, kyc_aadhaar_hash = ? WHERE id = ?', digits ? digits.slice(-4) : '', digits ? aadhaarHash(digits) : '', lead.id);
+    save({ kyc_aadhaar_last4: digits ? digits.slice(-4) : '', kyc_aadhaar_hash: digits ? aadhaarHash(digits) : '' });
     changed.push(digits ? `Aadhaar ending ${digits.slice(-4)}` : 'Aadhaar removed');
   }
   if (changed.length) {
-    logActivity(lead.id, 'document', 'KYC details updated', changed.join(', '), req.user.id);
+    logActivity(lead.id, 'document', 'KYC details updated', changed.join(', '), req.user.id, part ? { for: part.user_id } : {});
     audit(req, 'kyc.update', 'lead', lead.id, changed.join(', '));
   }
   res.json({ ok: true });

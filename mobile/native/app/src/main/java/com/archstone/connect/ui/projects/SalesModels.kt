@@ -45,6 +45,8 @@ data class ScheduleVisitBody(
     @SerialName("project_id") val projectId: Long,
     @SerialName("scheduled_at") val scheduledAt: String,
     val pickup: Boolean = false,
+    /** Whose part of a shared lead the visit is for (an admin chooses). Null is not sent. */
+    @SerialName("person_id") val personId: Long? = null,
 )
 
 @Serializable

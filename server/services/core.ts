@@ -6,6 +6,7 @@ import { afterCommit, get, getSetting, run } from '../db.ts';
 import { sendMail } from './mail.ts';
 import { teamOf } from './hierarchy.ts';
 import { pushToUser } from './push.ts';
+import { anyShared, sharedSql } from './sharedView.ts';
 
 // ---------- Audit ----------
 /** Who is doing a write, for shared services that both the screens and the AI assistant call. */
@@ -71,8 +72,17 @@ export function notifyUrgent(userId: number | null | undefined, title: string, b
 }
 
 // ---------- Lead visibility ----------
-/** SQL condition limiting leads (aliased `l`) to what this user may see. */
+/**
+ * SQL condition limiting leads (aliased `l`) to what this user may see. Closed by default: for anyone but an admin it leaves
+ * shared leads out. A page that should show a person's own part of a shared lead uses leadView (services/sharedLeads.ts) instead.
+ */
 export function leadScope(user: SessionUser): { sql: string; params: number[] } {
+  const scope = rawLeadScope(user);
+  return user.role === 'admin' || !anyShared() ? scope : { sql: `${scope.sql} AND NOT ${sharedSql('l.id')}`, params: scope.params };
+}
+
+/** The scope without the shared-lead rule. Only for leadScope and leadView. */
+export function rawLeadScope(user: SessionUser): { sql: string; params: number[] } {
   if (user.role === 'admin') return { sql: 'l.deleted_at IS NULL', params: [] };
   const reports = teamOf(user.id);
   const leads = reports.length > 0;
@@ -135,9 +145,11 @@ export function phoneMasked(user: SessionUser) {
 export function presentLead<T extends { phone: string; labels?: string }>(user: SessionUser, lead: T) {
   const masked = phoneMasked(user);
   // KYC numbers never travel with the lead; they have their own permission-checked request.
-  const { kyc_pan_enc: _p, kyc_aadhaar_hash: _h, kyc_aadhaar_last4: _l, ...rest } = lead as T & Record<string, unknown>;
+  // The columns a lead view adds are for the server; only an admin is told that a lead is shared.
+  const { kyc_pan_enc: _p, kyc_aadhaar_hash: _h, kyc_aadhaar_last4: _l, part_id: _i, part_status: _s, given_at: _g, ...rest } = lead as T & Record<string, unknown>;
+  if (user.role !== 'admin') delete rest.shared;
   return {
-    ...(rest as T),
+    ...(rest as unknown as T),
     phone: masked ? maskPhone(lead.phone) : lead.phone,
     phone_masked: masked,
     labels: lead.labels ? JSON.parse(lead.labels) : [],

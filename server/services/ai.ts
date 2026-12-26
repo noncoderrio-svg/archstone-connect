@@ -1,10 +1,11 @@
 import Anthropic from '@anthropic-ai/sdk';
-import { HttpError } from '../auth.ts';
+import { HttpError, type SessionUser } from '../auth.ts';
 import { pickAi } from './aiChoice.ts';
 import { config, DEFAULT_GEMINI_MODEL } from '../config.ts';
 
 const AI_TIMEOUT_MS = 45_000;
 import { all, get } from '../db.ts';
+import { isShared, workSql } from './sharedLeads.ts';
 
 const FACT_RULE = `You assist the sales team of Archstone, a real estate mandate firm that markets and sells projects on behalf of developers.
 Use ONLY the facts provided. Never invent prices, availability, possession dates, legal details, RERA numbers or investment returns.
@@ -77,10 +78,12 @@ async function gemini(prompt: string) {
   return candidate?.finishReason === 'MAX_TOKENS' ? `${text.trim()} …` : text.trim();
 }
 
-function leadContext(lead: any) {
+/** `lead` as the viewer has it. On a shared lead only their own messages and activity go in, and without a viewer none at all. */
+function leadContext(lead: any, viewer?: SessionUser) {
+  const may = (table: 'wa_messages' | 'activities', alias: string) => (viewer ? workSql(viewer, table, alias) : isShared(lead.id) ? '1 = 0' : '1 = 1');
   const project = lead.project_id ? get<any>('SELECT * FROM projects WHERE id = ?', lead.project_id) : null;
-  const messages = all<any>('SELECT direction, body FROM wa_messages WHERE lead_id = ? ORDER BY id DESC LIMIT 12', lead.id).reverse();
-  const activity = all<any>(`SELECT title, body FROM activities WHERE lead_id = ? AND hidden_at IS NULL AND type != 'manager_note' ORDER BY id DESC LIMIT 12`, lead.id).reverse();
+  const messages = all<any>(`SELECT m.direction, m.body FROM wa_messages m WHERE m.lead_id = ? AND ${may('wa_messages', 'm')} ORDER BY m.id DESC LIMIT 12`, lead.id).reverse();
+  const activity = all<any>(`SELECT a.title, a.body FROM activities a WHERE a.lead_id = ? AND a.hidden_at IS NULL AND a.type != 'manager_note' AND ${may('activities', 'a')} ORDER BY a.id DESC LIMIT 12`, lead.id).reverse();
   return `<data>
 ${dataSafe(`Lead: ${lead.name}. Stage: ${lead.stage}. Budget (lakhs): ${lead.budget_lakhs ?? 'unknown'}. Wants: ${lead.configuration || 'unknown'}. Timeline: ${lead.timeline || 'unknown'}.
 Project: ${project ? `${project.name}, ${project.location}, ${project.configuration}, from ${project.price_from_lakhs ?? 'unknown'} lakhs` : 'not chosen'}.
@@ -115,10 +118,10 @@ export const polishBrief = (items: string[]) =>
   gemini(`<data>${dataSafe(items.join(' | '))}</data>\nTurn these priorities into a short, friendly morning brief of at most 3 bullets, most urgent first. Add no new facts.`);
 
 /** Answers for any staff member, from data already limited to what they may see. */
-export async function askAssistant(context: unknown, lead: any | null, question: string, history: { role: string; text: string }[]) {
+export async function askAssistant(context: unknown, lead: any | null, question: string, history: { role: string; text: string }[], viewer?: SessionUser) {
   const past = history.map((h) => `${h.role === 'user' ? 'Staff' : 'Assistant'}: ${h.text}`).join('\n');
   return gemini(
-    `<data>${dataSafe(JSON.stringify(context))}</data>\n${lead ? leadContext(lead) : ''}
+    `<data>${dataSafe(JSON.stringify(context))}</data>\n${lead ? leadContext(lead, viewer) : ''}
 You are the Archstone Connect assistant for this staff member. Help with sales, follow-ups, WhatsApp wording and the figures above.
 How to answer:
 - Answer exactly what was asked, nothing more. No greeting, no repeating the question, no summary of what you are about to do, no closing offer.
@@ -138,8 +141,8 @@ Under 500 characters. You may use only these variables: {{name}}, {{project}}, {
 Include "MahaRERA No: {{rera}}" and "Reply STOP to opt out." Never promise returns or discounts. Output only the message.`,
   );
 
-export const draftReply = (lead: any, language: string) =>
-  gemini(`${leadContext(lead)}\nDraft a short, warm WhatsApp reply in ${language} to move this conversation forward. Output only the message.`);
+export const draftReply = (lead: any, language: string, viewer?: SessionUser) =>
+  gemini(`${leadContext(lead, viewer)}\nDraft a short, warm WhatsApp reply in ${language} to move this conversation forward. Output only the message.`);
 
-export const summarize = (lead: any) =>
-  gemini(`${leadContext(lead)}\nSummarise this lead for a salesperson in 3 short bullets: where it stands, what the customer wants, and the next best action.`);
+export const summarize = (lead: any, viewer?: SessionUser) =>
+  gemini(`${leadContext(lead, viewer)}\nSummarise this lead for a salesperson in 3 short bullets: where it stands, what the customer wants, and the next best action.`);

@@ -9,8 +9,10 @@ import { HttpError } from '../auth.ts';
 import { all, get, nowIso, run, tx } from '../db.ts';
 import { audit, broadcast } from '../services/core.ts';
 import { removeVisitFromCalendar } from '../services/google.ts';
-import { changeStage, logActivity } from '../services/leads.ts';
+import { logActivity } from '../services/leads.ts';
 import { dataDir } from '../services/secrets.ts';
+import { forgetProject, isShared, personOf, sharedSql, untagWork, workOwnerOf } from '../services/sharedLeads.ts';
+import { forBooker, stageAfterBooking } from './postsales.ts';
 
 export const erase = Router();
 
@@ -83,6 +85,7 @@ erase.post('/erase/bookings/:id', (req, res) => {
   if (b.confirm !== 'ERASE') throw new HttpError(400, 'Type ERASE to confirm.');
   const impact = bookingImpact(id(req.params.id));
   const raw = impact._raw as any;
+  const who = forBooker(raw);
   tx(() => {
     run('DELETE FROM payment_followups WHERE payment_id IN (SELECT id FROM payments WHERE booking_id = ?)', raw.id);
     run('DELETE FROM payments WHERE booking_id = ?', raw.id);
@@ -90,10 +93,10 @@ erase.post('/erase/bookings/:id', (req, res) => {
     run('DELETE FROM bookings WHERE id = ?', raw.id);
     if (raw.status === 'active') {
       run(`UPDATE units SET status = 'Available', lead_id = NULL, held_by = NULL, hold_until = NULL WHERE id = ? AND lead_id IS ?`, raw.unit_id, raw.lead_id);
-      const lead = get<any>('SELECT * FROM leads WHERE id = ?', raw.lead_id)!;
-      if (impact._back) changeStage(lead, impact._back as string, req.user.id);
+      stageAfterBooking(raw, impact._back as string | null, req.user.id, who);
     }
-    logActivity(raw.lead_id, 'stage', 'Booking erased by an admin', b.reason, req.user.id);
+    untagWork('booking', raw.id); // The id can be used again.
+    logActivity(raw.lead_id, 'stage', 'Booking erased by an admin', b.reason, req.user.id, who);
   });
   const r = impact.removes;
   audit(req, 'erase.booking', 'booking', raw.id,
@@ -110,8 +113,10 @@ erase.delete('/erase/documents/:id', (req, res) => {
   const d = get<any>('SELECT * FROM documents WHERE id = ?', id(req.params.id));
   if (!d) throw new HttpError(404, 'File not found.');
   rmSync(join(dataDir(), 'documents', d.storage_name), { force: true });
+  const whose = workOwnerOf('document', d.id) ?? d.uploaded_by;
   run('DELETE FROM documents WHERE id = ?', d.id);
-  logActivity(d.lead_id, 'document', `Document deleted: ${d.type}`, d.filename, req.user.id);
+  untagWork('document', d.id); // The id can be used again.
+  logActivity(d.lead_id, 'document', `Document deleted: ${d.type}`, d.filename, req.user.id, isShared(d.lead_id) && whose ? { for: whose } : {});
   audit(req, 'erase.document', 'document', d.id, `${d.type} "${d.filename}" (${d.size} bytes) of lead ${d.lead_id}, removed from disk`);
   broadcast('leads');
   res.json({ ok: true });
@@ -141,6 +146,7 @@ erase.post('/erase/units', (req, res) => {
   if (impact.blocked.length) throw new HttpError(409, `Flat ${impact.blocked.slice(0, 5).join(', ')} has a booking record. Erase the booking first.`);
   tx(() => {
     // Booking and discount requests on these flats have no booking behind them, so they go with the flats.
+    for (const a of all<{ id: number }>(`SELECT id FROM approvals WHERE unit_id IN (${placeholders(ids)})`, ...ids)) untagWork('approval', a.id);
     run(`DELETE FROM approvals WHERE unit_id IN (${placeholders(ids)})`, ...ids);
     run(`DELETE FROM units WHERE id IN (${placeholders(ids)})`, ...ids);
   });
@@ -174,6 +180,9 @@ erase.post('/erase/projects/:id', (req, res) => {
   if (impact.bookings) throw new HttpError(409, `${impact.bookings} booking record${impact.bookings > 1 ? 's depend' : ' depends'} on this project. Erase the booking${impact.bookings > 1 ? 's' : ''} first.`);
   const events = all<any>(`SELECT created_by, google_event_id FROM site_visits WHERE project_id = ? AND google_event_id != ''`, p.id);
   tx(() => {
+    for (const a of all<{ id: number }>('SELECT id FROM approvals WHERE unit_id IN (SELECT id FROM units WHERE project_id = ?)', p.id)) untagWork('approval', a.id);
+    for (const v of all<{ id: number }>('SELECT id FROM site_visits WHERE project_id = ?', p.id)) untagWork('visit', v.id);
+    forgetProject(p.id);
     run('DELETE FROM approvals WHERE unit_id IN (SELECT id FROM units WHERE project_id = ?)', p.id);
     run('DELETE FROM site_visits WHERE project_id = ?', p.id);
     run('DELETE FROM units WHERE project_id = ?', p.id);
@@ -212,6 +221,7 @@ erase.post('/erase/partners/:id', (req, res) => {
   if (impact.commissions) throw new HttpError(409, `${impact.commissions} booking${impact.commissions > 1 ? 's carry' : ' carries'} a commission for this partner. Erase the booking${impact.commissions > 1 ? 's' : ''} first.`);
   tx(() => {
     run('DELETE FROM partner_contacts WHERE partner_id = ?', impact.partner.id);
+    run('DELETE FROM lead_partner_claims WHERE partner_id = ?', impact.partner.id);
     run('UPDATE leads SET partner_id = NULL WHERE partner_id = ?', impact.partner.id);
     run('DELETE FROM partners WHERE id = ?', impact.partner.id);
   });
@@ -222,12 +232,13 @@ erase.post('/erase/partners/:id', (req, res) => {
 });
 
 // ---------- Calling lists ----------
-const UNCALLED = `NOT EXISTS (SELECT 1 FROM activities a WHERE a.lead_id = l.id AND a.type = 'call') AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.lead_id = l.id)`;
+/** Shared leads are left out: people are working them. */
+const UNCALLED = () => `NOT ${sharedSql('l.id')} AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.lead_id = l.id AND a.type = 'call') AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.lead_id = l.id)`;
 
 function listImpact(listId: number) {
   const list = get<any>('SELECT id, name FROM call_lists WHERE id = ?', listId);
   if (!list) throw new HttpError(404, 'List not found.');
-  const c = get<any>(`SELECT COUNT(*) AS total, COALESCE(SUM(${UNCALLED}), 0) AS uncalled FROM leads l WHERE l.call_list_id = ? AND l.deleted_at IS NULL`, list.id)!;
+  const c = get<any>(`SELECT COUNT(*) AS total, COALESCE(SUM(${UNCALLED()}), 0) AS uncalled FROM leads l WHERE l.call_list_id = ? AND l.deleted_at IS NULL`, list.id)!;
   return { list, numbers: Number(c.total), uncalled: Number(c.uncalled) };
 }
 
@@ -239,7 +250,7 @@ erase.post('/erase/call-lists/:id', (req, res) => {
   const impact = listImpact(id(req.params.id));
   const moved = tx(() => {
     const n = mode === 'move_uncalled'
-      ? run(`UPDATE leads SET deleted_at = ? WHERE call_list_id = ? AND deleted_at IS NULL AND id IN (SELECT l.id FROM leads l WHERE l.call_list_id = ? AND ${UNCALLED})`, nowIso(), impact.list.id, impact.list.id).changes
+      ? run(`UPDATE leads SET deleted_at = ? WHERE call_list_id = ? AND deleted_at IS NULL AND id IN (SELECT l.id FROM leads l WHERE l.call_list_id = ? AND ${UNCALLED()})`, nowIso(), impact.list.id, impact.list.id).changes
       : 0;
     run('UPDATE leads SET call_list_id = NULL WHERE call_list_id = ?', impact.list.id);
     run('DELETE FROM call_lists WHERE id = ?', impact.list.id);
@@ -255,9 +266,11 @@ erase.post('/erase/call-lists/:id', (req, res) => {
 erase.delete('/erase/visits/:id', (req, res) => {
   const v = get<any>('SELECT v.*, l.name AS lead_name FROM site_visits v JOIN leads l ON l.id = v.lead_id WHERE v.id = ?', id(req.params.id));
   if (!v) throw new HttpError(404, 'Site visit not found.');
+  const who = isShared(v.lead_id) ? get<{ id: number | null }>(`SELECT ${personOf('site_visits', 'x')} AS id FROM site_visits x WHERE x.id = ?`, v.id)?.id : null;
   run('DELETE FROM site_visits WHERE id = ?', v.id);
+  untagWork('visit', v.id);
   if (v.google_event_id && v.created_by) void removeVisitFromCalendar(v.created_by, v.google_event_id).catch(() => undefined);
-  logActivity(v.lead_id, 'visit', 'Site visit deleted by an admin', v.scheduled_at, req.user.id);
+  logActivity(v.lead_id, 'visit', 'Site visit deleted by an admin', v.scheduled_at, req.user.id, who != null ? { for: who } : {});
   audit(req, 'erase.visit', 'site_visit', v.id, `${v.lead_name}, ${v.scheduled_at}, ${v.status}`);
   broadcast('visits');
   res.json({ ok: true });
@@ -269,6 +282,7 @@ erase.delete('/erase/approvals/:id', (req, res) => {
   if (!a) throw new HttpError(404, 'Approval not found.');
   if (get('SELECT 1 AS x FROM bookings WHERE approval_id = ?', a.id)) throw new HttpError(409, BOOKING_FIRST);
   run('DELETE FROM approvals WHERE id = ?', a.id);
+  untagWork('approval', a.id);
   audit(req, 'erase.approval', 'approval', a.id, `${a.type} for ${a.lead_name}, ${a.status}, ₹${a.amount_lakhs ?? 0}L`);
   broadcast('approvals');
   res.json({ ok: true });

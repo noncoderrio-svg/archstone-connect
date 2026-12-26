@@ -4,8 +4,10 @@ import { z } from 'zod';
 import { LEAD_ROLES } from '../../shared/domain.ts';
 import { HttpError, requirePermission, type SessionUser } from '../auth.ts';
 import { all, get, nowIso, run, tx } from '../db.ts';
-import { audit, broadcast, leadScope, normalizePhone } from '../services/core.ts';
+import { audit, broadcast, normalizePhone } from '../services/core.ts';
 import { ingestLead } from '../services/leads.ts';
+import { commissionSql, partnerSql } from '../services/partnerClaims.ts';
+import { leadView, workSql } from '../services/sharedLeads.ts';
 import { istDayStart, storedTime } from '../services/phoneCalls.ts';
 
 export const partners = Router();
@@ -39,59 +41,65 @@ const DUE_SQL = `x.status = 'active' AND (x.last_contact_at IS NULL OR (x.next_c
 
 partners.get('/partners', requirePermission('partner.manage'), (req, res) => {
   const f = partnerFilter(req.user);
-  const scope = leadScope(req.user);
+  const scope = leadView(req.user);
+  /** The partner of lead `l` as this person may read it. */
+  const partner = partnerSql(req.user);
+  const ownVisits = workSql(req.user, 'site_visits', 'v');
+  const ownBookings = workSql(req.user, 'bookings', 'b');
+  // A commission says that its customer has booked, so on a shared lead it shows only to people who may see that booking.
+  const ownCommissions = `EXISTS (SELECT 1 FROM bookings b WHERE b.id = c.booking_id AND ${ownBookings}) AND ${commissionSql(req.user, 'c')}`;
   const today = todayIst();
   // Today and the 6 India days before it, the same "7 days" as the tiles at the top of the page.
   const week = istDayStart(-6);
   const month = monthStart();
   const rows = all<any>(
     `SELECT x.*, m.name AS manager_name, (${DUE_SQL}) AS due,
-       (SELECT COUNT(*) FROM leads l WHERE l.partner_id = x.id AND ${scope.sql}) AS leads,
-       (SELECT COUNT(*) FROM leads l WHERE l.partner_id = x.id AND l.created_at >= ? AND ${scope.sql}) AS leads_7d,
-       (SELECT COUNT(*) FROM bookings b JOIN leads l ON l.id = b.lead_id WHERE l.partner_id = x.id AND b.status = 'active' AND ${scope.sql}) AS bookings,
-       COALESCE((SELECT SUM(b.amount_lakhs) FROM bookings b JOIN leads l ON l.id = b.lead_id WHERE l.partner_id = x.id AND b.status = 'active' AND ${scope.sql}), 0) AS booking_lakhs,
-       COALESCE((SELECT SUM(c.amount_lakhs) FROM commissions c WHERE c.partner_id = x.id AND c.status IN ('pending','approved')), 0) AS due_lakhs,
-       COALESCE((SELECT SUM(c.amount_lakhs) FROM commissions c WHERE c.partner_id = x.id AND c.status = 'paid'), 0) AS paid_lakhs
+       (SELECT COUNT(*) FROM ${scope.from} l WHERE ${partner} = x.id AND ${scope.sql}) AS leads,
+       (SELECT COUNT(*) FROM ${scope.from} l WHERE ${partner} = x.id AND l.created_at >= ? AND ${scope.sql}) AS leads_7d,
+       (SELECT COUNT(*) FROM bookings b JOIN ${scope.from} l ON l.id = b.lead_id WHERE ${partner} = x.id AND b.status = 'active' AND ${scope.sql} AND ${ownBookings}) AS bookings,
+       COALESCE((SELECT SUM(b.amount_lakhs) FROM bookings b JOIN ${scope.from} l ON l.id = b.lead_id WHERE ${partner} = x.id AND b.status = 'active' AND ${scope.sql} AND ${ownBookings}), 0) AS booking_lakhs,
+       COALESCE((SELECT SUM(c.amount_lakhs) FROM commissions c WHERE c.partner_id = x.id AND c.status IN ('pending','approved') AND ${ownCommissions}), 0) AS due_lakhs,
+       COALESCE((SELECT SUM(c.amount_lakhs) FROM commissions c WHERE c.partner_id = x.id AND c.status = 'paid' AND ${ownCommissions}), 0) AS paid_lakhs
      FROM partners x LEFT JOIN users m ON m.id = x.manager_id
      WHERE ${f.sql} ORDER BY x.status, x.name`,
     today, ...scope.params, week, ...scope.params, ...scope.params, ...scope.params, ...f.params,
   ).map((p) => ({ ...p, due: Boolean(p.due) }));
   const ids = rows.map((p) => p.id);
-  const inPartners = ids.length ? `l.partner_id IN (${ids.join(',')})` : '1 = 0';
+  const inPartners = ids.length ? `${partner} IN (${ids.join(',')})` : '1 = 0';
 
   // "Last 7 days" means today and the 6 India days before it, the same as the Leads and Visits lists.
   const weekStart = istDayStart(-6);
   const dayAfter = istDayStart(1);
   const recentLeads = all(
     `SELECT l.id, l.name, l.stage, l.created_at, x.name AS partner_name, p.name AS project_name
-     FROM leads l JOIN partners x ON x.id = l.partner_id LEFT JOIN projects p ON p.id = l.project_id
+     FROM ${scope.from} l JOIN partners x ON x.id = ${partner} LEFT JOIN projects p ON p.id = l.project_id
      WHERE ${inPartners} AND ${scope.sql} AND datetime(l.created_at) >= datetime(?) ORDER BY l.created_at DESC LIMIT 50`,
     ...scope.params, weekStart,
   );
   const recentVisits = all(
     `SELECT v.id, v.lead_id, v.scheduled_at, v.status, l.name AS lead_name, x.name AS partner_name, p.name AS project_name
-     FROM site_visits v JOIN leads l ON l.id = v.lead_id JOIN partners x ON x.id = l.partner_id JOIN projects p ON p.id = v.project_id
-     WHERE ${inPartners} AND ${scope.sql} AND datetime(v.scheduled_at) >= datetime(?) AND datetime(v.scheduled_at) <= datetime(?) ORDER BY v.scheduled_at DESC LIMIT 50`,
+     FROM site_visits v JOIN ${scope.from} l ON l.id = v.lead_id JOIN partners x ON x.id = ${partner} JOIN projects p ON p.id = v.project_id
+     WHERE ${inPartners} AND ${scope.sql} AND ${ownVisits} AND datetime(v.scheduled_at) >= datetime(?) AND datetime(v.scheduled_at) <= datetime(?) ORDER BY v.scheduled_at DESC LIMIT 50`,
     ...scope.params, weekStart, nowIso(),
   );
   // The numbers on the tiles count exactly what their links open: the Leads list and the Visits list filtered to
   // the Channel Partner source over the last 7 India days. Those lists cannot filter by partner, so neither do these.
   const counts = {
     leads_7d: get<{ n: number }>(
-      `SELECT COUNT(*) n FROM leads l WHERE ${scope.sql} AND l.source = 'Channel Partner'
+      `SELECT COUNT(*) n FROM ${scope.from} l WHERE ${scope.sql} AND l.source = 'Channel Partner'
        AND datetime(l.created_at) >= datetime(?) AND datetime(l.created_at) < datetime(?)`,
       ...scope.params, weekStart, dayAfter,
     )!.n,
     visits_7d: get<{ n: number }>(
-      `SELECT COUNT(*) n FROM site_visits v JOIN leads l ON l.id = v.lead_id JOIN projects p ON p.id = v.project_id
-       WHERE ${scope.sql} AND l.source = 'Channel Partner' AND datetime(v.scheduled_at) >= datetime(?) AND datetime(v.scheduled_at) < datetime(?)`,
+      `SELECT COUNT(*) n FROM site_visits v JOIN ${scope.from} l ON l.id = v.lead_id JOIN projects p ON p.id = v.project_id
+       WHERE ${scope.sql} AND ${ownVisits} AND l.source = 'Channel Partner' AND datetime(v.scheduled_at) >= datetime(?) AND datetime(v.scheduled_at) < datetime(?)`,
       ...scope.params, weekStart, dayAfter,
     )!.n,
   };
   const monthBookings = all(
     `SELECT b.id, b.amount_lakhs, b.created_at, l.id AS lead_id, l.name AS lead_name, x.name AS partner_name, p.name AS project_name, u.tower, u.number AS unit_number
-     FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN partners x ON x.id = l.partner_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id
-     WHERE ${inPartners} AND ${scope.sql} AND b.status = 'active' AND datetime(b.created_at) >= datetime(?) ORDER BY b.created_at DESC`,
+     FROM bookings b JOIN ${scope.from} l ON l.id = b.lead_id JOIN partners x ON x.id = ${partner} JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id
+     WHERE ${inPartners} AND ${scope.sql} AND ${ownBookings} AND b.status = 'active' AND datetime(b.created_at) >= datetime(?) ORDER BY b.created_at DESC`,
     ...scope.params, month,
   );
   // Ranked by number of bookings, then booking value.
@@ -112,7 +120,7 @@ partners.get('/partners', requirePermission('partner.manage'), (req, res) => {
     commissions: all(
       `SELECT c.*, x.name AS partner_name, l.name AS lead_name, b.amount_lakhs AS booking_lakhs FROM commissions c
        JOIN partners x ON x.id = c.partner_id JOIN bookings b ON b.id = c.booking_id JOIN leads l ON l.id = b.lead_id
-       WHERE c.status != 'cancelled' AND ${f.sql} ORDER BY c.id DESC LIMIT 100`,
+       WHERE c.status != 'cancelled' AND ${f.sql} AND ${ownCommissions} ORDER BY c.id DESC LIMIT 100`,
       ...f.params,
     ),
     can_move: seesAllPartners(req.user),

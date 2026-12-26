@@ -4,6 +4,7 @@
  */
 import { all, minutesFromNow } from '../db.ts';
 import { broadcast } from './core.ts';
+import { isShared, seesPerson, type Viewer } from './sharedLeads.ts';
 
 export type PresenceMode = 'viewing' | 'calling';
 export interface LivePerson { user_id: number; name: string; mode: PresenceMode; at: number }
@@ -53,8 +54,11 @@ export function leavePresence(leadId: number, userId: number) {
   announce();
 }
 
-/** Everyone working these leads right now, except the viewer. Also counts a call started from the app and not yet saved. */
-export function livePeople(leadIds: number[], viewerId: number): Map<number, LivePerson[]> {
+/**
+ * Everyone working these leads right now, except the viewer. Also counts a call started from the app and not yet saved.
+ * On a shared lead only people whose work the viewer may see; without a `viewer` shared leads are left out.
+ */
+export function livePeople(leadIds: number[], viewerId: number, viewer?: Viewer): Map<number, LivePerson[]> {
   prune();
   const out = new Map<number, LivePerson[]>();
   const add = (leadId: number, p: LivePerson) => {
@@ -74,6 +78,11 @@ export function livePeople(leadIds: number[], viewerId: number): Map<number, Liv
       JSON.stringify(leadIds), viewerId, minutesFromNow(-OPEN_CALL_MINUTES),
     );
     for (const c of open) add(c.lead_id, { user_id: c.user_id, name: c.name, mode: 'calling', at: Date.now() });
+  }
+  for (const [leadId, list] of out) {
+    if (!isShared(leadId)) continue;
+    const shown = viewer ? list.filter((p) => seesPerson(viewer, p.user_id)) : [];
+    if (shown.length) out.set(leadId, shown); else out.delete(leadId);
   }
   // Someone on a call comes first.
   for (const list of out.values()) list.sort((a, b) => (a.mode === b.mode ? 0 : a.mode === 'calling' ? -1 : 1));

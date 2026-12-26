@@ -3,11 +3,12 @@
 import { all, get, getSetting, minutesFromNow, nowIso, run, tx } from '../db.ts';
 import { LEAD_ROLES } from '../../shared/domain.ts';
 import { HttpError, assertCan, type SessionUser } from '../auth.ts';
-import { audit, broadcast, leadScope, notify, normalizePhone, type Actor } from './core.ts';
+import { audit, broadcast, notify, normalizePhone, type Actor } from './core.ts';
 import { alertUser } from './alerts.ts';
 import { teamOf } from './hierarchy.ts';
 import { ingestLead, logActivity } from './leads.ts';
 import { NOT_PROTECTED_SQL } from './protection.ts';
+import { isShared, leadView, sharedSql, workOn, workSql } from './sharedLeads.ts';
 import { assertFeature } from './workplace.ts';
 
 /** A number nobody has called yet: no call logged on the lead, and no call placed. */
@@ -63,8 +64,29 @@ function existingLead(phone: string): number | null {
 
 /** A known contact turned up in a list: record it as a new enquiry on their lead. The owner never changes. */
 function noteEnquiry(leadId: number, list: ListInfo, actorId: number | null) {
-  logActivity(leadId, 'enquiry', `Appeared in calling list: ${list.name}`, 'Owner kept. Shown here so the person handling this lead knows.', actorId);
+  const add = (by: number | null, opts: { for?: 'everyone' } = {}) =>
+    logActivity(leadId, 'enquiry', `Appeared in calling list: ${list.name}`, 'Owner kept. Shown here so the person handling this lead knows.', by, opts);
+  if (!isShared(leadId)) return add(actorId);
+  // On a shared lead: a list from the office is a fact for everyone on it. One a member of staff uploaded, or shared out, is their own
+  // work, in their own words, like a number typed in by hand: nobody else reads the line or sees the lead move.
+  const uploader = get<{ id: number; role: string }>('SELECT u.id, u.role FROM call_lists c JOIN users u ON u.id = c.created_by WHERE c.id = ?', list.id);
+  if (!uploader || uploader.role === 'admin') return add(null, { for: 'everyone' });
+  return add(uploader.id);
 }
+
+/** UNCALLED as this viewer may know it: on a shared lead only the calls they can see count. Needs a leadView `l`. */
+export const uncalledSql = (viewer: SessionUser) => `(CASE WHEN l.shared = 1 THEN NOT EXISTS (SELECT 1 FROM activities a WHERE a.lead_id = l.id AND a.type IN ('call','phone_call') AND ${workSql(viewer, 'activities', 'a')})
+  AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.lead_id = l.id AND ${workSql(viewer, 'calls', 'c')}) ELSE ${UNCALLED} END)`;
+
+/**
+ * Which numbers of a list a re-split may move, on a leadView `l`. An admin has chosen the people of a shared lead, so for an admin it
+ * stays where it is. For a manager their own person's part moves like any other number: one that stays behind would say that someone
+ * else works it.
+ */
+export const movableSql = (viewer: SessionUser) => (viewer.role === 'admin' ? `(l.shared = 0 AND ${UNCALLED})`
+  : `(${uncalledSql(viewer)} AND (l.shared = 0 OR EXISTS (SELECT 1 FROM lead_members pm WHERE pm.id = l.part_id AND pm.status = 'active' AND pm.user_id = l.owner_id)))`);
+/** NOT_PROTECTED_SQL as this viewer may know it. Needs a leadView `l`. */
+export const notProtectedSql = (viewer: SessionUser) => NOT_PROTECTED_SQL.replace('pt.completed_at IS NULL', `pt.completed_at IS NULL AND ${workSql(viewer, 'tasks', 'pt')}`);
 
 /**
  * Hands up to `n` waiting rows of a list to one person, oldest first. Each row is claimed in the same step it is used,
@@ -125,9 +147,27 @@ function handOut(list: ListInfo, userId: number, rows: WaitingRow[], actorId: nu
   return given;
 }
 
+/** SQL on leads `l`: not shared. A shared lead has several people, so it never takes part in top-ups, idle moves or a re-split. */
+const ONE_OWNER = () => `NOT ${sharedSql('l.id')}`;
+
+/** What one person holds of a list, as this viewer may count it: their single-owner numbers, and their part of shared ones. */
+export function heldNumbers(viewer: SessionUser, listId: number, userId: number) {
+  const own = get<{ total: number; untouched: number }>(
+    `SELECT COUNT(*) AS total, COALESCE(SUM(${UNTOUCHED}), 0) AS untouched FROM leads l WHERE l.call_list_id = ? AND l.owner_id = ? AND l.deleted_at IS NULL AND ${ONE_OWNER()}`, listId, userId,
+  )!;
+  const parts = get<{ total: number; untouched: number }>(
+    `SELECT COUNT(*) AS total, COALESCE(SUM(m.stage = 'Not Contacted'
+         AND NOT EXISTS (SELECT 1 FROM activities a WHERE a.lead_id = m.lead_id AND a.actor_id = m.user_id AND a.type IN ('call','phone_call'))
+         AND NOT EXISTS (SELECT 1 FROM calls c WHERE c.lead_id = m.lead_id AND c.user_id = m.user_id)), 0) AS untouched
+     FROM lead_members m JOIN leads l ON l.id = m.lead_id
+     WHERE m.user_id = ? AND m.status = 'active' AND l.call_list_id = ? AND l.deleted_at IS NULL AND ${workOn(viewer, 'm.lead_id', 'm.user_id')}`, userId, listId,
+  )!;
+  return { total: own.total + parts.total, untouched: own.untouched + parts.untouched };
+}
+
 /** How many of this list's numbers a person holds that are still untouched. */
 export const untouchedFor = (listId: number, userId: number) =>
-  get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE l.call_list_id = ? AND l.owner_id = ? AND l.deleted_at IS NULL AND ${UNTOUCHED}`, listId, userId)!.n;
+  get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE l.call_list_id = ? AND l.owner_id = ? AND l.deleted_at IS NULL AND ${UNTOUCHED} AND ${ONE_OWNER()}`, listId, userId)!.n;
 
 const loadList = (id: number) => get<any>('SELECT * FROM call_lists WHERE id = ?', id);
 
@@ -206,7 +246,7 @@ export function redistributeIdle(listId: number) {
   const working = workingMembers(list.id);
   if (!working.length) return 0;
   const holders = all<{ owner_id: number }>(
-    `SELECT DISTINCT l.owner_id FROM leads l WHERE l.call_list_id = ? AND l.owner_id IS NOT NULL AND l.deleted_at IS NULL AND ${UNTOUCHED}`, list.id,
+    `SELECT DISTINCT l.owner_id FROM leads l WHERE l.call_list_id = ? AND l.owner_id IS NOT NULL AND l.deleted_at IS NULL AND ${UNTOUCHED} AND ${ONE_OWNER()}`, list.id,
   ).map((r) => r.owner_id);
   const out = holders.filter((id) => {
     if (!working.includes(id)) return Boolean(get('SELECT 1 AS x FROM call_list_members WHERE list_id = ? AND user_id = ?', list.id, id)) || !activeUser(id);
@@ -222,7 +262,7 @@ export function redistributeIdle(listId: number) {
   tx(() => {
     for (const from of out) {
       const leads = all<{ id: number }>(
-        `SELECT l.id FROM leads l WHERE l.call_list_id = ? AND l.owner_id = ? AND l.deleted_at IS NULL AND ${UNTOUCHED} AND ${NOT_PROTECTED_SQL} ORDER BY l.id`, list.id, from,
+        `SELECT l.id FROM leads l WHERE l.call_list_id = ? AND l.owner_id = ? AND l.deleted_at IS NULL AND ${UNTOUCHED} AND ${NOT_PROTECTED_SQL} AND ${ONE_OWNER()} ORDER BY l.id`, list.id, from,
       );
       for (const lead of leads) {
         const to = [...load.entries()].sort((a, b) => a[1] - b[1] || a[0] - b[0])[0][0];
@@ -306,8 +346,8 @@ export function assignablePeople(user: SessionUser, ids: number[]) {
 /** A list this person can see: at least one of its leads is in their view. 404 otherwise, so ids cannot be probed. */
 export function visibleList(user: SessionUser, id: number) {
   const list = get<any>('SELECT * FROM call_lists WHERE id = ?', id);
-  const scope = leadScope(user);
-  if (!list || !get(`SELECT 1 AS x FROM leads l WHERE l.call_list_id = ? AND ${scope.sql} LIMIT 1`, id, ...scope.params)) throw new HttpError(404, 'List not found.');
+  const v = leadView(user);
+  if (!list || !get(`SELECT 1 AS x FROM ${v.from} l WHERE l.call_list_id = ? AND ${v.sql} LIMIT 1`, id)) throw new HttpError(404, 'List not found.');
   return list;
 }
 

@@ -1,7 +1,9 @@
 // Lead score with reasons: every point has a reason, a source and a time, the weights are set by an admin,
 // and the temperature is decided by the rules or by a person. AI only ever suggests; a person confirms.
+import { HttpError } from '../auth.ts';
 import { all, get, getSetting, nowIso, run, setSetting, tx } from '../db.ts';
 import { notify } from './core.ts';
+import { isShared, mayName, memberOf, membersOf, partLead, sharedSql, syncSharedLead, tagWork, updatePart, workOwnerOf, workSql, type PartFields, type Viewer } from './sharedLeads.ts';
 
 export type Temperature = 'Hot' | 'Warm' | 'Cold';
 
@@ -40,16 +42,24 @@ const LOW_STAGES = ['Unqualified', 'Lost', 'Did Not Respond'];
 
 export const temperatureFor = (score: number, r = scoringRules()): Temperature => (score >= r.hot ? 'Hot' : score >= r.warm ? 'Warm' : 'Cold');
 
-/** The points this lead earns now, by factor. A low stage adds a negative "cap" entry, so the total is explained too. */
-export function factorsFor(leadId: number, r = scoringRules()) {
-  const l = get<any>('SELECT * FROM leads WHERE id = ?', leadId);
+/** One person alone, seen from nobody else's side: only their own work counts, and the WhatsApp chat only for the main person. */
+const onlyThisPerson = (userId: number): Viewer => ({ id: userId, role: 'telecaller', data_scope: 'own', project_ids: [] });
+
+/**
+ * The points this lead earns now, by factor. A low stage adds a negative "cap" entry, so the total is explained too.
+ * `userId`: on a shared lead, that person's own part, from their own work only.
+ */
+export function factorsFor(leadId: number, r = scoringRules(), userId?: number) {
+  const own = userId != null && isShared(leadId);
+  const l = own ? partLead(leadId, userId) : get<any>('SELECT * FROM leads WHERE id = ?', leadId);
   if (!l) return null;
+  const mine = (table: 'site_visits' | 'wa_messages' | 'activities') => (own ? `AND ${workSql(onlyThisPerson(userId), table, 'x')}` : '');
   const c = get<any>(
     `SELECT
-      (SELECT COUNT(*) FROM site_visits WHERE lead_id = ? AND status IN ('Checked In','Completed')) AS visits,
-      (SELECT COUNT(*) FROM site_visits WHERE lead_id = ? AND status IN ('Scheduled','Confirmed')) AS booked,
-      (SELECT COUNT(*) FROM wa_messages WHERE lead_id = ? AND direction = 'in') AS replies,
-      (SELECT COUNT(*) FROM activities WHERE lead_id = ? AND type = 'call' AND title LIKE '%Connected%') AS connects`,
+      (SELECT COUNT(*) FROM site_visits x WHERE x.lead_id = ? AND x.status IN ('Checked In','Completed') ${mine('site_visits')}) AS visits,
+      (SELECT COUNT(*) FROM site_visits x WHERE x.lead_id = ? AND x.status IN ('Scheduled','Confirmed') ${mine('site_visits')}) AS booked,
+      (SELECT COUNT(*) FROM wa_messages x WHERE x.lead_id = ? AND x.direction = 'in' ${mine('wa_messages')}) AS replies,
+      (SELECT COUNT(*) FROM activities x WHERE x.lead_id = ? AND x.type = 'call' AND x.title LIKE '%Connected%' ${mine('activities')}) AS connects`,
     leadId, leadId, leadId, leadId,
   )!;
   const f: Record<string, number> = {};
@@ -79,15 +89,35 @@ const sourceOf = (key: string) => (key === 'stage_cap' ? 'Stage' : key === 'max_
  * Works the score out again and records what changed: one event per factor that came, went or moved, with its points.
  * The temperature follows the score unless a person has set it. A lead that turns Hot is told to its owner,
  * except in bulk passes (`quiet`).
+ * On a shared lead each person has their own score: `userId` for one of them, left out for everyone still working it.
  */
-export function rescore(leadId: number, opts: { quiet?: boolean; source?: string; reason?: string; actorId?: number | null } = {}) {
+export function rescore(leadId: number, opts: RescoreOptions = {}) {
+  if (!isShared(leadId)) return rescoreOne(leadId, opts);
+  const people = opts.userId != null ? [opts.userId] : membersOf(leadId, 'active').map((m) => m.user_id);
+  tx(() => {
+    for (const userId of people) rescoreOne(leadId, opts, userId);
+    syncSharedLead(leadId);
+  });
+}
+
+export interface RescoreOptions { quiet?: boolean; source?: string; reason?: string; actorId?: number | null; userId?: number }
+
+/** One line of the score's history. On a shared lead it belongs to the person whose part it is about. */
+function addEvent(leadId: number, points: number, reason: string, source: string, score: number, temperature: string, actorId: number | null, at: string, person?: number) {
+  const { id } = run('INSERT INTO score_events(lead_id, points, reason, source, score_after, temperature_after, actor_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)',
+    leadId, points, reason, source, score, temperature, actorId, at);
+  if (person != null) tagWork('score_event', id, person, leadId);
+}
+
+/** `person`: whose part of a shared lead. Left out on a lead with one owner. */
+function rescoreOne(leadId: number, opts: RescoreOptions, person?: number) {
   const r = scoringRules();
-  const out = factorsFor(leadId, r);
+  const out = factorsFor(leadId, r, person);
   if (!out) return;
   const { lead: l, factors, score } = out;
   const before: Record<string, number> = l.score_factors ? JSON.parse(l.score_factors) : {};
   // Belt and braces for the switch to the new lines: a lead Hot under the earlier scoring is kept Hot, never quietly dropped.
-  if (l.temperature_set_by == null && l.score_factors == null && l.temperature === 'Hot' && !LOW_STAGES.includes(l.stage) && getSetting('score_model', 0) < 2) {
+  if (person == null && l.temperature_set_by == null && l.score_factors == null && l.temperature === 'Hot' && !LOW_STAGES.includes(l.stage) && getSetting('score_model', 0) < 2) {
     run(`UPDATE leads SET temperature_set_by = ?, temperature_set_at = ?, temperature_note = 'Kept Hot from the earlier scoring', hot_at = COALESCE(hot_at, updated_at, created_at) WHERE id = ?`,
       KEPT_FROM_EARLIER, nowIso(), leadId);
     l.temperature_set_by = KEPT_FROM_EARLIER;
@@ -103,8 +133,7 @@ export function rescore(leadId: number, opts: { quiet?: boolean; source?: string
   tx(() => {
     const at = nowIso();
     const add = (points: number, reason: string, source: string) =>
-      run('INSERT INTO score_events(lead_id, points, reason, source, score_after, temperature_after, actor_id, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?)',
-        leadId, points, reason, source, score, temperature, opts.actorId ?? null, at);
+      addEvent(leadId, points, reason, source, score, temperature, opts.actorId ?? null, at, person);
     if (l.score_factors == null) {
       // First time under these rules: one line with the whole working-out, instead of a burst of "new" points.
       const working = `Score worked out: ${Object.entries(factors).map(([k, n]) => `${labelOf(k, l)} ${n > 0 ? '+' : ''}${n}`).join(', ') || 'nothing known yet'}`;
@@ -124,6 +153,16 @@ export function rescore(leadId: number, opts: { quiet?: boolean; source?: string
       }
     }
     if (released) add(0, `Stage "${l.stage}": the temperature set earlier is released and follows the score again`, 'Stage');
+    if (person != null) {
+      const part: PartFields = {
+        score, temperature, score_reason: reasons.join(', '), score_factors: JSON.stringify(factors),
+        hot_at: turnedHot ? at : temperature === 'Hot' ? l.hot_at ?? at : l.hot_at,
+        ...(released ? { temperature_set_by: null, temperature_set_at: null, temperature_note: '' } : {}),
+        updated_at: l.updated_at, // A new score is not work done on the lead, as on any other lead.
+      };
+      updatePart(leadId, person, part);
+      return;
+    }
     run(`UPDATE leads SET score = ?, temperature = ?, score_reason = ?, score_factors = ?,
            hot_at = CASE WHEN ? THEN ? WHEN ? = 'Hot' AND hot_at IS NULL THEN ? ELSE hot_at END,
            temperature_set_by = CASE WHEN ? THEN NULL ELSE temperature_set_by END,
@@ -133,7 +172,7 @@ export function rescore(leadId: number, opts: { quiet?: boolean; source?: string
       score, temperature, reasons.join(', '), JSON.stringify(factors), turnedHot ? 1 : 0, at, temperature, at,
       released ? 1 : 0, released ? 1 : 0, released ? 1 : 0, leadId);
   });
-  if (turnedHot && !opts.quiet && l.owner_id && l.stage !== 'Booked') {
+  if (turnedHot && !opts.quiet && l.owner_id && l.stage !== 'Booked' && (person == null || l.part_status === 'active')) {
     notify(l.owner_id, 'Lead turned hot', `${l.name}: ${reasons.slice(0, 3).join(', ') || 'score ' + score}. Call now.`, `/leads/${leadId}`);
   }
 }
@@ -182,7 +221,8 @@ export function keepExistingHotOnce() {
   const kept = run(
     `UPDATE leads SET temperature_set_by = ?, temperature_set_at = ?, temperature_note = 'Kept Hot from the earlier scoring',
        hot_at = COALESCE(hot_at, updated_at, created_at)
-     WHERE temperature = 'Hot' AND temperature_set_by IS NULL AND deleted_at IS NULL AND stage NOT IN ('Unqualified','Lost','Did Not Respond')`,
+     WHERE temperature = 'Hot' AND temperature_set_by IS NULL AND deleted_at IS NULL AND stage NOT IN ('Unqualified','Lost','Did Not Respond')
+       AND NOT ${sharedSql('leads.id')}`,
     KEPT_FROM_EARLIER, nowIso(),
   ).changes as number;
   setSetting('score_kept_v2', true);
@@ -211,8 +251,12 @@ export async function upgradeScoringOnce() {
   }
 }
 
-/** A person sets the temperature (or hands it back to the rules with null). Recorded with who, when and why. */
-export function setTemperature(leadId: number, temperature: Temperature | null, actor: { id: number; name: string }, note = '') {
+/**
+ * A person sets the temperature (or hands it back to the rules with null). Recorded with who, when and why.
+ * `userId`: whose part, on a shared lead.
+ */
+export function setTemperature(leadId: number, temperature: Temperature | null, actor: { id: number; name: string }, note = '', userId?: number) {
+  if (isShared(leadId)) return setPartTemperature(leadId, temperature, actor, note, userId);
   const l = get<any>('SELECT id, score, temperature FROM leads WHERE id = ?', leadId)!;
   if (temperature) {
     run('UPDATE leads SET temperature_set_by = ?, temperature_set_at = ?, temperature_note = ? WHERE id = ?', actor.id, nowIso(), note, leadId);
@@ -228,8 +272,44 @@ export function setTemperature(leadId: number, temperature: Temperature | null, 
   }
 }
 
-/** AI found something about a lead's temperature. It waits as a suggestion until a person confirms or dismisses it. */
-export function suggestTemperature(leadId: number, value: Temperature, reason: string, source: string) {
+function setPartTemperature(leadId: number, temperature: Temperature | null, actor: { id: number; name: string }, note: string, userId?: number) {
+  const part = memberOf(leadId, userId ?? actor.id);
+  if (!part || part.status === 'removed') throw new HttpError(400, 'Choose whose part to change.');
+  // The person reads this line, so it names no colleague. An admin or their own manager is named, as on any other lead.
+  const by = actor.id === part.user_id || mayName(part.user_id, actor.id) ? actor.name : 'the office';
+  const at = nowIso();
+  tx(() => {
+    if (temperature) {
+      updatePart(leadId, part.user_id, {
+        temperature, temperature_set_by: actor.id, temperature_set_at: at, temperature_note: note, updated_at: part.updated_at,
+        hot_at: temperature === 'Hot' ? (part.temperature === 'Hot' ? part.hot_at ?? at : at) : part.hot_at,
+      });
+      addEvent(leadId, 0, `Set to ${temperature} by ${by}${note ? `: ${note}` : ''}`, 'Person', part.score, temperature, actor.id, at, part.user_id);
+    } else {
+      updatePart(leadId, part.user_id, { temperature_set_by: null, temperature_set_at: null, temperature_note: '', updated_at: part.updated_at });
+      addEvent(leadId, 0, `Temperature handed back to the score by ${by}`, 'Person', part.score, part.temperature, actor.id, at, part.user_id);
+      rescore(leadId, { quiet: true, userId: part.user_id });
+    }
+  });
+}
+
+/**
+ * AI found something about a lead's temperature. It waits as a suggestion until a person confirms or dismisses it.
+ * `userId`: whose call or chat it came from, on a shared lead. Left out there, only an admin sees the suggestion.
+ */
+export function suggestTemperature(leadId: number, value: Temperature, reason: string, source: string, userId?: number) {
+  if (isShared(leadId)) {
+    const heat = (userId != null ? memberOf(leadId, userId) : get<any>('SELECT temperature FROM leads WHERE id = ?', leadId))?.temperature;
+    if (!heat || heat === value) return false;
+    tx(() => {
+      const waiting = all<{ id: number }>(`SELECT id FROM lead_suggestions WHERE lead_id = ? AND kind = 'temperature' AND status = 'pending'`, leadId)
+        .filter((s) => workOwnerOf('suggestion', s.id) === (userId ?? null));
+      for (const s of waiting) run(`UPDATE lead_suggestions SET status = 'replaced', decided_at = ? WHERE id = ?`, nowIso(), s.id);
+      const { id } = run(`INSERT INTO lead_suggestions(lead_id, kind, value, reason, source) VALUES(?, 'temperature', ?, ?, ?)`, leadId, value, reason.slice(0, 300), source);
+      if (userId != null) tagWork('suggestion', id, userId, leadId);
+    });
+    return true;
+  }
   const current = get<any>('SELECT temperature FROM leads WHERE id = ?', leadId);
   if (!current || current.temperature === value) return false;
   run(`UPDATE lead_suggestions SET status = 'replaced', decided_at = ? WHERE lead_id = ? AND kind = 'temperature' AND status = 'pending'`, nowIso(), leadId);

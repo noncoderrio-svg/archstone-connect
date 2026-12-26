@@ -1,5 +1,5 @@
 import { AlarmClock, BookmarkPlus, Columns3, CopyCheck, CopyPlus, Download, Flame, Hourglass, MessageCircle, Plus, Repeat, Rows3, Shuffle, Sparkles, Upload, UserCheck, UserX, Users } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
+import { Suspense, useEffect, useMemo, useRef, useState, type DragEvent, type FormEvent, type ReactNode } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { CountTabs, DATE_PRESETS, DatePill, FilterBar, FilterGroup, FilterPill, MultiPill, RangePill, SearchBox, dateBounds, toOptions, useFilters, type ActiveFilter } from '../components/Filters.tsx';
 import { BOARD_STAGES, DISPOSITIONS, SOURCES, STAGES, isLeadRole } from '../../../shared/domain.ts';
@@ -11,8 +11,18 @@ import {
 import { api, useApi } from '../lib/api.ts';
 import { LabelChip, useLabels } from '../components/Labels.tsx';
 import { FlagChips, LiveDot, type LivePerson } from '../components/LeadFlags.tsx';
+import { useWhose } from '../components/shared/useWhose.tsx';
+import { whoBody, type SharedRules } from '../components/shared/types.ts';
 import { useAuth } from '../lib/auth.tsx';
+import { lazyPage } from '../lib/lazy.ts';
 import { ago, dueLabel, lakhs, parseCsv, prettyPhone } from '../lib/format.ts';
+
+// Admins only, so these load on their own. The server sends "shared" to nobody else.
+const SharedChip = lazyPage(() => import('../components/shared/SharedChip.tsx'));
+const ShareDialog = lazyPage(() => import('../components/shared/ShareDialog.tsx'));
+const Shared = ({ lead }: { lead: any }) => (lead.shared && lead.people ? <Suspense fallback={null}><SharedChip people={lead.people} /></Suspense> : null);
+/** Several people working a shared lead is the plan, not a warning. */
+const flagsOf = (l: any) => (l.shared && l.flags ? { ...l.flags, callers: [] } : l.flags);
 
 export function AddLeadModal({ onClose }: { onClose: () => void }) {
   const nav = useNavigate();
@@ -127,17 +137,22 @@ function LeadRow({ lead, children }: { lead: any; children: ReactNode }) {
 function Board({ leads, onMoved }: { leads: any[]; onMoved: () => void }) {
   const { run } = useAction();
   const [over, setOver] = useState('');
+  const { ask, dialog } = useWhose();
   const drop = async (e: DragEvent, stage: string) => {
     e.preventDefault();
     setOver('');
     const id = e.dataTransfer.getData('text/plain');
-    if (id) {
-      await run(() => api.post(`/leads/${id}/stage`, { stage }));
-      onMoved();
-    }
+    if (!id) return;
+    // On a shared lead the board shows a summary, so a move is for one person's part.
+    const lead = leads.find((l) => String(l.id) === id);
+    const who = lead?.shared && lead.people ? await ask({ title: `Move to ${stage}: whose part?`, people: lead.people.map((p: any) => ({ ...p, user_id: p.id })) }) : {};
+    if (!who) return;
+    await run(() => api.post(`/leads/${id}/stage`, { stage, ...whoBody(who) }));
+    onMoved();
   };
   return (
     <div className="scroll-thin flex gap-3 overflow-x-auto pb-3">
+      {dialog}
       {BOARD_STAGES.map((stage) => {
         const cards = leads.filter((l) => l.stage === stage);
         return (
@@ -158,6 +173,7 @@ function Board({ leads, onMoved }: { leads: any[]; onMoved: () => void }) {
                   <span className="flex items-center justify-between gap-2"><span className="truncate font-medium text-ink">{l.name}</span><TempBadge value={l.temperature} score={l.score} /></span>
                   <span className="mt-0.5 block truncate text-[13px] text-muted"><b className="font-semibold text-ink">{lakhs(l.budget_lakhs)}</b> · {l.project_name ?? 'No project'}</span>
                   <span className="block truncate text-xs text-muted">{l.owner_name ?? 'Unassigned'}</span>
+                  <Shared lead={l} />
                 </Link>
               ))}
             </div>
@@ -230,6 +246,9 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
   const navigate = useNavigate();
   const [selected, setSelected] = useState<number[]>([]);
   const [assignee, setAssignee] = useState('');
+  const { data: rules } = useApi<{ settings: SharedRules }>(user!.role === 'admin' ? '/shared-leads/settings' : null);
+  const canShare = Boolean(rules?.settings.enabled);
+  const [sharing, setSharing] = useState(false);
   const { busy, run } = useAction();
 
   // ?new=1 opens the Add lead window once, then the key is removed from the address.
@@ -333,6 +352,7 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
     // Warning tags: the customer enquired again, may be a duplicate, or several staff worked the lead this week.
     { key: 'repeat', label: 'Enquired again', icon: <Repeat size={14} />, on: f.flag === 'repeat', count: undefined, toggle: () => setFilter('flag', f.flag === 'repeat' ? '' : 'repeat') },
     { key: 'duplicate', label: 'Possible duplicates', icon: <CopyPlus size={14} />, on: f.flag === 'duplicate', count: undefined, toggle: () => setFilter('flag', f.flag === 'duplicate' ? '' : 'duplicate') },
+    ...(user!.role === 'admin' && (canShare || f.flag === 'shared') ? [{ key: 'shared', label: 'Shared', icon: <Users size={14} />, on: f.flag === 'shared', count: undefined, toggle: () => setFilter('flag', f.flag === 'shared' ? '' : 'shared') }] : []),
     { key: 'callers', label: 'Several callers', icon: <Users size={14} />, on: f.flag === 'callers', count: undefined, toggle: () => setFilter('flag', f.flag === 'callers' ? '' : 'callers') },
   ];
   const nameOf = (list: { value: string; label: string }[], v: string) => list.find((o) => o.value === v)?.label ?? v;
@@ -360,7 +380,7 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
     ...chip('configuration', 'Home type', f.configuration),
     ...chip('unread', 'Unread'),
     ...chip('waiting', 'Waiting'),
-    ...chip('flag', { repeat: 'Enquired again', duplicate: 'Possible duplicates', callers: 'Several callers' }[f.flag] ?? f.flag),
+    ...chip('flag', { repeat: 'Enquired again', duplicate: 'Possible duplicates', callers: 'Several callers', shared: 'Shared' }[f.flag] ?? f.flag),
   ];
   const sortPill = <FilterPill label="Sort" value={f.sort} options={SORTS} onChange={(v) => setFilter('sort', v)} clearable={false} />;
   const moreItems = [
@@ -475,6 +495,7 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
           </Select>
           <Button variant="primary" size="sm" busy={busy} disabled={!assignee} onClick={assign}>Assign</Button>
           <Button size="sm" busy={busy} onClick={assignToMe}>Assign to me</Button>
+          {canShare && <Button size="sm" onClick={() => setSharing(true)}><Users size={15} />Share with</Button>}
         </ActionBar>
       )}
 
@@ -507,10 +528,11 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
                           <StageMeter stage={l.stage} />
                           {l.next_task_at && <NextFollowUp at={l.next_task_at} />}
                         </span>
-                        {(!!l.labels.length || l.flags?.enquiries > 1 || !!l.flags?.duplicate_ids.length || l.flags?.callers.length > 1) && (
+                        {(!!l.labels.length || l.shared || l.flags?.enquiries > 1 || !!l.flags?.duplicate_ids.length || l.flags?.callers.length > 1) && (
                           <span className="mt-1.5 flex flex-wrap items-center gap-1.5">
+                            <Shared lead={l} />
                             {l.labels.map((x: string) => <LabelChip key={x} name={x} catalog={catalog} />)}
-                            <FlagChips flags={l.flags} />
+                            <FlagChips flags={flagsOf(l)} />
                           </span>
                         )}
                         <LiveDot live={liveOf(l)} />
@@ -558,8 +580,8 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
                                 {!!l.unread_count && <Link to={`/inbox/${l.id}`} aria-label={`${l.unread_count} unread WhatsApp`} title="Open WhatsApp"><Badge tone="green"><MessageCircle size={12} />{l.unread_count}</Badge></Link>}
                               </span>
                               {l.email && !l.phone_masked && <span className="block max-w-44 truncate text-[13px] text-muted" title={l.email}>{l.email}</span>}
-                              {(!!l.labels.length || l.flags?.enquiries > 1 || !!l.flags?.duplicate_ids.length || l.flags?.callers.length > 1) && (
-                                <span className="mt-0.5 flex max-w-44 flex-wrap gap-1">{l.labels.map((x: string) => <LabelChip key={x} name={x} catalog={catalog} />)}<FlagChips flags={l.flags} /></span>
+                              {(!!l.labels.length || l.shared || l.flags?.enquiries > 1 || !!l.flags?.duplicate_ids.length || l.flags?.callers.length > 1) && (
+                                <span className="mt-0.5 flex max-w-44 flex-wrap gap-1"><Shared lead={l} />{l.labels.map((x: string) => <LabelChip key={x} name={x} catalog={catalog} />)}<FlagChips flags={flagsOf(l)} /></span>
                               )}
                               <LiveDot live={liveOf(l)} />
                               {l.last_comment && <span className="block max-w-44 truncate text-xs text-muted" title={l.last_comment}>{l.last_comment}</span>}
@@ -607,6 +629,12 @@ function LeadsPage({ mode }: { mode: 'enquiries' | 'campaign' }) {
         </p>
       )}
 
+      {sharing && (
+        <Suspense fallback={null}>
+          <ShareDialog leadIds={selected} name={data?.leads.find((l: any) => l.id === selected[0])?.name} ownerId={data?.leads.find((l: any) => l.id === selected[0])?.owner_id}
+            onClose={() => setSharing(false)} onDone={() => { setSharing(false); setSelected([]); void reload(); }} />
+        </Suspense>
+      )}
       {modal === 'add' && <AddLeadModal onClose={() => setModal(null)} />}
       {modal === 'import' && <ImportModal onClose={() => setModal(null)} onDone={reload} />}
     </Page>

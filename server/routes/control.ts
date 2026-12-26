@@ -12,11 +12,12 @@ import { config } from '../config.ts';
 import { all, get, getSetting, nowIso, run, setSetting, tx } from '../db.ts';
 import { askAssistant, writeTemplate } from '../services/ai.ts';
 import { type ConversationQuery, conversationThread, listConversations } from '../services/conversations.ts';
-import { audit, visibleLead, workableLead } from '../services/core.ts';
+import { audit } from '../services/core.ts';
 import { istDayStart } from '../services/phoneCalls.ts';
 import { buildReport } from '../services/reports.ts';
 import { dataDir, encryptText } from '../services/secrets.ts';
-import { requestHistorySync, sendMediaMessage } from '../services/whatsapp.ts';
+import { leadView, listedTaskSql, personSql, sharedSql, viewLead, workLead, workSql } from '../services/sharedLeads.ts';
+import { assertChat, requestHistorySync, sendMediaMessage } from '../services/whatsapp.ts';
 
 export const control = Router();
 export const publicMedia = Router();
@@ -264,7 +265,7 @@ publicMedia.get('/media/:token/:name', (req, res) => {
 
 control.post('/inbox/:leadId/media', async (req, res) => {
   assertCan(req.user, 'whatsapp.send');
-  const lead = workableLead(req.user, Number(req.params.leadId));
+  const lead = assertChat(req.user, workLead(req.user, Number(req.params.leadId)));
   const { media_id, caption } = z.object({ media_id: z.number().int(), caption: z.string().trim().max(900).optional() }).parse(req.body);
   const m = get<any>('SELECT * FROM media_assets WHERE id = ?', media_id);
   if (!m) throw new HttpError(404, 'File not found.');
@@ -284,19 +285,19 @@ control.post('/ai/assistant', async (req, res) => {
     history: z.array(z.object({ role: z.enum(['user', 'assistant']), text: z.string().max(50_000).transform((t) => t.slice(0, 1500)) }))
       .transform((h) => h.slice(-8)).default([]),
   }).parse(req.body);
-  const lead = b.lead_id ? visibleLead(req.user, b.lead_id) : null;
+  const lead = b.lead_id ? viewLead(req.user, b.lead_id) : null;
   const context = {
     you: { name: req.user.name, role: req.user.role },
     projects: all('SELECT name, location, configuration, type, price_from_lakhs, rera_number, status FROM projects'),
     files: all('SELECT title, kind FROM media_assets ORDER BY id DESC LIMIT 40'),
     report: req.user.permissions.includes('reports.view') ? buildReport(req.user, 30) : undefined,
     my_open_followups: all(
-      `SELECT t.type, t.due_at, l.name AS lead FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE t.owner_id = ? AND t.completed_at IS NULL ORDER BY t.due_at LIMIT 15`,
+      `SELECT t.type, t.due_at, l.name AS lead FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE t.owner_id = ? AND t.completed_at IS NULL AND ${listedTaskSql(req.user, 't')} ORDER BY t.due_at LIMIT 15`,
       req.user.id,
     ),
   };
   audit(req, 'ai.assistant', 'lead', lead?.id ?? '', b.question.slice(0, 120));
-  res.json({ text: await askAssistant(context, lead, b.question, b.history) });
+  res.json({ text: await askAssistant(context, lead, b.question, b.history, req.user) });
 });
 
 control.post('/ai/template', requirePermission('template.manage'), async (req, res) => {
@@ -313,8 +314,11 @@ control.get('/conversations/:leadId', requirePermission('whatsapp.monitor'), (re
   res.json(conversationThread(req, Number(req.params.leadId), Number(req.query.number ?? 0)));
 });
 
-control.get('/monitor', requirePermission('whatsapp.monitor'), (_req, res) => {
+control.get('/monitor', requirePermission('whatsapp.monitor'), (req, res) => {
   const today = istDayStart();
+  // On shared leads a monitor who is not an admin sees only the leads they can open, and only the work they may see on them.
+  const mine = req.user.role === 'admin' ? '1 = 1'
+    : `${workSql(req.user, 'activities', 'a')} AND (NOT ${sharedSql('a.lead_id')} OR a.lead_id IN (SELECT q.id FROM ${leadView(req.user).from} q WHERE q.shared = 1))`;
   const staff = all<any>(
     `SELECT u.id, u.name, u.role, u.last_login_at, n.display_number,
       (SELECT COUNT(*) FROM wa_messages m WHERE m.actor_id = u.id AND m.created_at >= ?) AS messages,
@@ -336,8 +340,8 @@ control.get('/monitor', requirePermission('whatsapp.monitor'), (_req, res) => {
       today, today, today,
     ),
     feed: all(
-      `SELECT a.id, a.type, a.title, a.created_at, u.name AS actor, l.id AS lead_id, l.name AS lead_name FROM activities a
-       LEFT JOIN users u ON u.id = a.actor_id JOIN leads l ON l.id = a.lead_id WHERE a.hidden_at IS NULL ORDER BY a.id DESC LIMIT 40`,
+      `SELECT a.id, a.type, a.title, a.created_at, ${personSql(req.user, 'u', 'a.lead_id')} AS actor, l.id AS lead_id, l.name AS lead_name FROM activities a
+       LEFT JOIN users u ON u.id = a.actor_id JOIN leads l ON l.id = a.lead_id WHERE a.hidden_at IS NULL AND ${mine} ORDER BY a.id DESC LIMIT 40`,
     ),
     pending_broadcasts: all(
       `SELECT c.id, c.name, u.name AS created_by_name FROM wa_campaigns c LEFT JOIN users u ON u.id = c.created_by WHERE c.status = 'pending_approval'`,

@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.PushPin
 import androidx.compose.material.icons.outlined.ToggleOn
 import androidx.compose.material3.Text
@@ -77,6 +78,7 @@ internal fun FeaturesTab(api: SettingsApi, onBack: () -> Unit) {
                         }
                     }
                 }
+                SharedLeadsCard()
                 ResetPinsCard()
             }
         }
@@ -97,6 +99,35 @@ internal fun FeaturesTab(api: SettingsApi, onBack: () -> Unit) {
                 }
             },
         )
+    }
+}
+
+/**
+ * The switch and limits of shared leads (admins only, PUT /shared-leads/settings). It is not one of the company switches
+ * above on purpose: those go to every signed-in person, and callers must not learn that this one exists. When the
+ * server does not answer (an older one), the card is not there.
+ */
+@Composable
+internal fun SharedLeadsCard() {
+    val api = LocalSettingsApi.current ?: return
+    val load = rememberLoad(Unit) { api.get("/shared-leads/settings") }
+    val run = rememberRunner()
+    val saved = load.data?.obj("settings")?.takeIf { it.containsKey("enabled") } ?: return
+    var s by remember(saved) { mutableStateOf(saved) }
+    val ranges = listOf(Triple("max_people", 2L, 20L), Triple("gap_minutes", 0L, 1440L), Triple("daily_limit", 0L, 20L))
+    val ok = ranges.all { (k, lo, hi) -> s.long(k)?.let { it in lo..hi } == true }
+    SectionCard("Shared leads", icon = Icons.Outlined.Groups, iconTone = Tone.Brand, hint = "Only admins see this. Callers never learn that a lead is shared.") {
+        Column(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Let several people work one lead", style = CrmText.rowTitle, color = Crm.colors.ink, modifier = Modifier.weight(1f))
+                CrmSwitch(s.flag("enabled"), { s = s.with("enabled", it) }, "Shared leads: ${if (s.flag("enabled")) "on" else "off"}")
+            }
+            Muted("When this is off, nothing new can be shared. Leads already shared stay private to each person.")
+            NumField("Most people on one lead", s.long("max_people"), { s = s.with("max_people", it) }, min = 2, max = 20)
+            NumField("Minutes between callers", s.long("gap_minutes"), { s = s.with("gap_minutes", it) }, min = 0, max = 1440)
+            NumField("Calls to one customer a day", s.long("daily_limit"), { s = s.with("daily_limit", it) }, hint = "0 means no limit. The queue waits quietly; nobody is refused.", min = 0, max = 20)
+            CrmButton("Save shared leads", { run.run("Shared leads saved", onDone = { load.reload() }) { api.put("/shared-leads/settings", s) } }, enabled = ok && s != saved, loading = run.busy)
+        }
     }
 }
 

@@ -1,13 +1,14 @@
 import { randomBytes, createHmac, timingSafeEqual } from 'node:crypto';
-import { HttpError, type SessionUser } from '../auth.ts';
+import { HttpError, userById, type SessionUser } from '../auth.ts';
 import { config, whatsappLive } from '../config.ts';
 import { all, get, getSetting, minutesFromNow, nowIso, run, setSetting, tx } from '../db.ts';
 import { classifyWithAi } from './ai.ts';
 import { BOT_GREETING, botStep, type BotLanguage, type BotProject } from './bot.ts';
-import { broadcast, leadScope, normalizePhone, notify } from './core.ts';
+import { broadcast, normalizePhone, notify } from './core.ts';
 import { classifyMessage } from './insight.ts';
 import { assignLead, ingestLead, logActivity, markResponded, nextTelecaller, rescore } from './leads.ts';
 import { decryptText } from './secrets.ts';
+import { ints, isShared, leadView, memberOf, partLead, scorePart, seesPerson, settleConsent, tagWork, takesWork, untagWork, updatePart, workOwnerOf, workPeople, type PartFields } from './sharedLeads.ts';
 
 const STOP_WORDS = ['stop', 'unsubscribe', 'opt out', 'optout', 'cancel', 'band karo', 'बंद करो', 'रोको'];
 const WINDOW_MS = 24 * 3600 * 1000;
@@ -20,6 +21,87 @@ export const formatIst = (s: string) =>
 /** WhatsApp allows free-form replies only for 24 hours after the customer last wrote. */
 export const windowOpen = (lead: { last_inbound_at: string | null }) =>
   Boolean(lead.last_inbound_at && Date.now() - asUtc(lead.last_inbound_at) < WINDOW_MS);
+
+// ---------- Shared leads: the chat belongs to the main person ----------
+export const NO_CHAT = 'WhatsApp is not available for this lead.';
+
+/** Who owns the chat of a shared lead. Null on a lead with one owner, where nothing here applies. */
+const mainPersonOf = (leadId: number): number | null =>
+  (isShared(leadId) ? get<{ owner_id: number | null }>('SELECT owner_id FROM leads WHERE id = ?', leadId)?.owner_id ?? null : null);
+
+/** The lead as this person has it (the main person when none is named). A lead with one owner comes back as given. */
+function leadOf(lead: any, personId?: number | null) {
+  if (!isShared(lead.id)) return lead;
+  const who = personId ?? mainPersonOf(lead.id);
+  return (who != null && partLead(lead.id, who)) || lead;
+}
+
+/** May this person see the WhatsApp chat of this lead? On a shared lead: the main person, whoever they report to, and admins. */
+export function hasChat(user: SessionUser, leadId: number) {
+  if (user.role === 'admin' || !isShared(leadId)) return true;
+  const main = mainPersonOf(leadId);
+  return main != null && seesPerson(user, main);
+}
+
+/**
+ * Stops anyone who may not use this chat, always with the same words. Returns the lead to write from: on a shared lead the
+ * main person's side of it, so the project, the name and a closed part are theirs. An admin is held back only by "Stop everyone".
+ */
+export function assertChat(user: SessionUser, lead: any) {
+  if (!hasChat(user, lead.id)) throw new HttpError(422, NO_CHAT);
+  if (!isShared(lead.id)) return lead;
+  const chat = leadOf(lead);
+  if (user.role !== 'admin') return chat;
+  // An admin reads the whole chat, so the reply window and the consent are the lead's own, not what the main person may know of them.
+  return { ...chat, ...get<any>('SELECT do_not_contact, last_inbound_at, wa_opt_in, wa_opted_out_at FROM leads WHERE id = ?', lead.id)! };
+}
+
+/** The same check inside every send by a person, so a route that forgets it still sends nothing. */
+function chatBy(actorId: number, lead: any) {
+  if (!isShared(lead.id)) return lead;
+  const actor = userById(actorId);
+  if (!actor) throw new HttpError(422, NO_CHAT);
+  return assertChat(actor, lead);
+}
+
+/** Whose work a timeline row about the chat is: the main person's, unless the one who did it is on the lead. */
+function chatRow(leadId: number, actorId: number | null = null): { for?: number } {
+  const main = mainPersonOf(leadId);
+  if (main == null) return {};
+  const own = memberOf(leadId, actorId);
+  return own && own.status !== 'removed' ? {} : { for: main };
+}
+
+/** A staff member's own number that is not the main person's. What passes there stays out of the main person's chat. */
+const otherNumber = (leadId: number, number: { user_id?: number | null } | null | undefined) =>
+  Boolean(number?.user_id && isShared(leadId) && number.user_id !== mainPersonOf(leadId));
+
+/**
+ * Says whose a new message on a shared lead is. What passes on someone's own number stays theirs, also when that number is later
+ * removed or given to another person, or the lead gets a new main person. Clears an old row first: ids of deleted messages are used again.
+ */
+function markMessage(leadId: number, messageId: number, personId: number | null | undefined) {
+  if (!isShared(leadId)) return;
+  untagWork('message', messageId);
+  if (personId) tagWork('message', messageId, personId, leadId);
+}
+
+/** Tells the owner about the chat. On a shared lead: the main person while their part is open, else the admins. */
+function tellChat(leadId: number, ownerId: number | null, title: string, body: string, link: string, options: { kind?: string; adminsOnly?: boolean } = {}) {
+  const { adminsOnly, ...rest } = options;
+  if (!isShared(leadId)) return notify(ownerId, title, body, link, rest);
+  const main = mainPersonOf(leadId);
+  if (!adminsOnly && memberOf(leadId, main)?.status === 'active') return notify(main, title, body, link, rest);
+  for (const a of all<{ id: number }>(`SELECT id FROM users WHERE role = 'admin' AND status = 'active'`)) notify(a.id, title, body, link, rest);
+}
+
+/** What the customer told the bot: on the lead, and on a shared lead also on the main person's part. Nobody else's part changes. */
+function saveAnswers(leadId: number, answers: PartFields) {
+  const values = answers as Record<string, string | number | null>;
+  for (const key of Object.keys(values)) run(`UPDATE leads SET ${key} = ? WHERE id = ?`, values[key], leadId);
+  const main = mainPersonOf(leadId);
+  if (main != null && Object.keys(values).length) updatePart(leadId, main, answers);
+}
 
 // ---------- Template rendering ----------
 export const templateVars = (body: string) => [...body.matchAll(/\{\{(\w+)\}\}/g)].map((m) => m[1]);
@@ -66,6 +148,12 @@ export function sendBlockers(lead: any, template?: any): string[] {
  */
 export function pickNumber(lead: any, actorId?: number | null) {
   const active = (sql: string, v: number) => get<any>(`SELECT * FROM wa_numbers WHERE status = 'active' AND ${sql} = ?`, v);
+  const main = mainPersonOf(lead.id);
+  if (main != null) {
+    // Only the company's numbers or the main person's own: on anyone else's the message would be missing from their chat.
+    const used = lead.wa_number_id ? active('id', lead.wa_number_id) : undefined;
+    return (used && !otherNumber(lead.id, used) ? used : undefined) ?? active('user_id', main) ?? null;
+  }
   return (
     (lead.wa_number_id && active('id', lead.wa_number_id)) ||
     (actorId && active('user_id', actorId)) ||
@@ -104,15 +192,23 @@ function simulateProgress(waId: string) {
 function insertOutbound(args: {
   leadId: number; body: string; templateId?: number | null; campaignId?: number | null; status: string; actorId?: number | null;
   mediaUrl?: string; mediaType?: string;
+  /** Shared leads: a message about this person's work, who is not the main person. It stays out of the main person's chat. */
+  aside?: number | null;
 }) {
   const lead = get<any>('SELECT id, wa_number_id, owner_id FROM leads WHERE id = ?', args.leadId);
-  const number = pickNumber(lead, args.actorId);
+  // Never on the main person's own number: they would find the message in WhatsApp on their phone.
+  const number = args.aside ? get<any>(`SELECT * FROM wa_numbers WHERE status = 'active' AND user_id = ?`, args.aside) ?? null : pickNumber(lead, args.actorId);
   const { id } = run(
     `INSERT INTO wa_messages(lead_id, direction, body, template_id, campaign_id, status, simulated, actor_id, media_url, media_type, number_id)
      VALUES(?, 'out', ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     args.leadId, args.body, args.templateId ?? null, args.campaignId ?? null, args.status, numberLive(number) ? 0 : 1, args.actorId ?? null,
     args.mediaUrl ?? '', args.mediaType ?? '', number?.id ?? null,
   );
+  if (isShared(args.leadId)) {
+    markMessage(args.leadId, id, args.aside ?? number?.user_id);
+    if (!args.aside) run('UPDATE leads SET last_message_at = ?, wa_number_id = ? WHERE id = ?', nowIso(), number?.id ?? null, args.leadId);
+    return id;
+  }
   run('UPDATE leads SET last_message_at = ?, wa_number_id = COALESCE(wa_number_id, ?) WHERE id = ?', nowIso(), number?.id ?? null, args.leadId);
   return id;
 }
@@ -134,7 +230,7 @@ async function dispatch(messageId: number, extra: Record<string, string> = {}) {
     let waId: string;
     const number = m.number_id ? get<any>('SELECT * FROM wa_numbers WHERE id = ?', m.number_id) : null;
     if (numberLive(number)) {
-      const lead = get<any>('SELECT * FROM leads WHERE id = ?', m.lead_id);
+      const lead = leadOf(get<any>('SELECT * FROM leads WHERE id = ?', m.lead_id), m.campaign_id ? null : workOwnerOf('message', m.id));
       const vars = varsFor(lead, extra);
       let payload: Record<string, unknown>;
       if (m.template_id) {
@@ -163,39 +259,49 @@ async function dispatch(messageId: number, extra: Record<string, string> = {}) {
 }
 
 export async function sendText(lead: any, body: string, actorId: number | null) {
+  lead = actorId ? chatBy(actorId, lead) : leadOf(lead);
   const blockers = sendBlockers(lead);
   if (blockers.length) throw new HttpError(422, blockers[0]);
   if (!windowOpen(lead)) throw new HttpError(422, 'The 24-hour reply window is closed. Send an approved template instead.');
   const id = insertOutbound({ leadId: lead.id, body, status: 'queued', actorId });
-  markResponded(lead.id);
+  markResponded(lead.id, actorId);
   if (actorId) run(`UPDATE leads SET bot_state = 'done' WHERE id = ?`, lead.id); // A person has taken over.
-  logActivity(lead.id, 'whatsapp', 'WhatsApp message sent', body, actorId);
+  logActivity(lead.id, 'whatsapp', 'WhatsApp message sent', body, actorId, chatRow(lead.id, actorId));
   await dispatch(id);
   return get('SELECT * FROM wa_messages WHERE id = ?', id);
 }
 
+/**
+ * Sends an approved template. With an actor it is a message in the chat. Without one it is automatic: on a shared lead it is then
+ * about the person whose view `lead` is (their visit, their project), and it stays out of the chat unless they are the main person.
+ */
 export async function sendTemplate(lead: any, templateId: number, actorId: number | null, extra: Record<string, string> = {}) {
+  const main = mainPersonOf(lead.id);
+  const about = actorId || main == null ? null : automaticFor(lead);
+  const aside = about != null && about !== main ? about : null;
+  lead = actorId ? chatBy(actorId, lead) : workingLead(lead, about);
   const template = get<any>('SELECT * FROM wa_templates WHERE id = ?', templateId);
   if (!template) throw new HttpError(404, 'Template not found.');
   const blockers = sendBlockers(lead, template);
   if (blockers.length) throw new HttpError(422, blockers[0]);
   const body = renderTemplate(template.body, varsFor(lead, extra));
   const media = template.header_type !== 'NONE' ? { mediaUrl: template.header_url, mediaType: template.header_type.toLowerCase() } : {};
-  const id = insertOutbound({ leadId: lead.id, body, templateId, status: 'queued', actorId, ...media });
-  if (actorId) markResponded(lead.id);
-  logActivity(lead.id, 'whatsapp', `WhatsApp template sent: ${template.name}`, body, actorId);
+  const id = insertOutbound({ leadId: lead.id, body, templateId, status: 'queued', actorId, aside, ...media });
+  if (actorId) markResponded(lead.id, actorId);
+  logActivity(lead.id, 'whatsapp', `WhatsApp template sent: ${template.name}`, body, actorId, aside ? { for: aside } : chatRow(lead.id, actorId));
   await dispatch(id, extra);
   return get('SELECT * FROM wa_messages WHERE id = ?', id);
 }
 
 /** Sends an image, video or document link, such as a brochure, inside the 24-hour window. */
 export async function sendMediaMessage(lead: any, url: string, kind: string, caption: string, actorId: number) {
+  lead = chatBy(actorId, lead);
   const blockers = sendBlockers(lead);
   if (blockers.length) throw new HttpError(422, blockers[0]);
   if (!windowOpen(lead)) throw new HttpError(422, 'The 24-hour reply window is closed. Send an approved template instead.');
   const id = insertOutbound({ leadId: lead.id, body: caption, status: 'queued', actorId, mediaUrl: url, mediaType: kind });
-  markResponded(lead.id);
-  logActivity(lead.id, 'whatsapp', 'File sent on WhatsApp', caption, actorId);
+  markResponded(lead.id, actorId);
+  logActivity(lead.id, 'whatsapp', 'File sent on WhatsApp', caption, actorId, chatRow(lead.id, actorId));
   await dispatch(id);
   return get('SELECT * FROM wa_messages WHERE id = ?', id);
 }
@@ -219,8 +325,29 @@ export async function sendToStaff(phone: string, templateName: string, vars: Rec
   return 'sent';
 }
 
-/** Runs an automation's template, quietly skipping contacts it must not reach. */
+/**
+ * leadOf for an automatic message about someone's own work. A visit planned by a person who has handed the lead over still needs its
+ * code to reach the customer, as on any other lead.
+ */
+function workingLead(lead: any, personId?: number | null) {
+  const own = leadOf(lead, personId);
+  const part = personId != null ? memberOf(lead.id, personId) : undefined;
+  if (!part || part.closed_reason !== 'handed_over' || !takesWork(part)) return own;
+  return { ...own, do_not_contact: 0 };
+}
+
+/** The person an automatic message on a shared lead is about: whoever's view of the lead this is, else the main person. */
+function automaticFor(lead: any): number | null {
+  const part = memberOf(lead.id, lead.owner_id);
+  return part && part.status !== 'removed' ? part.user_id : mainPersonOf(lead.id);
+}
+
+/**
+ * Runs an automation's template, quietly skipping contacts it must not reach. On a shared lead pass the lead as the person
+ * concerned has it (partLead), for example the one who booked the visit. A closed part gets no automatic messages.
+ */
 export async function sendAutomation(key: string, lead: any, extra: Record<string, string> = {}) {
+  if (isShared(lead.id)) lead = workingLead(lead, automaticFor(lead));
   // A welcome is unasked-for contact, so it needs consent even though it is a utility template.
   if (key === 'welcome' && !lead.wa_opt_in) return false;
   const auto = get<any>('SELECT * FROM automations WHERE key = ? AND enabled = 1', key);
@@ -253,6 +380,8 @@ async function botSay(leadId: number, body: string) {
 
 /** Runs the chatbot for this message. Returns true if the bot handled it. */
 async function runBot(lead: any, text: string, isNew: boolean) {
+  const main = mainPersonOf(lead.id);
+  if (main != null && leadOf(lead, main).do_not_contact) return false; // The main person's part is closed, so nobody would take over.
   const auto = get<any>(`SELECT enabled FROM automations WHERE key = 'chatbot'`);
   if (!auto?.enabled || lead.do_not_contact) return false;
   const projects = all<BotProject>(
@@ -262,7 +391,7 @@ async function runBot(lead: any, text: string, isNew: boolean) {
     if (!projects.length) return false;
     // A hoarding QR code pre-fills the project name in the first message.
     const named = projects.find((p) => text.toLowerCase().includes(p.name.toLowerCase()));
-    if (named) run('UPDATE leads SET project_id = ? WHERE id = ?', named.id, lead.id);
+    if (named) saveAnswers(lead.id, { project_id: named.id });
     run(`UPDATE leads SET bot_state = 'language', bot_tries = 0 WHERE id = ?`, lead.id);
     await botSay(lead.id, BOT_GREETING);
     return true;
@@ -274,27 +403,55 @@ async function runBot(lead: any, text: string, isNew: boolean) {
   if (step.language) {
     run('UPDATE leads SET language = ? WHERE id = ?', step.language, lead.id);
     const owner = lead.owner_id ? get<any>('SELECT languages FROM users WHERE id = ?', lead.owner_id) : null;
-    if (owner?.languages && !owner.languages.split(',').includes(step.language)) {
+    // People on a shared lead are chosen by an admin, so it never moves by itself.
+    if (main == null && owner?.languages && !owner.languages.split(',').includes(step.language)) {
       const better = nextTelecaller(lead.project_id, step.language);
       if (better && better.id !== lead.owner_id) assignLead(lead.id, better.id, better.id, `Speaks the customer's language (${step.language})`);
     }
   }
   const s = step.save ?? {};
-  if ('project_id' in s) run('UPDATE leads SET project_id = ? WHERE id = ?', s.project_id ?? null, lead.id);
-  if (s.configuration) run('UPDATE leads SET configuration = ? WHERE id = ?', s.configuration, lead.id);
-  if (s.timeline) run('UPDATE leads SET timeline = ? WHERE id = ?', s.timeline, lead.id);
-  if (s.budget_lakhs) run('UPDATE leads SET budget_lakhs = ? WHERE id = ?', s.budget_lakhs, lead.id);
+  saveAnswers(lead.id, {
+    ...('project_id' in s ? { project_id: s.project_id ?? null } : {}), ...(s.configuration ? { configuration: s.configuration } : {}),
+    ...(s.timeline ? { timeline: s.timeline } : {}), ...(s.budget_lakhs ? { budget_lakhs: s.budget_lakhs } : {}),
+  });
   await botSay(lead.id, step.reply);
 
   if (step.finished || step.handover) {
     const title = step.finished ? 'Chatbot finished collecting details' : 'Chatbot handed over to the team';
-    logActivity(lead.id, 'bot', title, step.wantsVisit ? 'Customer wants a site visit.' : '');
-    notify(lead.owner_id, step.wantsVisit ? 'Customer wants a site visit' : 'WhatsApp lead is ready for you', lead.name, `/leads/${lead.id}`);
+    logActivity(lead.id, 'bot', title, step.wantsVisit ? 'Customer wants a site visit.' : '', null, chatRow(lead.id));
+    tellChat(lead.id, lead.owner_id, step.wantsVisit ? 'Customer wants a site visit' : 'WhatsApp lead is ready for you', lead.name, `/leads/${lead.id}`);
     if (step.wantsVisit && lead.owner_id) {
       run('INSERT INTO tasks(lead_id, owner_id, type, due_at, notes) VALUES(?, ?, ?, ?, ?)', lead.id, lead.owner_id, 'Call back', minutesFromNow(60), 'Fix a site visit time');
     }
   }
   return true;
+}
+
+const isStop = (text: string) => STOP_WORDS.includes(text.trim().toLowerCase());
+
+/** The customer's own word: no more WhatsApp messages from anyone. */
+function optOut(leadId: number, words: string, row: { for?: number }) {
+  run('UPDATE leads SET wa_opted_out_at = ?, wa_opt_in = 0 WHERE id = ?', nowIso(), leadId);
+  if (isShared(leadId)) settleConsent(leadId);
+  logActivity(leadId, 'compliance', 'Opted out of WhatsApp', `Customer sent "${words}"`, null, row);
+}
+
+/** WhatsApp replies count for whoever has the chat. */
+function scoreChat(leadId: number) {
+  const main = mainPersonOf(leadId);
+  if (main == null) rescore(leadId);
+  else scorePart(leadId, main);
+}
+
+/** The customer of a shared lead wrote to a staff member who is not the main person. Kept, and only the admins are told. */
+function receivedElsewhere(leadId: number, body: string) {
+  if (isStop(body)) optOut(leadId, body, {});
+  else {
+    const lead = get<{ name: string }>('SELECT name FROM leads WHERE id = ?', leadId)!;
+    tellChat(leadId, null, 'New WhatsApp message', `${lead.name}: ${body.slice(0, 80)}`, `/inbox/${leadId}`, { kind: 'message', adminsOnly: true });
+  }
+  broadcast('inbox');
+  broadcast('leads');
 }
 
 export async function receiveInbound(msg: { phone: string; name?: string; body: string; waId?: string; simulated?: boolean; numberId?: number | null }) {
@@ -317,17 +474,24 @@ export async function receiveInbound(msg: { phone: string; name?: string; body: 
       lead = { id: r.id };
       isNew = true;
     }
-    run(
+    const { id: messageId } = run(
       `INSERT INTO wa_messages(lead_id, direction, body, status, wa_id, simulated, number_id) VALUES(?, 'in', ?, 'received', ?, ?, ?)`,
       lead.id, msg.body, msg.waId ?? simulatedId(), msg.simulated ? 1 : 0, number?.id ?? null,
     );
+    markMessage(lead.id, messageId, number?.user_id);
+    if (otherNumber(lead.id, number)) {
+      // Not the main person's chat, so nothing of it moves. Only the admins read this row.
+      logActivity(lead.id, 'whatsapp', 'WhatsApp reply received', msg.body);
+      return { leadId: lead.id as number, isNew };
+    }
     run(
       `UPDATE leads SET last_inbound_at = ?, last_message_at = ?, unread_count = unread_count + 1, wa_number_id = COALESCE(?, wa_number_id) WHERE id = ?`,
       nowIso(), nowIso(), number?.id ?? null, lead.id,
     );
-    logActivity(lead.id, 'whatsapp', 'WhatsApp reply received', msg.body);
+    logActivity(lead.id, 'whatsapp', 'WhatsApp reply received', msg.body, null, chatRow(lead.id));
     return { leadId: lead.id as number, isNew };
   });
+  if (otherNumber(leadId, number)) return receivedElsewhere(leadId, msg.body);
 
   const insight = classifyMessage(msg.body);
   run('UPDATE leads SET sentiment = ?, intent = ? WHERE id = ?', insight.sentiment, insight.intent, leadId);
@@ -336,20 +500,20 @@ export async function receiveInbound(msg: { phone: string; name?: string; body: 
     .catch(() => undefined); // The rule-based result stands.
 
   const lead = get<any>('SELECT * FROM leads WHERE id = ?', leadId)!;
-  const text = msg.body.trim().toLowerCase();
-  if (STOP_WORDS.includes(text)) {
-    run('UPDATE leads SET wa_opted_out_at = ?, wa_opt_in = 0 WHERE id = ?', nowIso(), leadId);
-    logActivity(leadId, 'compliance', 'Opted out of WhatsApp', `Customer sent "${msg.body}"`);
+  if (isStop(msg.body)) {
+    optOut(leadId, msg.body, chatRow(leadId));
   } else if (!number?.phone_app && await runBot(lead, msg.body, isNew)) { // A person is on that phone, so the bot stays out of it.
-    rescore(leadId);
+    scoreChat(leadId);
   } else {
-    rescore(leadId);
+    scoreChat(leadId);
     // The name stays out of the title, because titles appear on the lock screen.
-    notify(lead.owner_id, 'New WhatsApp message', `${lead.name}: ${msg.body.slice(0, 80)}`, `/inbox/${leadId}`, { kind: 'message' });
+    tellChat(leadId, lead.owner_id, 'New WhatsApp message', `${lead.name}: ${msg.body.slice(0, 80)}`, `/inbox/${leadId}`, { kind: 'message' });
     if (!number?.phone_app && (isAfterHours() || isNew)) {
       const reply = get<any>(`SELECT enabled FROM automations WHERE key = 'after_hours'`);
       const lastBot = get<any>(
-        `SELECT 1 AS x FROM wa_messages WHERE lead_id = ? AND direction = 'out' AND actor_id IS NULL AND created_at > ?`,
+        // An automatic message about someone else's work must not change what happens in this chat.
+        `SELECT 1 AS x FROM wa_messages m WHERE m.lead_id = ? AND m.direction = 'out' AND m.actor_id IS NULL AND m.created_at > ?
+           AND NOT EXISTS (SELECT 1 FROM lead_work_owner o JOIN leads ol ON ol.id = o.lead_id WHERE o.kind = 'message' AND o.ref_id = m.id AND o.user_id != ol.owner_id)`,
         leadId, minutesFromNow(-720),
       );
       if (reply?.enabled && !lastBot) {
@@ -393,7 +557,7 @@ export function receivePhoneEcho(echo: any, number: any | null, contactName?: st
     const original = get<any>('SELECT id, lead_id, body FROM wa_messages WHERE wa_id = ?', String(echo.edit?.original_message_id ?? ''));
     if (!original) return;
     run('UPDATE wa_messages SET body = ? WHERE id = ?', messageText(echo.edit?.message ?? {}), original.id);
-    logActivity(original.lead_id, 'whatsapp', 'WhatsApp message edited on phone', `Was: ${original.body}`, number?.user_id ?? null);
+    logActivity(original.lead_id, 'whatsapp', 'WhatsApp message edited on phone', `Was: ${original.body}`, number?.user_id ?? null, chatRow(original.lead_id, number?.user_id ?? null));
     broadcast('inbox');
     return;
   }
@@ -403,13 +567,15 @@ export function receivePhoneEcho(echo: any, number: any | null, contactName?: st
   const actorId = number?.user_id ?? null;
   tx(() => {
     const leadId = leadForChat(normalizePhone(`+${echo.to}`), contactName, number);
-    run(
+    const { id: messageId } = run(
       `INSERT INTO wa_messages(lead_id, direction, body, status, wa_id, actor_id, number_id, source) VALUES(?, 'out', ?, 'sent', ?, ?, ?, 'phone')`,
       leadId, body, echo.id, actorId, number?.id ?? null,
     );
-    run(`UPDATE leads SET last_message_at = ?, unread_count = 0, bot_state = 'done', wa_number_id = COALESCE(wa_number_id, ?) WHERE id = ?`, nowIso(), number?.id ?? null, leadId);
-    logActivity(leadId, 'whatsapp', 'WhatsApp sent from phone', body, actorId);
-    markResponded(leadId);
+    markMessage(leadId, messageId, number?.user_id);
+    if (!otherNumber(leadId, number)) run(`UPDATE leads SET last_message_at = ?, unread_count = 0, bot_state = 'done', wa_number_id = COALESCE(wa_number_id, ?) WHERE id = ?`, nowIso(), number?.id ?? null, leadId);
+    // From someone else's own number it is that person's work, if they are on the lead. Otherwise only the admins read it.
+    logActivity(leadId, 'whatsapp', 'WhatsApp sent from phone', body, actorId, otherNumber(leadId, number) ? {} : chatRow(leadId, actorId));
+    markResponded(leadId, actorId ?? mainPersonOf(leadId));
   });
   broadcast('inbox');
   broadcast('leads');
@@ -432,12 +598,13 @@ export function importHistory(value: any, number: any | null) {
           if (!m.id || get('SELECT 1 AS x FROM wa_messages WHERE wa_id = ?', m.id)) continue;
           const mine = !m.from_user_id && String(m.from ?? '').replace(/\D/g, '') === business;
           const at = new Date(Number(m.timestamp) * 1000).toISOString().slice(0, 19).replace('T', ' ');
-          run(
+          const { id: messageId } = run(
             `INSERT INTO wa_messages(lead_id, direction, body, status, wa_id, actor_id, number_id, source, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, 'phone', ?)`,
             leadId, mine ? 'out' : 'in', messageText(m), mine ? String(m.history_context?.status ?? 'sent').toLowerCase() : 'received', m.id,
             mine ? number?.user_id ?? null : null, number?.id ?? null, at,
           );
-          run(`UPDATE leads SET last_message_at = MAX(COALESCE(last_message_at, ''), ?), wa_number_id = COALESCE(wa_number_id, ?) WHERE id = ?`, at, number?.id ?? null, leadId);
+          markMessage(leadId, messageId, number?.user_id);
+          if (!otherNumber(leadId, number)) run(`UPDATE leads SET last_message_at = MAX(COALESCE(last_message_at, ''), ?), wa_number_id = COALESCE(wa_number_id, ?) WHERE id = ?`, at, number?.id ?? null, leadId);
         }
       });
     }
@@ -590,18 +757,24 @@ export interface Segment {
   inactive_days?: number | null;
 }
 
-/** Which leads a person's broadcast may reach. Null means all of them. */
-export function creatorLeadIds(userId: number | null): Set<number> | null {
-  const u = userId ? get<any>('SELECT id, role, data_scope FROM users WHERE id = ?', userId) : null;
-  if (!u) return null;
-  const project_ids = all<any>('SELECT project_id FROM user_projects WHERE user_id = ?', userId).map((p) => p.project_id as number);
-  const scope = leadScope({ ...u, project_ids } as SessionUser);
-  if (!scope.params.length && scope.sql === 'l.deleted_at IS NULL') return null;
-  return new Set(all<{ id: number }>(`SELECT l.id FROM leads l WHERE ${scope.sql}`, ...scope.params).map((l) => l.id));
+/**
+ * The leads a person's broadcast may reach, as they have them (leads `l`). On a shared lead that is only the main person's chat,
+ * or an admin's broadcast: for the others the lead simply does not match. With no creator on record, shared leads are left out.
+ */
+function broadcastFrom(creatorId: number | null | undefined) {
+  const u = creatorId ? get<any>('SELECT id, role, data_scope FROM users WHERE id = ?', creatorId) : null;
+  if (!u) return { from: 'leads', sql: 'l.deleted_at IS NULL AND NOT EXISTS (SELECT 1 FROM lead_members cm WHERE cm.lead_id = l.id)' };
+  const project_ids = all<any>('SELECT project_id FROM user_projects WHERE user_id = ?', u.id).map((p) => p.project_id as number);
+  const viewer = { ...u, project_ids } as SessionUser;
+  const people = workPeople(viewer);
+  const v = leadView(viewer);
+  if (people === 'all') return v;
+  return { from: v.from, sql: `${v.sql} AND (l.shared = 0 OR (SELECT cl.owner_id FROM leads cl WHERE cl.id = l.id) IN (${ints(people.users)}))` };
 }
 
-export function segmentLeads(segment: Segment) {
-  const where = ['l.deleted_at IS NULL'];
+export function segmentLeads(segment: Segment, creatorId?: number | null) {
+  const scope = broadcastFrom(creatorId);
+  const where = [scope.sql];
   const params: (string | number)[] = [];
   const list = (column: string, values?: (string | number)[]) => {
     if (!values?.length) return;
@@ -619,11 +792,11 @@ export function segmentLeads(segment: Segment) {
   if (segment.budget_min != null) { where.push('l.budget_lakhs >= ?'); params.push(segment.budget_min); }
   if (segment.budget_max != null) { where.push('l.budget_lakhs <= ?'); params.push(segment.budget_max); }
   if (segment.inactive_days) { where.push('l.last_activity_at <= ?'); params.push(minutesFromNow(-segment.inactive_days * 1440)); }
-  return all<any>(`SELECT l.* FROM leads l WHERE ${where.join(' AND ')}`, ...params);
+  return all<any>(`SELECT l.* FROM ${scope.from} l WHERE ${where.join(' AND ')} ORDER BY l.id`, ...params);
 }
 
-export function audiencePreview(segment: Segment, templateId: number | null, allowed: Set<number> | null) {
-  const leads = segmentLeads(segment).filter((l) => !allowed || allowed.has(l.id));
+export function audiencePreview(segment: Segment, templateId: number | null, creatorId: number) {
+  const leads = segmentLeads(segment, creatorId);
   const template = templateId ? get<any>('SELECT * FROM wa_templates WHERE id = ?', templateId) : undefined;
   const excluded: Record<string, number> = {};
   let eligible = 0;
@@ -647,14 +820,12 @@ export function queueCampaign(campaignId: number) {
       if (project && !project.rera_number) throw new HttpError(422, `Add the MahaRERA number for ${project.name} first.`);
     }
     const segment: Segment = JSON.parse(c.segment);
-    // A broadcast only ever reaches leads its creator was allowed to see.
-    const allowed = creatorLeadIds(c.created_by);
     const number = c.number_id ? get<any>('SELECT * FROM wa_numbers WHERE id = ?', c.number_id) : null;
     let queued = 0;
-    for (const lead of segmentLeads({ ...segment, project_id: c.project_id ?? segment.project_id })) {
-      if (allowed && !allowed.has(lead.id)) continue;
+    // A broadcast only ever reaches leads its creator was allowed to see.
+    for (const lead of segmentLeads({ ...segment, project_id: c.project_id ?? segment.project_id }, c.created_by)) {
       if (sendBlockers(lead, template).length) continue;
-      const body = renderTemplate(template.body, varsFor(lead));
+      const body = renderTemplate(template.body, varsFor(leadOf(lead)));
       const r = run(
         `INSERT OR IGNORE INTO wa_messages(lead_id, direction, body, template_id, campaign_id, status, simulated, media_url, media_type, number_id)
          VALUES(?, 'out', ?, ?, ?, 'queued', ?, ?, ?, ?)`,
@@ -662,11 +833,18 @@ export function queueCampaign(campaignId: number) {
         template.header_type === 'NONE' ? '' : template.header_url, template.header_type === 'NONE' ? '' : template.header_type.toLowerCase(),
         number?.id ?? null,
       );
+      if (r.changes) markMessage(lead.id, r.id, number?.user_id);
       queued += r.changes;
     }
     run(`UPDATE wa_campaigns SET status = 'sending', sent_at = ? WHERE id = ?`, nowIso(), campaignId);
     return queued;
   });
+}
+
+/** The main person's part was closed after the broadcast was queued. An admin's broadcast is held back only by "Stop everyone". */
+function chatClosedFor(campaignId: number, lead: any) {
+  const by = get<{ role: string }>('SELECT u.role FROM wa_campaigns c JOIN users u ON u.id = c.created_by WHERE c.id = ?', campaignId);
+  return by?.role !== 'admin' && Boolean(leadOf(lead).do_not_contact);
 }
 
 /** Sends a batch of queued campaign messages. Called on a timer, which paces the sending. */
@@ -699,13 +877,14 @@ export async function processQueue(limit = 40) {
     }
     const lead = get<any>('SELECT * FROM leads WHERE id = ?', m.lead_id);
     // A contact may have opted out after the campaign was queued.
-    if (lead?.do_not_contact || lead?.wa_opted_out_at) {
+    if (lead?.do_not_contact || lead?.wa_opted_out_at || (lead && isShared(lead.id) && chatClosedFor(m.campaign_id, lead))) {
       run(`UPDATE wa_messages SET status = 'failed', error = 'Opted out before sending' WHERE id = ?`, m.id);
       continue;
     }
     await dispatch(m.id);
-    logActivity(m.lead_id, 'whatsapp', 'Campaign message sent', '');
-    run('UPDATE leads SET last_message_at = ? WHERE id = ?', nowIso(), m.lead_id);
+    const elsewhere = m.number_id && otherNumber(m.lead_id, get<{ user_id: number | null }>('SELECT user_id FROM wa_numbers WHERE id = ?', m.number_id));
+    logActivity(m.lead_id, 'whatsapp', 'Campaign message sent', '', null, elsewhere ? {} : chatRow(m.lead_id));
+    if (!elsewhere) run('UPDATE leads SET last_message_at = ? WHERE id = ?', nowIso(), m.lead_id);
   }
   run(
     `UPDATE wa_campaigns SET status = 'sent' WHERE status = 'sending'

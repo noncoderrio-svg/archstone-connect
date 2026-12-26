@@ -5,11 +5,12 @@ import { STAGES } from '../../../shared/domain.ts';
 import type { SessionUser } from '../../auth.ts';
 import { all } from '../../db.ts';
 import { TOUCHES } from '../management.ts';
+import { anyShared, workOn } from '../sharedLeads.ts';
 import { featureOn } from '../workplace.ts';
 import type { ReadTool } from '../aiExec/toolBase.ts';
 import {
-  CAP, PAID_SOURCES, capped, fromArg, groupBy, leadFacts, outcomeOf, pct, periodFor, periodOut, previousOf, projectArg, round, scopeOf,
-  sourceArg, toArg, type LeadFact, type Period, type Scope,
+  CAP, PAID_SOURCES, capped, creditTo, fromArg, groupBy, leadFacts, onProject, outcomeOf, pct, perPerson, periodFor, periodOut, previousOf, projectArg, round, scopeOf,
+  sourceArg, toArg, type LeadFact, type Period,
 } from './common.ts';
 
 const canSeeSpend = (user: SessionUser) => user.role === 'admin';
@@ -247,7 +248,10 @@ const funnel: ReadTool = {
   }),
   run: (user, a) => {
     const p = periodFor(a);
-    const leads = leadFacts(scopeOf(user), p, { source: a.source, project_id: a.project_id });
+    const scope = scopeOf(user);
+    const leads = leadFacts(scope, p, { source: a.source, project_id: a.project_id });
+    // Per person a shared lead counts for everyone on it, each with their own stage.
+    const each = a.by === 'owner' && anyShared() ? leadFacts(perPerson(scope), p, { source: a.source, project_id: a.project_id }) : leads;
     const keyOf = (l: LeadFact) => (a.by === 'source' ? l.source : a.by === 'project' ? l.project ?? '(no project)'
       : a.by === 'owner' ? l.owner ?? '(no owner)' : l.utm_campaign || '(no campaign name)');
     return {
@@ -255,7 +259,7 @@ const funnel: ReadTool = {
       by: a.by,
       overall: funnelOf(leads),
       current_stage: Object.fromEntries(STAGES.map((s) => [s, leads.filter((l) => l.stage === s).length]).filter(([, n]) => n)),
-      groups: capped(groupBy(leads, keyOf).map((g) => ({ [a.by]: g.key, ...funnelOf(g.leads) }))),
+      groups: capped(groupBy(each, keyOf).map((g) => ({ [a.by]: g.key, ...funnelOf(g.leads) }))),
       notes: ['A lead counts as reaching a step if its stage is there or past it, or it has a site visit or booking that shows it did.'],
     };
   },
@@ -277,13 +281,13 @@ const lostReasons: ReadTool = {
     const extraParams = [...(a.source ? [a.source] : []), ...(a.project_id ? [a.project_id] : [])];
     const lost = all<{ source: string; stage: string; reason: string }>(
       `SELECT l.source, l.stage, CASE WHEN l.stage = 'Lost' THEN COALESCE(NULLIF(l.lost_reason, ''), '(no reason given)') ELSE '(unqualified)' END AS reason
-       FROM leads l WHERE ${scope.sql}${extra} AND l.merged_into IS NULL AND l.stage IN ('Lost','Unqualified')
+       FROM ${scope.from} l WHERE ${scope.sql}${extra} AND l.merged_into IS NULL AND l.stage IN ('Lost','Unqualified')
          AND EXISTS (SELECT 1 FROM activities a WHERE a.lead_id = l.id AND a.type = 'stage' AND (a.title LIKE '%→ Lost%' OR a.title LIKE '%→ Unqualified%')
-           AND a.created_at >= ? AND a.created_at < ?)`,
+           AND ${scope.sees('activities', 'a')} AND a.created_at >= ? AND a.created_at < ?)`,
       ...scope.params, ...extraParams, p.from, p.to,
     );
     const dispositions = all<{ source: string; disposition: string; n: number }>(
-      `SELECT l.source, l.last_disposition AS disposition, COUNT(*) n FROM leads l WHERE ${scope.sql}${extra} AND l.merged_into IS NULL
+      `SELECT l.source, l.last_disposition AS disposition, COUNT(*) n FROM ${scope.from} l WHERE ${scope.sql}${extra} AND l.merged_into IS NULL
        AND l.last_disposition != '' AND l.last_activity_at >= ? AND l.last_activity_at < ? GROUP BY l.source, l.last_disposition`,
       ...scope.params, ...extraParams, p.from, p.to,
     );
@@ -314,28 +318,31 @@ interface Numbers {
   by: Record<'source' | 'campaign' | 'owner', Record<'leads' | 'site_visits_done' | 'bookings', Keyed>>;
 }
 function numbersFor(user: SessionUser, p: Period, projectId: number): Numbers {
-  const base = scopeOf(user);
-  const scope: Scope = projectId ? { sql: `${base.sql} AND l.project_id = ?`, params: [...base.params, projectId] } : base;
+  const scope = scopeOf(user);
+  const onIt = (person: string) => (projectId ? ` AND ${onProject(person)}` : '');
+  const params = [...scope.params, ...(projectId ? [projectId] : [])];
   const leads = leadFacts(scope, p, { project_id: projectId || undefined });
+  const each = anyShared() ? leadFacts(perPerson(scope), p, { project_id: projectId || undefined }) : leads;
   const bump = (m: Keyed, k: string, n = 1) => m.set(k, (m.get(k) ?? 0) + n);
   const empty = () => ({ leads: new Map(), site_visits_done: new Map(), bookings: new Map() }) as Record<'leads' | 'site_visits_done' | 'bookings', Keyed>;
   const by = { source: empty(), campaign: empty(), owner: empty() };
   const keys = (r: { source: string; campaign: string; owner: string | null }) => ({ source: r.source, campaign: r.campaign || '(no campaign name)', owner: r.owner ?? '(no owner)' });
-  for (const l of leads) { const k = keys({ source: l.source, campaign: l.utm_campaign, owner: l.owner }); bump(by.source.leads, k.source); bump(by.campaign.leads, k.campaign); bump(by.owner.leads, k.owner); }
+  for (const l of leads) { const k = keys({ source: l.source, campaign: l.utm_campaign, owner: null }); bump(by.source.leads, k.source); bump(by.campaign.leads, k.campaign); }
+  for (const l of each) bump(by.owner.leads, l.owner ?? '(no owner)');
   const visitsOn = featureOn('visits');
   const bookingsOn = featureOn('bookings');
   const visits = visitsOn ? all<{ source: string; campaign: string; owner: string | null }>(
-    `SELECT l.source, l.utm_campaign AS campaign, u.name AS owner FROM site_visits v JOIN leads l ON l.id = v.lead_id LEFT JOIN users u ON u.id = l.owner_id
-     WHERE ${scope.sql} AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ? AND v.scheduled_at < ?`, ...scope.params, p.from, p.to,
+    `SELECT l.source, l.utm_campaign AS campaign, u.name AS owner FROM site_visits v JOIN ${scope.from} l ON l.id = v.lead_id LEFT JOIN users u ON u.id = ${creditTo('site_visits', 'v', 'l.owner_id')}
+     WHERE ${scope.sql}${onIt(creditTo('site_visits', 'v', 'l.owner_id'))} AND ${scope.sees('site_visits', 'v')} AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ? AND v.scheduled_at < ?`, ...params, p.from, p.to,
   ) : [];
   for (const v of visits) { const k = keys(v); bump(by.source.site_visits_done, k.source); bump(by.campaign.site_visits_done, k.campaign); bump(by.owner.site_visits_done, k.owner); }
   const bookings = bookingsOn ? all<{ source: string; campaign: string; owner: string | null; lakhs: number }>(
-    `SELECT l.source, l.utm_campaign AS campaign, u.name AS owner, b.amount_lakhs AS lakhs FROM bookings b JOIN leads l ON l.id = b.lead_id LEFT JOIN users u ON u.id = l.owner_id
-     WHERE ${scope.sql} AND b.status = 'active' AND b.created_at >= ? AND b.created_at < ?`, ...scope.params, p.from, p.to,
+    `SELECT l.source, l.utm_campaign AS campaign, u.name AS owner, b.amount_lakhs AS lakhs FROM bookings b JOIN ${scope.from} l ON l.id = b.lead_id LEFT JOIN users u ON u.id = ${creditTo('bookings', 'b', 'l.owner_id')}
+     WHERE ${scope.sql}${onIt(creditTo('bookings', 'b', 'l.owner_id'))} AND ${scope.sees('bookings', 'b')} AND b.status = 'active' AND b.created_at >= ? AND b.created_at < ?`, ...params, p.from, p.to,
   ) : [];
   for (const b of bookings) { const k = keys(b); bump(by.source.bookings, k.source); bump(by.campaign.bookings, k.campaign); bump(by.owner.bookings, k.owner); }
-  const calls = all<{ n: number }>(`WITH t AS (${TOUCHES}) SELECT COUNT(*) n FROM t JOIN leads l ON l.id = t.lead_id WHERE ${scope.sql}`,
-    p.from, p.to, p.from, p.to, ...scope.params)[0]?.n ?? 0;
+  const calls = all<{ n: number }>(`WITH t AS (${TOUCHES}) SELECT COUNT(*) n FROM t JOIN ${scope.from} l ON l.id = t.lead_id
+    WHERE ${scope.sql}${onIt('t.user_id')} AND ${workOn(user, 't.lead_id', 't.user_id')}`, p.from, p.to, p.from, p.to, ...params)[0]?.n ?? 0;
   let spend: number | null = null;
   if (canSeeSpend(user)) {
     const book = spendBook(p, projectId);

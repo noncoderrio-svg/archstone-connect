@@ -43,6 +43,8 @@ import com.archstone.connect.ui.design.SegmentOption
 import com.archstone.connect.ui.design.Segmented
 import com.archstone.connect.ui.design.SheetActions
 import com.archstone.connect.ui.design.SuccessNote
+import com.archstone.connect.ui.lead.ShareResult
+import com.archstone.connect.ui.lead.SharedRules
 import com.archstone.connect.ui.theme.Crm
 
 // ---------- Bulk actions ----------
@@ -58,6 +60,18 @@ fun AssignSheet(count: Int, people: List<DirectoryUser>, busy: Boolean, onAssign
             people.forEach { p -> OptionRow(p.name, chosen == p.id) { chosen = p.id } }
         }
         SheetActions("Assign", { chosen?.let(onAssign) }, secondary = "Assign to me", onSecondary = onAssignToMe, enabled = chosen != null, loading = busy)
+    }
+}
+
+/** After a share: what was shared, and each lead that was left out with its reason. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SkippedSheet(result: ShareResult, onDismiss: () -> Unit) {
+    CrmBottomSheet(onDismiss, title = SharedRules.shareSummary(result), subtitle = "${result.skipped.size} left out", icon = CrmIcons.Users) {
+        Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+            result.skipped.forEach { s -> Text(SharedRules.skippedLine(s), style = CrmText.body, color = Crm.colors.ink) }
+        }
+        CrmButton("Done", onDismiss, Modifier.fillMaxWidth(), ButtonVariant.Primary)
     }
 }
 

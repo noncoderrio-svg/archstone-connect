@@ -5,8 +5,9 @@
 import { HttpError, userById } from '../auth.ts';
 import { all, get } from '../db.ts';
 import { alertUser } from './alerts.ts';
-import { audit, visibleLead, type Actor } from './core.ts';
+import { audit, type Actor } from './core.ts';
 import { managerChain, teamOf } from './hierarchy.ts';
+import { seesPerson, viewLead, workPeople } from './sharedLeads.ts';
 import { hideDetails } from './aiExec/scrub.ts';
 
 export const MAX_RECIPIENTS = 25;
@@ -66,11 +67,21 @@ export function planStaffMessage(actor: Actor, input: { to: 'manager' | number[]
   let link = '';
   let linkDropped = false;
   if (input.leadId) {
-    const seen = (who: Parameters<typeof visibleLead>[0] | null) => {
-      if (!who) return false;
-      try { visibleLead(who, Number(input.leadId)); return true; } catch { return false; }
+    const seen = (who: Parameters<typeof viewLead>[0] | null) => {
+      if (!who) return null;
+      try { return viewLead(who, Number(input.leadId)); } catch { return null; }
     };
-    if (seen(user) && recipients.every((r) => seen(userById(r.id)))) link = `/leads/${Number(input.leadId)}`;
+    const own = seen(user);
+    // On a shared lead a receiver may be able to open it only because they work it themselves. When the sender may not know
+    // that, the link is left out, as it would be on any other lead.
+    const mayKnow = (r: { id: number }) => {
+      const to = userById(r.id);
+      if (!to || !seen(to)) return false;
+      if (!own.shared || user.role === 'admin' || seesPerson(user, r.id) || seesPerson(to, own.owner_id)) return true;
+      const people = workPeople(to);
+      return people === 'all' || people.projects.includes(own.project_id);
+    };
+    if (own && recipients.every(mayKnow)) link = `/leads/${Number(input.leadId)}`;
     else linkDropped = true;
   }
   return { recipients, title: `Message from ${user.name}`, body, link, link_dropped: linkDropped };

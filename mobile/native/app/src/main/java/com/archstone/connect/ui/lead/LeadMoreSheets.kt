@@ -34,6 +34,7 @@ import androidx.compose.material.icons.outlined.EventAvailable
 import androidx.compose.material.icons.outlined.ExpandLess
 import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.Flag
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material.icons.outlined.LocalFireDepartment
 import androidx.compose.material.icons.outlined.Mail
 import androidx.compose.material.icons.outlined.ManageAccounts
@@ -168,6 +169,10 @@ fun leadActions(
     onCostSheet: Boolean,
     onBookVisit: Boolean,
     onBooking: Boolean,
+    /** Admins only: this lead can be shared now. */
+    canShare: Boolean = false,
+    /** An admin on a shared lead: its people are changed on the People tab, and "do not contact" stops everyone. */
+    sharedAdmin: Boolean = false,
 ): List<LeadAction> {
     if (s.viewOnly) return emptyList()
     val dnc = lead.doNotContact
@@ -184,14 +189,16 @@ fun leadActions(
         if (project != null) add(LeadAction("script", "Call script", Icons.Outlined.Description, Tone.Gold, project.name))
         if (onAskAi && s.on("ai")) add(LeadAction("ask", "What should I say?", Icons.Outlined.AutoAwesome, Tone.Violet, "Ask the AI assistant"))
         if (onBookVisit && s.on("visits")) add(LeadAction("visit", "Schedule site visit", Icons.Outlined.EventAvailable, Tone.Violet))
-        if (LeadRules.canHandoff(s, lead)) add(LeadAction("handoff", "Hand off", Icons.Outlined.SwapHoriz, Tone.Teal, "To a closing manager"))
-        if (LeadRules.canAssign(s)) add(LeadAction("assign", "Change assigned to", Icons.Outlined.ManageAccounts, Tone.Brand, lead.ownerName ?: "Unassigned"))
+        if (canShare && !sharedAdmin) add(LeadAction("share", "Share with several people", Icons.Outlined.Groups, Tone.Brand, "Each works it on their own"))
+        if (!sharedAdmin && LeadRules.canHandoff(s, lead)) add(LeadAction("handoff", "Hand off", Icons.Outlined.SwapHoriz, Tone.Teal, "To a closing manager"))
+        if (!sharedAdmin && LeadRules.canAssign(s)) add(LeadAction("assign", "Change assigned to", Icons.Outlined.ManageAccounts, Tone.Brand, lead.ownerName ?: "Unassigned"))
         if (onCostSheet && s.on("projects")) add(LeadAction("cost", "Create cost sheet", Icons.Outlined.CurrencyRupee, Tone.Gold))
         if (LeadRules.canBook(s) && lead.stage != "Booked") add(LeadAction("book", LeadRules.bookTitle(s), Icons.Outlined.ReceiptLong, Tone.Ok))
         if (hasBooking && onBooking) add(LeadAction("booking", "View booking", Icons.Outlined.ReceiptLong, Tone.Ok))
         if (!lead.phoneMasked && !lead.phone.isNullOrBlank()) add(LeadAction("contact", "Save contact", Icons.Outlined.ContactPhone, Tone.Accent, "Add to this phone's contacts"))
         if (LeadRules.showFiles(s)) add(LeadAction("upload", "Upload document", Icons.Outlined.UploadFile, Tone.Gold))
-        add(LeadAction("dnc", if (dnc) "Remove do not contact" else "Mark do not contact", Icons.Outlined.Block, Tone.Danger))
+        if (sharedAdmin) add(LeadAction("stop", if (dnc) "Undo stop everyone" else "Stop everyone", Icons.Outlined.Block, Tone.Danger, if (dnc) null else "Nobody can contact this customer"))
+        else add(LeadAction("dnc", if (dnc) "Remove do not contact" else "Mark do not contact", Icons.Outlined.Block, Tone.Danger))
     }
 }
 
@@ -217,18 +224,20 @@ fun EditRequirementSheet(
     projects: List<ProjectPick>?,
     busy: Boolean,
     onDismiss: () -> Unit,
+    /** Shared lead, admin: only what is the same for everyone (LeadRules.editBody). */
+    customerOnly: Boolean = false,
     onSave: (LeadRules.EditForm) -> Unit,
 ) {
     var f by remember { mutableStateOf(initial) }
     var buyerOpen by rememberSaveable { mutableStateOf(false) }
     val error = LeadRules.editError(f)
-    FormSheet("Edit requirement", onDismiss, icon = Icons.Outlined.EditNote, footer = {
+    FormSheet("Edit requirement", onDismiss, subtitle = if (customerOnly) "Changes this for everyone on the lead" else null, icon = Icons.Outlined.EditNote, footer = {
         SheetActions("Save", { onSave(f) }, secondary = "Cancel", onSecondary = onDismiss, enabled = error == null && f != initial, loading = busy)
         ButtonHint(error ?: if (f == initial) "Change a field to save" else null)
     }) {
         CrmTextField(f.name, { f = f.copy(name = it) }, label = "Full name")
         CrmTextField(f.email, { f = f.copy(email = it) }, label = "Email", keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Email))
-        SelectField("Project", projects?.firstOrNull { it.id == f.projectId } ?: f.projectId?.let { ProjectPick(it, "Project $it") },
+        if (!customerOnly) SelectField("Project", projects?.firstOrNull { it.id == f.projectId } ?: f.projectId?.let { ProjectPick(it, "Project $it") },
             projects.orEmpty(), { it.name }, { f = f.copy(projectId = it?.id) }, noneLabel = "Not decided", loading = projects == null)
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             CrmTextField(f.configuration, { f = f.copy(configuration = it) }, Modifier.weight(1f), label = "Configuration")
@@ -237,6 +246,10 @@ fun EditRequirementSheet(
         CrmTextField(f.location, { f = f.copy(location = it) }, label = "Preferred location")
         SelectField("Buying timeline", f.timeline.takeIf { it.isNotBlank() }, (LeadRules.TIMELINES + listOfNotNull(f.timeline.takeIf { it.isNotBlank() && it !in LeadRules.TIMELINES })),
             { it }, { f = f.copy(timeline = it.orEmpty()) }, noneLabel = "Unknown")
+        if (customerOnly) {
+            Text("Each person has their own project, tags and notes. Change a project on the People tab.", style = CrmText.hint, color = Crm.colors.muted)
+            return@FormSheet
+        }
         // Buyer details, folded like the web's <details>.
         Row(
             Modifier.fillMaxWidth().heightIn(min = 48.dp).clip(CrmShape.field).border(1.dp, Crm.colors.line, CrmShape.field)
@@ -334,6 +347,8 @@ fun BookUnitSheet(
     units: List<UnitPick>?,
     busy: Boolean,
     onDismiss: () -> Unit,
+    /** The project whose flats are offered: the lead's, or on a shared lead the chosen person's. */
+    projectId: Long? = lead.projectId,
     onSave: (unitId: Long, amount: Double, discount: Double, note: String) -> Unit,
 ) {
     var unit by remember { mutableStateOf<UnitPick?>(null) }
@@ -341,7 +356,7 @@ fun BookUnitSheet(
     var discount by rememberSaveable { mutableStateOf("0") }
     var note by rememberSaveable { mutableStateOf("") }
     val discounts = s.on("discounts")
-    FormSheet(LeadRules.bookTitle(s), onDismiss, icon = Icons.Outlined.ReceiptLong, iconTone = Tone.Ok, footer = if (lead.projectId == null) null else ({
+    FormSheet(LeadRules.bookTitle(s), onDismiss, icon = Icons.Outlined.ReceiptLong, iconTone = Tone.Ok, footer = if (projectId == null) null else ({
         val error = if (unit == null) "Choose a unit" else LeadRules.bookError(amount, discount, discounts)
         SheetActions(LeadRules.bookAction(s), {
             val u = unit ?: return@SheetActions
@@ -349,7 +364,7 @@ fun BookUnitSheet(
         }, secondary = "Cancel", onSecondary = onDismiss, enabled = error == null, loading = busy)
         ButtonHint(error)
     })) {
-        if (lead.projectId == null) {
+        if (projectId == null) {
             Notice("Choose a project for this lead first.")
             return@FormSheet
         }

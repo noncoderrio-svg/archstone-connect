@@ -2,15 +2,17 @@ import { Flame, Gauge, Sparkles } from 'lucide-react';
 import { useState } from 'react';
 import { api, useApi } from '../lib/api.ts';
 import { ago } from '../lib/format.ts';
+import { whoBody, type Who } from './shared/types.ts';
 import { Badge, Button, Card, CardHeader, Modal, Select, Spinner, TempBadge, TextField, cx, useAction } from './ui.tsx';
 
 /**
  * Why this lead has its score: the points now (each with its reason), who set the temperature, AI suggestions
  * waiting for a person, and the history of every change with its source and time.
+ * `ask` first finds out whose temperature it is; null means the person changed their mind.
  */
-export function ScoreCard({ leadId, canEdit }: { leadId: number; canEdit: boolean }) {
+export function ScoreCard({ leadId, canEdit, ask }: { leadId: number; canEdit: boolean; ask?: () => Promise<Who | null> }) {
   const { data, reload } = useApi(`/leads/${leadId}/score`, ['leads']);
-  const [setting, setSetting] = useState(false);
+  const [setting, setSetting] = useState<Who | null>(null);
   const [history, setHistory] = useState(false);
   const { busy, run } = useAction();
   if (!data) return <Card className="p-4"><Spinner /></Card>;
@@ -18,7 +20,8 @@ export function ScoreCard({ leadId, canEdit }: { leadId: number; canEdit: boolea
     if (await run(() => api.post(`/suggestions/${id}/${decision}`, {}), decision === 'accept' ? 'Temperature confirmed' : 'Suggestion dismissed')) void reload();
   };
   const automatic = async () => {
-    if (await run(() => api.post(`/leads/${leadId}/temperature`, { temperature: null }), 'Temperature follows the score again')) void reload();
+    const who = ask ? await ask() : {};
+    if (who && await run(() => api.post(`/leads/${leadId}/temperature`, { temperature: null, ...whoBody(who) }), 'Temperature follows the score again')) void reload();
   };
 
   return (
@@ -54,12 +57,12 @@ export function ScoreCard({ leadId, canEdit }: { leadId: number; canEdit: boolea
           {data.set_by
             ? <span><Badge tone="amber">{data.set_by.name === 'Earlier scoring' ? 'Kept from the earlier scoring' : 'Set by a person'}</Badge> {data.set_by.name}, {ago(data.set_by.at)}{data.set_by.note ? `: ${data.set_by.note}` : ''}</span>
             : <span>Temperature follows the score.</span>}
-          {canEdit && data.can_decide && <Button size="sm" onClick={() => setSetting(true)}><Flame size={14} />Set temperature</Button>}
+          {canEdit && data.can_decide && <Button size="sm" onClick={async () => setSetting(ask ? await ask() : {})}><Flame size={14} />Set temperature</Button>}
           {canEdit && data.can_decide && data.set_by && <Button size="sm" busy={busy} onClick={automatic}>Follow the score again</Button>}
           {!!data.events.length && <Button size="sm" variant="ghost" onClick={() => setHistory(true)}>Score history</Button>}
         </div>
       </div>
-      {setting && <SetTemperature leadId={leadId} current={data.temperature} onClose={() => { setSetting(false); void reload(); }} />}
+      {setting && <SetTemperature leadId={leadId} current={setting.part?.temperature ?? data.temperature} who={setting} onClose={() => { setSetting(null); void reload(); }} />}
       {history && (
         <Modal title="Score history" onClose={() => setHistory(false)} wide>
           <ul className="divide-y divide-line text-sm">
@@ -79,13 +82,13 @@ export function ScoreCard({ leadId, canEdit }: { leadId: number; canEdit: boolea
   );
 }
 
-function SetTemperature({ leadId, current, onClose }: { leadId: number; current: string; onClose: () => void }) {
+function SetTemperature({ leadId, current, who, onClose }: { leadId: number; current: string; who: Who; onClose: () => void }) {
   const [t, setT] = useState(current);
   const [note, setNote] = useState('');
   const { busy, run } = useAction();
-  const save = async () => { if (await run(() => api.post(`/leads/${leadId}/temperature`, { temperature: t, note }), 'Temperature set')) onClose(); };
+  const save = async () => { if (await run(() => api.post(`/leads/${leadId}/temperature`, { temperature: t, note, ...whoBody(who) }), 'Temperature set')) onClose(); };
   return (
-    <Modal title="Set temperature" onClose={onClose}>
+    <Modal title={who.part ? `Temperature for ${who.part.name}` : 'Set temperature'} onClose={onClose}>
       <div className="space-y-3">
         <Select aria-label="Temperature" value={t} onChange={(e) => setT(e.target.value)}>
           <option value="Hot">Hot</option><option value="Warm">Warm</option><option value="Cold">Cold</option>

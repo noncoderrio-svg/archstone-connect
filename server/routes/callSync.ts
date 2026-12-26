@@ -7,7 +7,7 @@ import { z } from 'zod';
 import type { Action } from '../../shared/domain.ts';
 import { HttpError, adminNeedsTwoFactor, assertNotLocked, clearFailures, recordFailure, requirePermission, userById, verifyPassword } from '../auth.ts';
 import { all, get, getSetting, minutesFromNow, nowIso, run, setSetting, tx } from '../db.ts';
-import { audit, broadcast, notify, phoneMasked, visibleLead, workableLead } from '../services/core.ts';
+import { audit, broadcast, notify, phoneMasked } from '../services/core.ts';
 import { managerChain } from '../services/hierarchy.ts';
 import {
   ADMIN_NOT_TRACKED, RECORDINGS_OFF, callScopeSql, callSyncExempt, inCallScope, ingestCalls, istDayStart, lastCallMs, monitoringNotice, policyAllowsRecording, policyVersion,
@@ -16,10 +16,11 @@ import {
 } from '../services/phoneCalls.ts';
 import { trashParked, trashRecording } from '../services/callTrash.ts';
 import {
-  MAX_RECORDING_BYTES, audioType, fileParked, findByHash, fingerprint, parkRecording, readStored, saveRecording,
+  MAX_RECORDING_BYTES, audioType, fileParked, findByHash, fingerprint, mayListen, parkRecording, readStored, saveRecording,
   storageFull, storageStats,
 } from '../services/recordings.ts';
 import { signHmac, verifyHmac } from '../services/secrets.ts';
+import { canSeeWork, personSql, viewLead, workLead } from '../services/sharedLeads.ts';
 import { acceptSecondFactor } from './admin.ts';
 import { recordLogin } from '../services/logins.ts';
 import { reportCapture } from '../services/captures.ts';
@@ -763,13 +764,16 @@ function stream(req: Request, res: Response, row: { id: number; mime: string }, 
 
 /**
  * A recording on a lead this person may work. A recording on a lead they cannot see answers exactly
- * like one that does not exist, so recording ids cannot be probed.
+ * like one that does not exist, so recording ids cannot be probed. The same goes for a colleague's recording on a shared lead.
+ * It needs the listen permission, except for the person's own calls on a shared lead. Without it every other id gets the same
+ * refusal, real or not.
  */
 function listenable(req: Request, id: number) {
   const row = get<any>('SELECT * FROM call_recordings WHERE id = ? AND deleted_at IS NULL', id);
-  if (!row) throw new HttpError(404, 'Recording not found.');
+  if (row ? !mayListen(req.user, row) : !req.user.permissions.includes('recording.listen')) throw new HttpError(403, 'You do not have permission to do that.');
+  if (!row || !canSeeWork(req.user, 'call_recordings', row.id)) throw new HttpError(404, 'Recording not found.');
   try {
-    workableLead(req.user, row.lead_id);
+    workLead(req.user, row.lead_id);
   } catch (e) {
     if (e instanceof HttpError && e.status === 404) throw new HttpError(404, 'Recording not found.');
     throw e;
@@ -784,7 +788,7 @@ const SIGNED_TTL_SECONDS = 900; // 15 minutes
  * Even with a signed link, the server re-verifies the user's account and permissions on access,
  * and logs every play or download in the audit log.
  */
-recordings.post('/call-recordings/:id/signed-url', requirePermission('recording.listen'), (req, res) => {
+recordings.post('/call-recordings/:id/signed-url', (req, res) => {
   const { download = false } = z.object({ download: z.boolean().optional() }).parse(req.body ?? {});
   if (download && !req.user.permissions.includes('recording.download')) {
     throw new HttpError(403, 'You do not have permission to download recordings.');
@@ -819,7 +823,8 @@ publicRecordingStream.get('/call-recordings/:id/stream', (req, res) => {
     throw new HttpError(403, 'This recording link is not valid.');
   }
   const user = userById(uid);
-  if (!user || !user.permissions.includes('recording.listen')) {
+  // Whether this person may still listen to this recording is checked again below.
+  if (!user) {
     throw new HttpError(403, 'You do not have permission to listen to recordings.');
   }
   if ((dl === '1' || req.query.download === '1') && !user.permissions.includes('recording.download')) {
@@ -835,7 +840,7 @@ publicRecordingStream.get('/call-recordings/:id/stream', (req, res) => {
  * Streams a recording to someone an admin has allowed to listen, and only on leads they can see.
  * Seeking works. Every listen and download is logged.
  */
-recordings.get('/call-recordings/:id/play', requirePermission('recording.listen'), (req, res) => {
+recordings.get('/call-recordings/:id/play', (req, res) => {
   const row = listenable(req, Number(req.params.id));
   // The file is opened only after the checks, so nothing about it is told to someone who may not hear it.
   stream(req, res, row, readStored(row.storage_name), 'call', { play: 'recording.play', download: 'recording.download', entity: 'call_recording', detail: `lead ${row.lead_id}` });
@@ -855,7 +860,8 @@ function filedRecording(req: Request, id: number) {
   const row = get<any>('SELECT * FROM call_recordings WHERE id = ? AND deleted_at IS NULL', id);
   if (!row) throw new HttpError(404, 'Recording not found.');
   if (req.user.role !== 'admin') {
-    try { visibleLead(req.user, row.lead_id); } catch { throw new HttpError(404, 'Recording not found.'); }
+    if (!canSeeWork(req.user, 'call_recordings', row.id)) throw new HttpError(404, 'Recording not found.');
+    try { viewLead(req.user, row.lead_id); } catch { throw new HttpError(404, 'Recording not found.'); }
   }
   return row;
 }
@@ -878,9 +884,9 @@ recordings.delete('/call-recordings/:id', requirePermission('recording.manage'),
 });
 
 /** Anyone who may listen can flag a recording for a manager to review. */
-recordings.post('/call-recordings/:id/flag', requirePermission('recording.listen'), (req, res) => {
-  const { reason } = z.object({ reason: z.string().trim().min(3, 'Say in a few words why you are flagging this.').max(300) }).parse(req.body);
+recordings.post('/call-recordings/:id/flag', (req, res) => {
   const row = listenable(req, Number(req.params.id));
+  const { reason } = z.object({ reason: z.string().trim().min(3, 'Say in a few words why you are flagging this.').max(300) }).parse(req.body);
   const lead = get<any>('SELECT id, name FROM leads WHERE id = ?', row.lead_id)!;
   run('UPDATE call_recordings SET flagged_at = ?, flagged_by = ?, flag_reason = ? WHERE id = ?', nowIso(), req.user.id, reason, row.id);
   audit(req, 'recording.flag', 'call_recording', row.id, reason);
@@ -907,7 +913,7 @@ recordings.get('/call-recordings/:id/access', requirePermission('recording.manag
   const row = filedRecording(req, Number(req.params.id));
   res.json({
     rows: all(
-      `SELECT a.action, COALESCE(u.name, 'System') AS actor, a.ip, a.created_at FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
+      `SELECT a.action, COALESCE(${personSql(req.user, 'u', String(Number(row.lead_id)))}, 'System') AS actor, a.ip, a.created_at FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
        WHERE a.entity = 'call_recording' AND a.entity_id = ? ORDER BY a.id DESC LIMIT 100`,
       String(row.id),
     ),
@@ -1039,7 +1045,7 @@ export function scopedDevice(req: Request, id: number) {
 
 recordings.get('/call-devices', anyOf('recording.manage', 'calls.monitor'), (req, res) => {
   const scope = callScopeSql(req.user, 'd.user_id');
-  const stats = storageStats();
+  const stats = storageStats(req.user);
   res.json({
     devices: all<any>(`SELECT d.*, u.name AS user_name FROM call_devices d JOIN users u ON u.id = d.user_id WHERE d.deleted_at IS NULL AND ${scope.sql} ORDER BY d.status, u.name`, ...scope.params)
       .map((d) => deviceView(d, phoneMasked(req.user))),

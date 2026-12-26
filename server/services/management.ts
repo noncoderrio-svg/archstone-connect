@@ -3,9 +3,10 @@
 // "came in" numbers follow the leads that arrived in the period; "done" numbers count work done in the period.
 import type { SessionUser } from '../auth.ts';
 import { all, getSetting } from '../db.ts';
-import { leadScope } from './core.ts';
 import { visibleAgents } from './performance.ts';
 import { storedTime } from './phoneCalls.ts';
+import { BOOKING_PERSON_SQL, anyShared, leadView, workOn, workSql } from './sharedLeads.ts';
+import { visitPersonSql } from './targets.ts';
 import { featureOn } from './workplace.ts';
 
 const IST_MS = 330 * 60000;
@@ -74,7 +75,7 @@ export const TOUCHES = `
   WHERE c.created_at >= ? AND c.created_at < ? AND c.simulated = 0 AND NOT EXISTS (SELECT 1 FROM phone_calls pc WHERE pc.call_id = c.id)`;
 
 function compute(user: SessionUser, p: Period, project: number) {
-  const scope = leadScope(user);
+  const scope = leadView(user);
   const lf = `${scope.sql} AND l.merged_into IS NULL AND (? = 0 OR l.project_id = ?)`;
   const lp = [...scope.params, project, project];
   const minutes = getSetting<number>('sla_minutes', 15);
@@ -87,9 +88,9 @@ function compute(user: SessionUser, p: Period, project: number) {
   const leads = all<any>(
     `SELECT l.id, l.owner_id, l.source, COALESCE(NULLIF(l.utm_campaign, ''), '') AS campaign, l.created_at, l.first_response_at, l.temperature,
        l.source IN ${FRESH} AS fresh,
-       EXISTS (SELECT 1 FROM site_visits v WHERE v.lead_id = l.id AND v.status IN ('Checked In','Completed')) AS visited,
-       EXISTS (SELECT 1 FROM bookings b WHERE b.lead_id = l.id AND b.status = 'active') AS booked
-     FROM leads l WHERE ${lf} AND l.deleted_at IS NULL AND l.call_list_id IS NULL AND l.created_at >= ? AND l.created_at < ?`,
+       EXISTS (SELECT 1 FROM site_visits v WHERE v.lead_id = l.id AND v.status IN ('Checked In','Completed') AND ${workSql(user, 'site_visits', 'v')}) AS visited,
+       EXISTS (SELECT 1 FROM bookings b WHERE b.lead_id = l.id AND b.status = 'active' AND ${workSql(user, 'bookings', 'b')}) AS booked, l.shared
+     FROM ${scope.from} l WHERE ${lf} AND l.deleted_at IS NULL AND l.call_list_id IS NULL AND l.created_at >= ? AND l.created_at < ?`,
     ...lp, p.from, p.to,
   );
   const slaOf = (l: any): keyof Sla | null => {
@@ -120,13 +121,26 @@ function compute(user: SessionUser, p: Period, project: number) {
     const s = slaOf(l);
     if (s) {
       slaAll[s]++;
-      if (l.owner_id) { const o = slaByOwner.get(l.owner_id) ?? emptySla(); o[s]++; slaByOwner.set(l.owner_id, o); }
+      if (l.owner_id && !l.shared) { const o = slaByOwner.get(l.owner_id) ?? emptySla(); o[s]++; slaByOwner.set(l.owner_id, o); }
+    }
+  }
+  // On a shared lead each person has their own clock, from when they were given it. Only people whose work the viewer may see.
+  if (anyShared()) {
+    const parts = all<any>(
+      `SELECT m.user_id AS owner_id, m.added_at AS created_at, m.first_response_at, l.source IN ${FRESH} AS fresh
+       FROM lead_members m JOIN leads l ON l.id = m.lead_id
+       WHERE l.deleted_at IS NULL AND m.status != 'removed' AND l.call_list_id IS NULL AND ${workOn(user, 'm.lead_id', 'm.user_id')}
+         AND (? = 0 OR m.project_id = ?) AND m.added_at >= ? AND m.added_at < ?`, project, project, p.from, p.to,
+    );
+    for (const m of parts) {
+      const s = slaOf(m);
+      if (s) { const o = slaByOwner.get(m.owner_id) ?? emptySla(); o[s]++; slaByOwner.set(m.owner_id, o); }
     }
   }
   const present = (g: Group) => ({ ...g, sla_percent: slaPercent(g.sla), booked: bookingsOn ? g.booked : null, visited: visitsOn ? g.visited : null });
 
   // ---- Calls done in the period, by who made or took them ----
-  const touches = `WITH t AS (${TOUCHES}) SELECT t.* FROM t JOIN leads l ON l.id = t.lead_id WHERE ${lf}`;
+  const touches = `WITH t AS (${TOUCHES}) SELECT t.* FROM t JOIN ${scope.from} l ON l.id = t.lead_id WHERE ${lf} AND ${workOn(user, 't.lead_id', 't.user_id')}`;
   const tp = [p.from, p.to, p.from, p.to, ...lp];
   const totalsTouch = all<any>(
     `SELECT COUNT(*) AS attempts, COUNT(DISTINCT lead_id) AS unique_contacts, COUNT(DISTINCT CASE WHEN connected = 1 THEN lead_id END) AS unique_connected,
@@ -138,12 +152,12 @@ function compute(user: SessionUser, p: Period, project: number) {
        SUM(CASE WHEN connected = 1 THEN secs ELSE 0 END) AS talk_seconds FROM (${touches}) GROUP BY user_id`, ...tp,
   ).map((r) => [r.user_id, r]));
   const visits = visitsOn ? new Map(all<any>(
-    `SELECT v.host_id AS id, COUNT(*) AS n FROM site_visits v JOIN leads l ON l.id = v.lead_id
-     WHERE ${lf} AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ? AND v.scheduled_at < ? GROUP BY v.host_id`, ...lp, p.from, p.to,
+    `SELECT ${visitPersonSql()} AS id, COUNT(*) AS n FROM site_visits v JOIN ${scope.from} l ON l.id = v.lead_id
+     WHERE ${lf} AND ${workSql(user, 'site_visits', 'v')} AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ? AND v.scheduled_at < ? GROUP BY 1`, ...lp, p.from, p.to,
   ).map((r) => [r.id, r.n])) : null;
   const bookingRows = bookingsOn ? all<any>(
-    `SELECT l.owner_id AS id, COUNT(*) AS n, SUM(COALESCE(b.amount_lakhs, 0)) AS lakhs FROM bookings b JOIN leads l ON l.id = b.lead_id
-     WHERE ${lf} AND b.status = 'active' AND b.created_at >= ? AND b.created_at < ? GROUP BY l.owner_id`, ...lp, p.from, p.to,
+    `SELECT ${BOOKING_PERSON_SQL} AS id, COUNT(*) AS n, SUM(COALESCE(b.amount_lakhs, 0)) AS lakhs FROM bookings b JOIN ${scope.from} l ON l.id = b.lead_id
+     WHERE ${lf} AND ${workSql(user, 'bookings', 'b')} AND b.status = 'active' AND b.created_at >= ? AND b.created_at < ? GROUP BY 1`, ...lp, p.from, p.to,
   ) : [];
   const bookings = new Map(bookingRows.map((r) => [r.id, r]));
 
@@ -164,7 +178,7 @@ function compute(user: SessionUser, p: Period, project: number) {
   // ---- Calling lists: numbers handed out and customers reached in the period ----
   // One pass each: numbers handed out per list, and customers reached per list. Only lists with activity are shown.
   const handed = new Map(all<any>(
-    `SELECT r.list_id, COUNT(*) AS n FROM call_list_rows r JOIN leads l ON l.id = r.lead_id
+    `SELECT r.list_id, COUNT(*) AS n FROM call_list_rows r JOIN ${scope.from} l ON l.id = r.lead_id
      WHERE r.assigned_at >= ? AND r.assigned_at < ? AND ${lf} GROUP BY r.list_id`, p.from, p.to, ...lp,
   ).map((r) => [r.list_id, r.n]));
   const reached = new Map(all<any>(
@@ -174,7 +188,7 @@ function compute(user: SessionUser, p: Period, project: number) {
   const active = [...new Set([...handed.keys(), ...reached.keys()])];
   const lists = !active.length ? [] : all<any>(
     `SELECT cl.id, cl.name, cl.kind,
-       (SELECT COUNT(*) FROM call_list_rows r JOIN leads l ON l.id = r.lead_id WHERE r.list_id = cl.id AND ${lf}
+       (SELECT COUNT(*) FROM call_list_rows r JOIN ${scope.from} l ON l.id = r.lead_id WHERE r.list_id = cl.id AND ${lf}
          AND l.stage IN ('Qualified','Site Visit Scheduled','Site Visit Done','Working Deal','Booked')) AS interested
      FROM call_lists cl WHERE cl.id IN (${active.map(() => '?').join(',')}) ORDER BY cl.id DESC`,
     ...lp, ...active,

@@ -7,14 +7,15 @@ import { ROLES, ROLE_LABELS, type Action } from '../../shared/domain.ts';
 import { z } from 'zod';
 import { HttpError, requirePermission } from '../auth.ts';
 import { all, get, getSetting, setSetting, tx } from '../db.ts';
-import { audit, broadcast, phoneMasked, visibleLead } from '../services/core.ts';
+import { audit, broadcast, phoneMasked } from '../services/core.ts';
 import {
   TRASH_DAYS, trashStats, ownedItems, previewCalls, previewPhone, previewRecordings, purge, restoreItem, sizeText, trashAi, trashApp, trashCall, trashList, trashParked,
   trashPhone, trashRecording, type ItemRef, type Preview,
 } from '../services/callTrash.ts';
 import { inCallScope } from '../services/phoneCalls.ts';
 import { storageStats } from '../services/recordings.ts';
-import { CALL_FROM, callWhere, clean, filterQuery, id, rangeOf, recordingFilter, roleSet } from './callMonitor.ts';
+import { canSeeWork, viewLead } from '../services/sharedLeads.ts';
+import { callFrom, callWhere, clean, filterQuery, id, rangeOf, recordingFilter, roleSet } from './callMonitor.ts';
 import { scopedDevice } from './callSync.ts';
 
 export const callDelete = Router();
@@ -31,7 +32,13 @@ const needTyping = (count: number, confirm: string | undefined) => {
 const summary = (p: Preview) => ({
   count: p.count, calls: p.calls, recordings: p.recordings, ai: p.ai, bytes: p.bytes, size_text: sizeText(p.bytes), needs_typing: p.count > TYPE_TO_CONFIRM_ABOVE,
 });
-const storage = () => ({ ...storageStats(), ...trashStats() });
+const storage = (req: Request) => ({ ...storageStats(req.user), ...trashStats() });
+/** A recording on a lead this person may see, and, on a shared lead, one that is theirs to see. */
+function onVisibleLead(req: Request, row: { id: number; lead_id: number }) {
+  if (!canSeeWork(req.user, 'call_recordings', row.id)) return false;
+  if (req.user.role === 'admin') return true;
+  try { viewLead(req.user, row.lead_id); return true; } catch { return false; }
+}
 
 // ---------- Who may delete (the Access tab) ----------
 // Kept apart from the listen, download and manage switches. Admins always have it; other roles get it only when an admin switches it on.
@@ -69,9 +76,7 @@ function pickRecordings(req: Request, b: z.infer<typeof recordingsBody>): { kind
       if (ref[0] === 'r') {
         const row = get<any>('SELECT id, user_id, lead_id FROM call_recordings WHERE id = ? AND deleted_at IS NULL', n);
         if (!row || !inCallScope(req.user, row.user_id)) continue;
-        if (req.user.role !== 'admin') {
-          try { visibleLead(req.user, row.lead_id); } catch { continue; }
-        }
+        if (!onVisibleLead(req, row)) continue;
         out.set(ref, { kind: 'recording', id: n });
       } else {
         const row = get<any>('SELECT id, user_id FROM call_recordings_parked WHERE id = ? AND deleted_at IS NULL', n);
@@ -110,7 +115,7 @@ callDelete.post('/call-delete/recordings', guard, (req, res) => {
   });
   if (items.length > 1) audit(req, 'calls.delete_bulk', 'call_recording', '', `${done.length} recordings, ${sizeText(preview.bytes)}${b.filter ? `; by filter ${JSON.stringify(clean(b.filter as Request['query'])).slice(0, 300)}` : ''}`);
   broadcast('leads');
-  res.json({ ok: true, ...summary({ ...preview, count: done.length }), items: done.map((d) => ({ kind: d.kind, id: d.id })), storage: storage() });
+  res.json({ ok: true, ...summary({ ...preview, count: done.length }), items: done.map((d) => ({ kind: d.kind, id: d.id })), storage: storage(req) });
 });
 
 // ---------- Calls ----------
@@ -128,7 +133,7 @@ function pickCalls(req: Request, b: z.infer<typeof callsBody>): number[] {
   if (b.ids?.length) {
     return [...new Set(b.ids)].filter((n) => {
       const row = get<any>('SELECT user_id FROM phone_calls WHERE id = ? AND deleted_at IS NULL', n);
-      return Boolean(row) && inCallScope(req.user, row.user_id);
+      return Boolean(row) && inCallScope(req.user, row.user_id) && canSeeWork(req.user, 'phone_calls', n);
     });
   }
   if (b.queue) {
@@ -137,7 +142,7 @@ function pickCalls(req: Request, b: z.infer<typeof callsBody>): number[] {
     w.sql.push(`pc.match_status IN ('unmatched', 'ambiguous')`, 'pc.dismissed_at IS NULL', 'pc.started_at < ?');
     w.params.push(new Date(Date.now() - b.queue.older_than_days * 86_400_000).toISOString().slice(0, 19).replace('T', ' '));
     if (b.queue.kind !== 'all') { w.sql.push('pc.contact_kind = ?'); w.params.push(b.queue.kind === 'unknown' ? '' : b.queue.kind); }
-    return all<{ id: number }>(`SELECT pc.id FROM ${CALL_FROM} WHERE ${w.sql.join(' AND ')} LIMIT ${HARD_CAP}`, ...w.params).map((r) => r.id);
+    return all<{ id: number }>(`SELECT pc.id FROM ${callFrom(req.user)} WHERE ${w.sql.join(' AND ')} LIMIT ${HARD_CAP}`, ...w.params).map((r) => r.id);
   }
   if (b.filter) {
     const q = clean(b.filter as Request['query']);
@@ -145,7 +150,7 @@ function pickCalls(req: Request, b: z.infer<typeof callsBody>): number[] {
     const f = filterQuery.parse(q);
     const w = callWhere(req.user, f, rangeOf(f, true));
     if (q.dismissed !== '1') w.sql.push('pc.dismissed_at IS NULL');
-    return all<{ id: number }>(`SELECT pc.id FROM ${CALL_FROM} WHERE ${w.sql.join(' AND ')} LIMIT ${HARD_CAP}`, ...w.params).map((r) => r.id);
+    return all<{ id: number }>(`SELECT pc.id FROM ${callFrom(req.user)} WHERE ${w.sql.join(' AND ')} LIMIT ${HARD_CAP}`, ...w.params).map((r) => r.id);
   }
   throw new HttpError(400, 'Choose what to delete first.');
 }
@@ -170,7 +175,7 @@ callDelete.post('/call-delete/calls', guard, (req, res) => {
   });
   if (ids.length > 1) audit(req, 'calls.delete_bulk', 'phone_call', '', `${done.length} calls, ${preview.recordings} recordings, ${sizeText(bytes)}${b.queue ? `; review queue older than ${b.queue.older_than_days} days` : ''}`);
   broadcast('leads');
-  res.json({ ok: true, ...summary({ ...preview, count: done.length }), items: done, storage: storage() });
+  res.json({ ok: true, ...summary({ ...preview, count: done.length }), items: done, storage: storage(req) });
 });
 
 // ---------- A phone ----------
@@ -186,7 +191,7 @@ callDelete.post('/call-delete/phones/:id', guard, (req, res) => {
   if (!out) throw new HttpError(404, 'Phone not found.');
   audit(req, 'callsync.device_deleted', 'call_device', d.id, `${d.user_name}, ${d.name || d.model}; signed out and moved to the Trash${b.with_calls ? ` with ${out.calls} calls and ${out.recordings} recordings, ${sizeText(out.bytes)}` : '; its calls and recordings were kept'}`);
   broadcast('leads');
-  res.json({ ok: true, ...summary({ ...preview, count: 1 }), items: [{ kind: 'phone', id: d.id }], storage: storage() });
+  res.json({ ok: true, ...summary({ ...preview, count: 1 }), items: [{ kind: 'phone', id: d.id }], storage: storage(req) });
 });
 
 // ---------- AI results ----------
@@ -194,9 +199,7 @@ callDelete.post('/call-delete/ai/:recordingId', guard, (req, res) => {
   const recordingId = id(req.params.recordingId);
   const row = get<any>('SELECT id, user_id, lead_id FROM call_recordings WHERE id = ? AND deleted_at IS NULL', recordingId);
   let allowed = Boolean(row) && inCallScope(req.user, row.user_id);
-  if (allowed && req.user.role !== 'admin') {
-    try { visibleLead(req.user, row.lead_id); } catch { allowed = false; }
-  }
+  if (allowed) allowed = onVisibleLead(req, row);
   if (!allowed) throw new HttpError(404, 'Recording not found.');
   const job = get<{ id: number }>('SELECT id FROM call_ai WHERE recording_id = ? AND deleted_at IS NULL', recordingId);
   if (!job) throw new HttpError(404, 'This recording has no AI results.');
@@ -218,7 +221,7 @@ callDelete.post('/call-delete/app', guard, (req, res) => {
 // ---------- The Trash ----------
 callDelete.get('/call-trash', guard, (req, res) => {
   const out = trashList(req.user, phoneMasked(req.user));
-  res.json({ items: out.items, total: out.items.length, bytes: out.bytes, size_text: sizeText(out.bytes), keep_days: TRASH_DAYS, storage: storage() });
+  res.json({ items: out.items, total: out.items.length, bytes: out.bytes, size_text: sizeText(out.bytes), keep_days: TRASH_DAYS, storage: storage(req) });
 });
 
 const itemsBody = z.object({ items: z.array(z.object({ kind: z.enum(['recording', 'parked', 'call', 'phone', 'ai', 'app']), id: z.number().int().positive() })).min(1).max(HARD_CAP) });
@@ -234,7 +237,7 @@ callDelete.post('/call-trash/restore', guard, (req, res) => {
   for (const i of done) audit(req, 'calls.restore', entityOf[i.kind], i.kind === 'app' ? '' : i.id, `${i.kind} restored from the Trash`);
   if (!done.length) throw new HttpError(404, 'Nothing to restore. It may already be back, or removed for good.');
   broadcast('leads');
-  res.json({ ok: true, restored: done.length, items: done, storage: storage() });
+  res.json({ ok: true, restored: done.length, items: done, storage: storage(req) });
 });
 
 /** Empties the Trash for good: all of it, or the items listed. Always needs DELETE typed. */
@@ -247,5 +250,5 @@ callDelete.post('/call-trash/purge', guard, (req, res) => {
   if (!chosen.length) throw new HttpError(404, 'The Trash is empty.');
   const out = purge({ items: chosen }, req.user.id, b.items ? 'removed from the Trash by an admin' : 'Trash emptied by an admin');
   audit(req, 'calls.trash_empty', 'call_trash', '', `${out.recordings} recordings, ${out.calls} calls, ${out.phones} phones, ${out.ai} AI results${out.app ? ', the phone app file' : ''}; ${sizeText(out.bytes)} removed for good`);
-  res.json({ ok: true, ...out, size_text: sizeText(out.bytes), storage: storage() });
+  res.json({ ok: true, ...out, size_text: sizeText(out.bytes), storage: storage(req) });
 });

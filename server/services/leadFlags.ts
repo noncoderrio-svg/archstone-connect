@@ -6,12 +6,15 @@
  *  - Possible duplicate: another lead the viewer can see has the same email, the same or a similar full name (two words or
  *    more), or the same number history. The Duplicates page groups leads by the very same rule.
  *  - Team: two or more staff called or commented on the lead in the last 7 days.
+ *
+ * On a shared lead every tag counts only what the viewer may see, so a caller can never read a colleague out of one.
  */
 import type { SessionUser } from '../auth.ts';
 import { all, get, getSetting, minutesFromNow } from '../db.ts';
 import type { Clause } from './filters.ts';
-import { leadScope, maskPhone, phoneMasked } from './core.ts';
+import { maskPhone, phoneMasked } from './core.ts';
 import { livePeople } from './leadPresence.ts';
+import { isShared, leadView, memberOf, workOn, workSql } from './sharedLeads.ts';
 
 export const TEAM_WINDOW_DAYS = 7;
 export const RECENT_CALL_MINUTES = 30;
@@ -232,9 +235,9 @@ const longest = (words: string[]) => words.reduce((a, b) => (b.length > a.length
  */
 function duplicatesOf(leadIds: number[], viewer: SessionUser): Map<number, number[]> {
   const out = new Map<number, number[]>();
-  const scope = leadScope(viewer);
-  const live = `${scope.sql} AND l.merged_into IS NULL AND l.deleted_at IS NULL`;
-  const mine = all<DupRow>(`SELECT l.id, l.name, l.email, l.phone FROM leads l WHERE l.id IN ${IN_IDS} AND ${live}`, json(leadIds), ...scope.params);
+  const v = leadView(viewer);
+  const live = `${v.sql} AND l.merged_into IS NULL`;
+  const mine = all<DupRow>(`SELECT l.id, l.name, l.email, l.phone FROM ${v.from} l WHERE l.id IN ${IN_IDS} AND ${live}`, json(leadIds));
   if (!mine.length) return out;
   const history = numberHistory();
   const emails = new Set<string>();
@@ -254,10 +257,10 @@ function duplicatesOf(leadIds: number[], viewer: SessionUser): Map<number, numbe
   }
   const keepers = [...history].filter(([, ts]) => ts.some((t) => tails.has(t))).map(([id]) => id);
   const candidates = all<DupRow>(
-    `SELECT l.id, l.name, l.email, l.phone FROM leads l WHERE ${live}
+    `SELECT l.id, l.name, l.email, l.phone FROM ${v.from} l WHERE ${live}
        AND (lower(trim(l.email)) IN ${IN_IDS} OR EXISTS (SELECT 1 FROM json_each(?) w WHERE instr(${NAME_PLAIN_SQL}, w.value) > 0)
          OR substr(${PHONE_DIGITS_SQL}, -10) IN ${IN_IDS} OR l.id IN ${IN_IDS})`,
-    ...scope.params, JSON.stringify([...emails]), JSON.stringify([...words]), JSON.stringify([...tails]), json(keepers),
+    JSON.stringify([...emails]), JSON.stringify([...words]), JSON.stringify([...tails]), json(keepers),
   );
   const rows = new Map<number, DupRow>();
   for (const r of [...mine, ...candidates]) rows.set(r.id, r);
@@ -269,10 +272,8 @@ function duplicatesOf(leadIds: number[], viewer: SessionUser): Map<number, numbe
 
 /** Every lead this viewer can see, for the Duplicates page (fresh) and the cached counts. */
 export function scopeDuplicateGroups(viewer: SessionUser) {
-  const scope = leadScope(viewer);
-  const rows = all<DupRow>(
-    `SELECT l.id, l.name, l.email, l.phone FROM leads l WHERE ${scope.sql} AND l.merged_into IS NULL AND l.deleted_at IS NULL`, ...scope.params,
-  );
+  const v = leadView(viewer);
+  const rows = all<DupRow>(`SELECT l.id, l.name, l.email, l.phone FROM ${v.from} l WHERE ${v.sql} AND l.merged_into IS NULL`);
   const dismissed = dismissedPairs();
   const groups = duplicateGroups(rows, numberHistory(), dismissed);
   return { groups, dismissed };
@@ -282,8 +283,7 @@ export function scopeDuplicateGroups(viewer: SessionUser) {
 const DUPLICATE_CACHE_MS = 60_000;
 const duplicateCache = new Map<string, { at: number; ids: number[]; groups: number }>();
 function cachedDuplicates(viewer: SessionUser) {
-  const scope = leadScope(viewer);
-  const cacheKey = JSON.stringify([scope.sql, scope.params, duplicateVersion]);
+  const cacheKey = JSON.stringify([leadView(viewer).from, duplicateVersion]);
   const hit = duplicateCache.get(cacheKey);
   if (hit && Date.now() - hit.at < DUPLICATE_CACHE_MS) return hit;
   const { groups, dismissed } = scopeDuplicateGroups(viewer);
@@ -296,6 +296,13 @@ const duplicateIds = (viewer: SessionUser) => cachedDuplicates(viewer).ids;
 /** How many duplicate groups this viewer can see (at most a minute old), for the "Duplicates (N)" button. */
 export const duplicateGroupCount = (viewer: SessionUser) => cachedDuplicates(viewer).groups;
 
+/** What a person is on a shared lead, for anyone but an admin: the owner of their own part, or the pre-sales once they handed it over. */
+function partRole(leadId: number, userId: number | null): TeamPerson['role'] {
+  const part = memberOf(leadId, userId);
+  if (!part || part.status === 'removed') return '';
+  return part.closed_reason === 'handed_over' ? 'pre-sales' : 'owner';
+}
+
 /** The tags for many leads at once: one query for each kind, so a page of 40 stays quick. */
 export function leadFlags(leadIds: number[], viewer: SessionUser, options: { skipDuplicates?: boolean } = {}): Map<number, LeadFlags> {
   const out = new Map<number, LeadFlags>();
@@ -303,7 +310,7 @@ export function leadFlags(leadIds: number[], viewer: SessionUser, options: { ski
   for (const id of leadIds) out.set(id, { enquiries: 1, duplicate_ids: [], callers: [] });
 
   for (const r of all<{ lead_id: number; n: number }>(
-    `SELECT lead_id, COUNT(*) n FROM activities WHERE lead_id IN ${IN_IDS} AND type = 'enquiry' AND title LIKE 'Enquired again%' GROUP BY lead_id`, json(leadIds),
+    `SELECT a.lead_id, COUNT(*) n FROM activities a WHERE a.lead_id IN ${IN_IDS} AND a.type = 'enquiry' AND a.title LIKE 'Enquired again%' AND ${workSql(viewer, 'activities', 'a')} GROUP BY a.lead_id`, json(leadIds),
   )) out.get(r.lead_id)!.enquiries = r.n + 1;
 
   if (!options.skipDuplicates) for (const [id, dups] of duplicatesOf(leadIds, viewer)) out.get(id)!.duplicate_ids = dups;
@@ -314,14 +321,17 @@ export function leadFlags(leadIds: number[], viewer: SessionUser, options: { ski
   const since = minutesFromNow(-TEAM_WINDOW_DAYS * 1440);
   const rows = all<{ lead_id: number; user_id: number; kind: string; at: string; name: string }>(
     `SELECT x.lead_id, x.user_id, x.kind, MAX(x.at) AS at, u.name FROM (${peopleSql(`$.lead_id IN ${IN_IDS}`)}) x
-     JOIN users u ON u.id = x.user_id GROUP BY x.lead_id, x.user_id, x.kind`,
+     JOIN users u ON u.id = x.user_id WHERE ${workOn(viewer, 'x.lead_id', 'x.user_id')} GROUP BY x.lead_id, x.user_id, x.kind`,
     json(leadIds), since, json(leadIds), since, json(leadIds), since, json(leadIds), since,
   );
   const people = new Map<string, TeamPerson>();
+  // Whoever has a part of a shared lead is its owner as far as anyone but an admin can tell. Someone with no part, such as a
+  // manager who wrote a note, has no role, as on any other lead.
+  const parted = viewer.role === 'admin' ? new Set<number>() : new Set(all<{ lead_id: number }>(`SELECT DISTINCT lead_id FROM lead_members WHERE lead_id IN ${IN_IDS}`, json(leadIds)).map((r) => r.lead_id));
   for (const r of rows) {
     const key = `${r.lead_id}:${r.user_id}`;
     const lead = holders.get(r.lead_id);
-    const role = lead?.owner_id === r.user_id ? 'owner' : lead?.presales_id === r.user_id ? 'pre-sales' : '';
+    const role = parted.has(r.lead_id) ? partRole(r.lead_id, r.user_id) : lead?.owner_id === r.user_id ? 'owner' : lead?.presales_id === r.user_id ? 'pre-sales' : '';
     const p = people.get(key) ?? { id: r.user_id, name: r.name, last_at: r.at, is_owner: Boolean(role), role, called_at: null, commented_at: null };
     if (r.kind === 'called') p.called_at = r.at; else p.commented_at = r.at;
     if (r.at > p.last_at) p.last_at = r.at;
@@ -346,13 +356,13 @@ export const FLAG_FILTERS = ['repeat', 'duplicate', 'callers'] as const;
 /** `flag=repeat|duplicate|callers` on the lead list, as SQL on leads `l`. Only ever narrows the list. */
 export function flagFilter(flag: unknown, viewer: SessionUser): Clause {
   if (flag === 'repeat') {
-    return { where: [`EXISTS (SELECT 1 FROM activities ea WHERE ea.lead_id = l.id AND ea.type = 'enquiry' AND ea.title LIKE 'Enquired again%')`], params: [] };
+    return { where: [`EXISTS (SELECT 1 FROM activities ea WHERE ea.lead_id = l.id AND ea.type = 'enquiry' AND ea.title LIKE 'Enquired again%' AND ${workSql(viewer, 'activities', 'ea')})`], params: [] };
   }
   if (flag === 'duplicate') return { where: [`l.id IN ${IN_IDS}`], params: [json(duplicateIds(viewer))] };
   if (flag === 'callers') {
     const since = minutesFromNow(-TEAM_WINDOW_DAYS * 1440);
     return {
-      where: [`l.id IN (SELECT x.lead_id FROM (${peopleSql('$.lead_id IS NOT NULL')}) x GROUP BY x.lead_id HAVING COUNT(DISTINCT x.user_id) >= 2)`],
+      where: [`l.id IN (SELECT x.lead_id FROM (${peopleSql('$.lead_id IS NOT NULL')}) x WHERE ${workOn(viewer, 'x.lead_id', 'x.user_id')} GROUP BY x.lead_id HAVING COUNT(DISTINCT x.user_id) >= 2)`],
       params: [since, since, since, since],
     };
   }
@@ -368,21 +378,24 @@ const label = (p: { name: string; role: string }) => (p.role ? `${p.name} (${p.r
 /**
  * Before someone calls: who else called in the last 30 minutes, who is on a call with it now, and whether the lead
  * belongs to someone else. `dialer` is for calling lists that already hand each number to one person.
- * Returns the warning to show, or null when there is nothing to warn about.
+ * Returns the warning to show, or null when there is nothing to warn about. `lead` is the viewer's own view. On a shared lead only
+ * people whose work the viewer may see are in it: a caller reads nothing about colleagues, and a manager reads about their own team
+ * what any other lead says.
  */
 export function callWarning(lead: { id: number; owner_id: number | null; presales_id: number | null }, viewer: SessionUser, options: { dialer?: boolean } = {}) {
+  const hidden = viewer.role !== 'admin' && isShared(lead.id);
   const since = minutesFromNow(-RECENT_CALL_MINUTES);
   const rows = all<{ user_id: number; at: string; name: string }>(
     `SELECT x.user_id, MAX(x.at) AS at, u.name FROM (
        SELECT c.user_id, c.created_at AS at FROM calls c WHERE c.lead_id = ? AND c.created_at >= ?
        UNION ALL SELECT p.user_id, datetime(p.started_at) FROM phone_calls p WHERE p.lead_id = ? AND p.deleted_at IS NULL AND datetime(p.started_at) >= ?
        UNION ALL SELECT a.actor_id, a.created_at FROM activities a WHERE a.lead_id = ? AND a.type = 'call' AND a.hidden_at IS NULL AND a.actor_id IS NOT NULL AND a.created_at >= ?
-     ) x JOIN users u ON u.id = x.user_id WHERE x.user_id != ? GROUP BY x.user_id ORDER BY at DESC`,
+     ) x JOIN users u ON u.id = x.user_id WHERE x.user_id != ? AND ${workOn(viewer, String(Number(lead.id)), 'x.user_id')} GROUP BY x.user_id ORDER BY at DESC`,
     lead.id, since, lead.id, since, lead.id, since, viewer.id,
   );
-  const roleOf = (userId: number | null) => (userId != null && userId === lead.owner_id ? 'owner' : userId != null && userId === lead.presales_id ? 'pre-sales' : '');
+  const roleOf = (userId: number | null) => (userId != null && userId === lead.owner_id ? 'owner' : userId != null && userId === lead.presales_id ? 'pre-sales' : hidden ? partRole(lead.id, userId) : '');
   const recent = rows.map((r) => ({ id: r.user_id, name: r.name, role: roleOf(r.user_id), at: r.at, ago: minutesAgo(r.at) }));
-  const live = (livePeople([lead.id], viewer.id).get(lead.id) ?? []).filter((p) => p.mode === 'calling');
+  const live = (livePeople([lead.id], viewer.id, viewer).get(lead.id) ?? []).filter((p) => p.mode === 'calling');
   const holder = viewer.id === lead.owner_id || viewer.id === lead.presales_id;
   const owner = lead.owner_id ? get<{ name: string }>('SELECT name FROM users WHERE id = ?', lead.owner_id)?.name ?? null : null;
 
@@ -396,10 +409,10 @@ export function callWarning(lead: { id: number; owner_id: number | null; presale
 /** The matching leads for the "Possible duplicate" tag, with phone numbers hidden where this viewer's role hides them. */
 export function duplicateLeads(ids: number[], viewer: SessionUser) {
   if (!ids.length) return [];
-  const scope = leadScope(viewer);
+  const v = leadView(viewer);
   const masked = phoneMasked(viewer);
   return all<any>(
-    `SELECT l.id, l.name, l.phone, l.email, l.stage, u.name AS owner_name FROM leads l LEFT JOIN users u ON u.id = l.owner_id
-     WHERE l.id IN ${IN_IDS} AND ${scope.sql} ORDER BY l.id`, json(ids), ...scope.params,
+    `SELECT l.id, l.name, l.phone, l.email, l.stage, u.name AS owner_name FROM ${v.from} l LEFT JOIN users u ON u.id = l.owner_id
+     WHERE l.id IN ${IN_IDS} AND ${v.sql} ORDER BY l.id`, json(ids),
   ).map((l) => ({ ...l, email: masked ? '' : l.email, phone: masked ? maskPhone(l.phone) : l.phone }));
 }

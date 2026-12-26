@@ -1,19 +1,32 @@
 import { Copy, Plus, RefreshCw, Shuffle, Trash2 } from 'lucide-react';
-import { useState } from 'react';
+import { Suspense, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { SOURCES, isLeadRole } from '../../../shared/domain.ts';
 import { CountTabs, FilterBar, FilterPill, SearchBox, filterRows, useFilters } from '../components/Filters.tsx';
 import { Page } from '../components/Layout.tsx';
 import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Modal, Notice, PageHeader, Progress, SelectField, Spinner, TextField, cx, useAction, useCardLink, useTabParam, useToast } from '../components/ui.tsx';
+import type { SharedRules } from '../components/shared/types.ts';
 import { api, useApi } from '../lib/api.ts';
+import { useAuth } from '../lib/auth.tsx';
+import { lazyPage } from '../lib/lazy.ts';
 import { dateTime, timeAgo } from '../lib/format.ts';
 
-const BLANK = { name: '', enabled: true, priority: 100, match_source: '', match_campaign: '', match_adset: '', match_ad: '', match_form: '', project_id: '', user_ids: [] as number[], mode: 'round_robin' };
+const BLANK = { name: '', enabled: true, priority: 100, match_source: '', match_campaign: '', match_adset: '', match_ad: '', match_form: '', project_id: '', user_ids: [] as number[], mode: 'round_robin', people_projects: [] as { user_id: number; project_id: number | null; is_main: boolean }[] };
+
+// Administrators only, so it loads on its own.
+const RulePeople = lazyPage(() => import('../components/shared/RulePeople.tsx'));
+/** The two ways that give one lead to several people. */
+const TOGETHER = ['selected', 'on_duty'];
+const HOW: Record<string, string> = { workload: 'Least busy', selected: 'Everyone chosen, together', on_duty: 'All on duty, together' };
 
 function RuleForm({ rule, onClose }: { rule: any; onClose: () => void }) {
   const [f, setF] = useState({ ...BLANK, ...rule, project_id: rule.project_id ?? '' });
   const { data: d } = useApi('/directory');
   const { data: p } = useApi('/projects');
+  const admin = useAuth().user!.role === 'admin';
+  const { data: rules } = useApi<{ settings: SharedRules }>(admin ? '/shared-leads/settings' : null);
+  const together = TOGETHER.includes(f.mode);
+  const offerTogether = admin && (rules?.settings.enabled || TOGETHER.includes(rule.mode));
   const { busy, run } = useAction();
   const set = (k: string, v: unknown) => setF((s: any) => ({ ...s, [k]: v }));
   const staff = d?.users.filter((u: any) => isLeadRole(u.role)) ?? [];
@@ -39,21 +52,29 @@ function RuleForm({ rule, onClose }: { rule: any; onClose: () => void }) {
             <option value="">Leave as it is</option>{p?.projects.map((x: any) => <option key={x.id} value={x.id}>{x.name}</option>)}
           </SelectField>
         </div>
-        <fieldset>
+        <SelectField label="Who gets each lead" value={f.mode} onChange={(e) => set('mode', e.target.value)}>
+          <option value="round_robin">Give to one person in turn</option><option value="workload">Give to the least busy person</option>
+          {offerTogether && <option value="selected">Give to everyone chosen, together</option>}
+          {offerTogether && <option value="on_duty">Give to all telecallers on duty, together</option>}
+        </SelectField>
+        {together && rules && !rules.settings.enabled && <Notice>Shared leads is off in Settings, so each lead goes to one person until it is on again.</Notice>}
+        {together ? (
+          <Suspense fallback={null}>
+            <RulePeople mode={f.mode} max={rules?.settings.max_people ?? 5} userIds={f.user_ids} projects={f.people_projects ?? []}
+              onChange={(user_ids, people_projects) => setF((s: any) => ({ ...s, user_ids, people_projects }))} />
+          </Suspense>
+        ) : <fieldset>
           <legend className="mb-1 text-[13px] font-medium">Assign to</legend>
           <div className="grid gap-1 sm:grid-cols-2">
             {staff.map((u: any) => (
               <label key={u.id} className="flex min-h-9 items-center gap-2 text-sm"><input type="checkbox" className="accent-[var(--brand)]" checked={f.user_ids.includes(u.id)} onChange={() => flip(u.id)} />{u.name}</label>
             ))}
           </div>
-        </fieldset>
+        </fieldset>}
         <div className="grid gap-3 sm:grid-cols-2">
-          <SelectField label="How to share" value={f.mode} onChange={(e) => set('mode', e.target.value)}>
-            <option value="round_robin">Take turns</option><option value="workload">Fewest open leads first</option>
-          </SelectField>
           <TextField label="Order" type="number" min={0} hint="Lower numbers are checked first." value={f.priority} onChange={(e) => set('priority', e.target.value)} />
         </div>
-        <div className="flex justify-end gap-2 pt-1"><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={f.name.trim().length < 3 || !f.user_ids.length} onClick={save}>Save mapping</Button></div>
+        <div className="flex justify-end gap-2 pt-1"><Button onClick={onClose}>Cancel</Button><Button variant="primary" busy={busy} disabled={f.name.trim().length < 3 || (f.mode !== 'on_duty' && !f.user_ids.length)} onClick={save}>Save mapping</Button></div>
       </div>
     </Modal>
   );
@@ -139,7 +160,7 @@ function Rules({ data, onEdit, reload }: { data: any; onEdit: (r: any) => void; 
               <div className="min-w-48 flex-1">
                 <p className="font-medium text-ink">{r.name}</p>
                 <p className="text-[13px] text-muted">{[r.match_source, r.match_campaign && `Campaign: ${r.match_campaign}`, r.match_adset && `Ad set: ${r.match_adset}`, r.match_ad && `Ad: ${r.match_ad}`, r.match_form && `Form: ${r.match_form}`].filter(Boolean).join(' · ')}</p>
-                <p className="text-[13px] text-muted">{r.mode === 'workload' ? 'Fewest open leads' : 'Takes turns'}: {r.people.join(', ')}</p>
+                <p className="text-[13px] text-muted">{HOW[r.mode] ?? 'One person in turn'}{r.mode === 'on_duty' ? '' : `: ${r.people.join(', ')}`}</p>
               </div>
               <Badge tone={r.enabled ? 'green' : 'neutral'}>{r.enabled ? 'On' : 'Off'}</Badge>
               <span className="flex gap-1.5">

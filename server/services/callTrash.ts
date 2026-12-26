@@ -10,7 +10,9 @@ import { all, get, getSetting, minutesFromNow, nowIso, run, setSetting, tx } fro
 import { maskPhone } from './core.ts';
 import { removeStoredFile } from './recordings.ts';
 import { dataDir } from './secrets.ts';
+import { aiLineSql, dropAiLine } from './callAi.ts';
 import { inCallScope } from './phoneCalls.ts';
+import { canSeeWork, personSql, workSql } from './sharedLeads.ts';
 import type { SessionUser } from '../auth.ts';
 
 export const TRASH_DAYS = 30;
@@ -47,11 +49,13 @@ function setTimeline(c: { lead_id: number | null; started_at: string; user_id: n
 }
 
 /** The "AI call summary" line on a lead's timeline repeats the summary, so it is hidden, brought back or removed together with the AI result. */
-function setAiTimeline(a: { lead_id: number | null; summary: string | null }, mode: 'hide' | 'show' | 'drop') {
+function setAiTimeline(a: { lead_id: number | null; summary: string | null; recording_id: number }, mode: 'hide' | 'show' | 'drop') {
   if (!a.lead_id || !a.summary) return;
-  if (mode === 'hide') run(`UPDATE activities SET hidden_at = ? WHERE lead_id = ? AND type = 'ai_call' AND body = ? AND hidden_at IS NULL`, nowIso(), a.lead_id, a.summary);
-  else if (mode === 'show') run(`UPDATE activities SET hidden_at = NULL WHERE lead_id = ? AND type = 'ai_call' AND body = ? AND hidden_at IS NOT NULL`, a.lead_id, a.summary);
-  else run(`DELETE FROM activities WHERE lead_id = ? AND type = 'ai_call' AND body = ? AND hidden_at IS NOT NULL`, a.lead_id, a.summary);
+  const caller = get<{ user_id: number | null }>('SELECT user_id FROM call_recordings WHERE id = ?', a.recording_id)?.user_id ?? null;
+  const mine = aiLineSql(a.lead_id, caller);
+  if (mode === 'hide') run(`UPDATE activities SET hidden_at = ? WHERE lead_id = ? AND type = 'ai_call' AND body = ? AND hidden_at IS NULL${mine}`, nowIso(), a.lead_id, a.summary);
+  else if (mode === 'show') run(`UPDATE activities SET hidden_at = NULL WHERE lead_id = ? AND type = 'ai_call' AND body = ? AND hidden_at IS NOT NULL${mine}`, a.lead_id, a.summary);
+  else dropAiLine(a.lead_id, a.summary, caller);
 }
 
 /** A call says "uploaded" or "parked" while a recording of it is left, and "deleted" (with who) once none is. */
@@ -74,7 +78,7 @@ function trashRecordingRow(kind: 'recording' | 'parked', id: number, by: number 
   if (!row || row.deleted_at) return null;
   run(`UPDATE ${table} SET deleted_at = ?, deleted_by = ?, delete_group = ? WHERE id = ?`, nowIso(), by, group, id);
   if (kind === 'recording') {
-    for (const a of all<any>('SELECT lead_id, summary FROM call_ai WHERE recording_id = ? AND deleted_at IS NULL', id)) setAiTimeline(a, 'hide');
+    for (const a of all<any>('SELECT lead_id, summary, recording_id FROM call_ai WHERE recording_id = ? AND deleted_at IS NULL', id)) setAiTimeline(a, 'hide');
     run('UPDATE call_ai SET deleted_at = ?, deleted_by = ?, delete_group = ? WHERE recording_id = ? AND deleted_at IS NULL', nowIso(), by, group || groupOf('recording', id), id);
   }
   if (!group) refreshStatus(row.phone_call_id, by);
@@ -136,7 +140,7 @@ export function trashPhone(id: number, by: number | null, withCalls: boolean): {
 
 /** Only the AI summary, transcript and pending suggestions. The recording stays. */
 export function trashAi(recordingId: number, by: number | null): boolean {
-  const a = get<any>('SELECT id, lead_id, summary FROM call_ai WHERE recording_id = ? AND deleted_at IS NULL', recordingId);
+  const a = get<any>('SELECT id, lead_id, summary, recording_id FROM call_ai WHERE recording_id = ? AND deleted_at IS NULL', recordingId);
   if (!a) return false;
   setAiTimeline(a, 'hide');
   run(`UPDATE call_ai SET deleted_at = ?, deleted_by = ?, delete_group = '' WHERE id = ?`, nowIso(), by, a.id);
@@ -169,7 +173,7 @@ function restoreGroup(group: string) {
       if (r.phone_call_id) touched.add(r.phone_call_id);
     }
   }
-  for (const a of all<any>('SELECT lead_id, summary FROM call_ai WHERE delete_group = ? AND deleted_at IS NOT NULL', group)) setAiTimeline(a, 'show');
+  for (const a of all<any>('SELECT lead_id, summary, recording_id FROM call_ai WHERE delete_group = ? AND deleted_at IS NOT NULL', group)) setAiTimeline(a, 'show');
   run(`UPDATE call_ai SET deleted_at = NULL, deleted_by = NULL, delete_group = '' WHERE delete_group = ? AND deleted_at IS NOT NULL`, group);
   for (const id of touched) refreshStatus(id, null);
 }
@@ -253,7 +257,7 @@ export function purge(mode: { all?: boolean; items?: ItemRef[] }, by: number | n
       const w = purgeWhere(mode, kind);
       for (const r of all<any>(`SELECT id, storage_name, size, phone_call_id FROM ${TABLE[kind]} WHERE ${w.sql}`, ...w.params)) {
         if (kind === 'recording') {
-          for (const a of all<any>('SELECT lead_id, summary FROM call_ai WHERE recording_id = ?', r.id)) setAiTimeline(a, 'drop');
+          for (const a of all<any>('SELECT lead_id, summary, recording_id FROM call_ai WHERE recording_id = ?', r.id)) setAiTimeline(a, 'drop');
           run('DELETE FROM call_ai_suggestions WHERE call_ai_id IN (SELECT id FROM call_ai WHERE recording_id = ?)', r.id);
           run('DELETE FROM call_ai WHERE recording_id = ?', r.id);
         }
@@ -271,7 +275,11 @@ export function purge(mode: { all?: boolean; items?: ItemRef[] }, by: number | n
       run('UPDATE call_recordings SET phone_call_id = NULL WHERE phone_call_id = ?', c.id);
       run('UPDATE call_recordings_parked SET phone_call_id = NULL WHERE phone_call_id = ?', c.id);
       run('UPDATE call_ai SET phone_call_id = NULL WHERE phone_call_id = ?', c.id);
-      if (c.lead_id) run(`DELETE FROM activities WHERE lead_id = ? AND type = 'phone_call' AND created_at = ? AND actor_id = ? AND hidden_at IS NOT NULL`, c.lead_id, c.started_at, c.user_id);
+      if (c.lead_id) {
+        const line = `lead_id = ? AND type = 'phone_call' AND created_at = ? AND actor_id = ? AND hidden_at IS NOT NULL`;
+        run(`DELETE FROM lead_work_owner WHERE kind = 'activity' AND ref_id IN (SELECT id FROM activities WHERE ${line})`, c.lead_id, c.started_at, c.user_id);
+        run(`DELETE FROM activities WHERE ${line}`, c.lead_id, c.started_at, c.user_id);
+      }
       run('DELETE FROM phone_calls WHERE id = ?', c.id);
       out.calls += 1;
       log('phone_call', c.id, `call at ${c.started_at}`);
@@ -377,7 +385,7 @@ export interface TrashItem {
 
 const seconds = (n: number | null) => (n ? `${Math.floor(n / 60)}:${String(n % 60).padStart(2, '0')}` : '');
 
-/** Everything in the trash that this person may see, newest delete first. */
+/** Everything in the trash that this person may see, newest delete first. On a shared lead: only work that is theirs to see. */
 export function trashList(user: SessionUser, masked: boolean, only?: 'recordings' | 'calls' | 'phones' | 'ai' | 'app'): { items: TrashItem[]; bytes: number } {
   const num = (n: string) => (n ? (masked ? maskPhone(n) : n) : '');
   const items: TrashItem[] = [];
@@ -385,10 +393,10 @@ export function trashList(user: SessionUser, masked: boolean, only?: 'recordings
 
   if (!only || only === 'recordings') {
     for (const r of all<any>(
-      `SELECT r.id, r.user_id, r.size, r.duration_seconds, r.recorded_at, r.created_at, r.deleted_at, l.name AS lead_name, u.name AS employee_name, du.name AS by_name, pc.number,
+      `SELECT r.id, r.user_id, r.size, r.duration_seconds, r.recorded_at, r.created_at, r.deleted_at, l.name AS lead_name, u.name AS employee_name, ${personSql(user, 'du', 'r.lead_id')} AS by_name, pc.number,
          (SELECT COUNT(*) FROM call_ai a WHERE a.recording_id = r.id AND a.deleted_at IS NOT NULL) AS ai_n
        FROM call_recordings r LEFT JOIN leads l ON l.id = r.lead_id LEFT JOIN users u ON u.id = r.user_id LEFT JOIN users du ON du.id = r.deleted_by LEFT JOIN phone_calls pc ON pc.id = r.phone_call_id
-       WHERE r.deleted_at IS NOT NULL AND r.delete_group = ''`,
+       WHERE r.deleted_at IS NOT NULL AND r.delete_group = '' AND ${workSql(user, 'call_recordings', 'r')}`,
     )) {
       add({
         kind: 'recording', id: r.id, title: `Recording${r.lead_name ? ` of ${r.lead_name}` : ''}`,
@@ -410,11 +418,11 @@ export function trashList(user: SessionUser, masked: boolean, only?: 'recordings
   }
   if (!only || only === 'calls') {
     for (const c of all<any>(
-      `SELECT pc.id, pc.user_id, pc.type, pc.number, pc.started_at, pc.duration_seconds, pc.deleted_at, u.name AS employee_name, l.name AS lead_name, du.name AS by_name,
+      `SELECT pc.id, pc.user_id, pc.type, pc.number, pc.started_at, pc.duration_seconds, pc.deleted_at, u.name AS employee_name, l.name AS lead_name, ${personSql(user, 'du', 'pc.lead_id')} AS by_name,
          (SELECT COUNT(*) FROM call_recordings r WHERE r.delete_group = 'c' || pc.id) + (SELECT COUNT(*) FROM call_recordings_parked k WHERE k.delete_group = 'c' || pc.id) AS recs,
          (SELECT COALESCE(SUM(size), 0) FROM call_recordings r WHERE r.delete_group = 'c' || pc.id) + (SELECT COALESCE(SUM(size), 0) FROM call_recordings_parked k WHERE k.delete_group = 'c' || pc.id) AS bytes
        FROM phone_calls pc JOIN users u ON u.id = pc.user_id LEFT JOIN leads l ON l.id = pc.lead_id LEFT JOIN users du ON du.id = pc.deleted_by
-       WHERE pc.deleted_at IS NOT NULL AND pc.delete_group = ''`,
+       WHERE pc.deleted_at IS NOT NULL AND pc.delete_group = '' AND ${workSql(user, 'phone_calls', 'pc')}`,
     )) {
       add({
         kind: 'call', id: c.id, title: `${c.type[0].toUpperCase()}${c.type.slice(1)} call${c.lead_name ? ` with ${c.lead_name}` : c.number ? ` with ${num(c.number)}` : ''}`,
@@ -441,9 +449,9 @@ export function trashList(user: SessionUser, masked: boolean, only?: 'recordings
   }
   if (!only || only === 'ai') {
     for (const a of all<any>(
-      `SELECT a.id, a.recording_id, a.deleted_at, l.name AS lead_name, r.user_id, du.name AS by_name, a.summary
+      `SELECT a.id, a.recording_id, a.deleted_at, l.name AS lead_name, r.user_id, ${personSql(user, 'du', 'a.lead_id')} AS by_name, a.summary
        FROM call_ai a JOIN call_recordings r ON r.id = a.recording_id LEFT JOIN leads l ON l.id = a.lead_id LEFT JOIN users du ON du.id = a.deleted_by
-       WHERE a.deleted_at IS NOT NULL AND a.delete_group = ''`,
+       WHERE a.deleted_at IS NOT NULL AND a.delete_group = '' AND ${workSql(user, 'call_ai', 'a')}`,
     )) {
       add({ kind: 'ai', id: a.id, title: `AI summary and transcript${a.lead_name ? ` of ${a.lead_name}` : ''}`, detail: 'The recording itself was kept', bytes: 0, also: '', deleted_at: a.deleted_at, deleted_by_name: a.by_name ?? '', user_id: a.user_id });
     }
@@ -471,6 +479,7 @@ export function ownedItems(user: SessionUser, refs: ItemRef[]): ItemRef[] {
     return get<{ user_id: number | null }>(`SELECT user_id FROM ${TABLE[r.kind]} WHERE id = ? AND deleted_at IS NOT NULL`, r.id)?.user_id;
   };
   return refs.filter((r) => {
+    if ((r.kind === 'recording' || r.kind === 'call' || r.kind === 'ai') && !canSeeWork(user, TABLE[r.kind], r.id)) return false;
     const u = owner(r);
     return u !== undefined && (r.kind === 'app' ? true : inCallScope(user, u));
   });

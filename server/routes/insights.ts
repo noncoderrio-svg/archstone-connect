@@ -4,18 +4,19 @@ import { teamOf } from '../services/hierarchy.ts';
 import express, { Router } from 'express';
 import QRCode from 'qrcode';
 import { z } from 'zod';
-import { HttpError, assertCan, requirePermission, userById } from '../auth.ts';
+import { HttpError, assertCan, requirePermission, type SessionUser } from '../auth.ts';
 import { inboxNumberSql } from './messaging.ts';
 import { approvalsShownSql } from './sales.ts';
 import { config } from '../config.ts';
 import { all, get, nowIso, run } from '../db.ts';
 import { answerFromReport, polishBrief } from '../services/ai.ts';
-import { audit, leadScope, presentLead, visibleLead } from '../services/core.ts';
+import { audit, presentLead } from '../services/core.ts';
 import { agentPerformance } from '../services/performance.ts';
 import { clauseSql, enquiriesSql, leadFilters, leadSort } from '../services/filters.ts';
 import { flagFilter } from '../services/leadFlags.ts';
 import { nextBestAction } from '../services/insight.ts';
 import { managementView } from '../services/management.ts';
+import { ints, leadView, listedTaskSql, personSql, sharedSql, viewLead, workSql } from '../services/sharedLeads.ts';
 import { buildReport, currentMonth, leadsWorkbook, readWorkbook, reportPdf, reportWorkbook, targetProgress } from '../services/reports.ts';
 import { windowOpen } from '../services/whatsapp.ts';
 import { featureOn } from '../services/workplace.ts';
@@ -49,14 +50,14 @@ insights.get('/reports/export', requirePermission('reports.view'), async (req, r
 });
 
 insights.get('/leads/export.xlsx', requirePermission('lead.export'), async (req, res) => {
-  const scope = leadScope(req.user);
+  const scope = leadView(req.user);
   // The tag filter too (repeat enquiry, possible duplicate, several callers), so the file matches the screen.
-  const base = leadFilters(req.query);
+  const base = leadFilters(req.query, { viewer: req.user });
   const flag = flagFilter(req.query.flag, req.user);
   const filter = { where: [...base.where, ...flag.where], params: [...base.params, ...flag.params] };
   const rows = all<any>(
     `SELECT l.name, l.phone, l.email, l.source, l.stage, p.name AS project, l.configuration, l.budget_lakhs, u.name AS assigned_to, l.created_at
-     FROM leads l LEFT JOIN projects p ON p.id = l.project_id LEFT JOIN users u ON u.id = l.owner_id
+     FROM ${scope.from} l LEFT JOIN projects p ON p.id = l.project_id LEFT JOIN users u ON u.id = l.owner_id
      WHERE ${scope.sql}${clauseSql(filter)} ORDER BY ${leadSort(req.query)}`,
     ...scope.params, ...filter.params,
   ).map((r) => presentLead(req.user, r) as unknown as Record<string, unknown>);
@@ -84,7 +85,11 @@ insights.post('/ai/ask', requirePermission('reports.view'), requirePermission('a
 });
 
 /** Today's suggestions, each with the screen that shows the records it talks about (null when there is none). */
-function briefList(userId: number, userScope: ReturnType<typeof leadScope>): { text: string; link: string | null }[] {
+function briefList(person: SessionUser): { text: string; link: string | null }[] {
+  const userId = person.id;
+  const userScope = leadView(person);
+  const leads = `${userScope.from} l`;
+  const enquiries = enquiriesSql(person);
   const now = nowIso();
   const list: { text: string; link: string | null }[] = [];
   const items = { push: (text: string, link: string | null) => list.push({ text, link }) };
@@ -92,55 +97,53 @@ function briefList(userId: number, userScope: ReturnType<typeof leadScope>): { t
   const waitingLink = '/leads?stage=Not%20Contacted&waiting=1';
   const count = (sql: string, ...p: (string | number)[]) => get<{ n: number }>(sql, ...p)!.n;
   // People who lead a team also need the team's picture, not only their own work.
-  const role = get<{ role: string }>('SELECT role FROM users WHERE id = ?', userId)?.role ?? '';
-  const person = userById(userId);
-  if (isManager(role) && person) {
-    const waiting = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.first_response_at IS NULL AND l.stage = 'Not Contacted' AND ${enquiriesSql()}`, ...userScope.params);
+  const role = person.role;
+  if (isManager(role)) {
+    const waiting = count(`SELECT COUNT(*) n FROM ${leads} WHERE ${userScope.sql} AND l.first_response_at IS NULL AND l.stage = 'Not Contacted' AND ${enquiries}`, ...userScope.params);
     if (waiting) items.push(`${waiting} lead${waiting > 1 ? 's are' : ' is'} still waiting for a first response.`, waitingLink);
     // Only the approvals the Approvals page shows this person.
     const shown = approvalsShownSql(person);
-    const approvals = count(`SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${userScope.sql} ${shown.sql} AND a.status = 'pending'`, ...userScope.params, ...shown.params);
+    const approvals = count(`SELECT COUNT(*) n FROM approvals a JOIN ${leads} ON l.id = a.lead_id WHERE ${userScope.sql} AND ${workSql(person, 'approvals', 'a')} ${shown.sql} AND a.status = 'pending'`, ...userScope.params, ...shown.params);
     if (approvals && featureOn('approvals')) items.push(`Review ${approvals} pending approval${approvals > 1 ? 's' : ''}.`, '/approvals?status=pending');
     // Counted the way the inbox lists unread chats.
-    const unanswered = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.last_message_at IS NOT NULL AND l.unread_count > 0 ${inboxNumberSql(person)}`, ...userScope.params);
+    const unanswered = count(`SELECT COUNT(*) n FROM ${leads} WHERE ${userScope.sql} AND l.last_message_at IS NOT NULL AND l.unread_count > 0 ${inboxNumberSql(person)}`, ...userScope.params);
     if (unanswered) items.push(`${unanswered} WhatsApp chat${unanswered > 1 ? 's are' : ' is'} unanswered across the team.`, '/inbox?view=unread');
   }
-  const overdue = count(`SELECT COUNT(*) n FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE t.owner_id = ? AND t.completed_at IS NULL AND t.due_at < ? AND l.deleted_at IS NULL`, userId, now);
+  const overdue = count(`SELECT COUNT(*) n FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE t.owner_id = ? AND t.completed_at IS NULL AND t.due_at < ? AND l.deleted_at IS NULL AND ${listedTaskSql(person, 't')}`, userId, now);
   if (overdue) items.push(`Clear ${overdue} overdue follow-up${overdue > 1 ? 's' : ''}.`, isManager(role) ? `/followups?owner=${userId}` : '/followups');
-  const unanswered = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.first_response_at IS NULL AND l.stage = 'Not Contacted' AND ${enquiriesSql()}`, ...userScope.params, userId);
+  const unanswered = count(`SELECT COUNT(*) n FROM ${leads} WHERE ${userScope.sql} AND l.owner_id = ? AND l.first_response_at IS NULL AND l.stage = 'Not Contacted' AND ${enquiries}`, ...userScope.params, userId);
   if (unanswered) items.push(`Call ${unanswered} new lead${unanswered > 1 ? 's' : ''} waiting for a first response.`, `${waitingLink}&owner=${userId}`);
-  const unread = count(`SELECT COUNT(*) n FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.unread_count > 0`, ...userScope.params, userId);
+  const unread = count(`SELECT COUNT(*) n FROM ${leads} WHERE ${userScope.sql} AND l.owner_id = ? AND l.unread_count > 0`, ...userScope.params, userId);
   if (unread) items.push(`Reply to ${unread} WhatsApp conversation${unread > 1 ? 's' : ''}.`, '/inbox?view=unread');
   // Today in India, the visits this person hosts on leads they can see, in every status, because the
   // visits list the link opens shows every status for the day.
   const visits = count(
-    `SELECT COUNT(*) n FROM site_visits v JOIN leads l ON l.id = v.lead_id WHERE ${userScope.sql} AND v.host_id = ? AND date(v.scheduled_at, '+330 minutes') = date('now', '+330 minutes')`,
+    `SELECT COUNT(*) n FROM site_visits v JOIN ${leads} ON l.id = v.lead_id WHERE ${userScope.sql} AND ${workSql(person, 'site_visits', 'v')} AND v.host_id = ? AND date(v.scheduled_at, '+330 minutes') = date('now', '+330 minutes')`,
     ...userScope.params, userId,
   );
-  const myName = person?.name ?? '';
+  const myName = person.name;
   if (visits && featureOn('visits')) items.push(`You have ${visits} site visit${visits > 1 ? 's' : ''} today.`, `/visits?view=list&date=today${myName ? `&host=${encodeURIComponent(myName)}` : ''}`);
   const hot = all<{ name: string }>(
-    `SELECT l.name FROM leads l WHERE ${userScope.sql} AND l.owner_id = ? AND l.temperature = 'Hot' AND l.stage NOT IN ('Booked','Lost') ORDER BY l.score DESC LIMIT 3`,
+    `SELECT l.name FROM ${leads} WHERE ${userScope.sql} AND l.owner_id = ? AND l.temperature = 'Hot' AND l.stage NOT IN ('Booked','Lost') ORDER BY l.score DESC LIMIT 3`,
     ...userScope.params, userId,
   );
   if (hot.length) items.push(`Prioritise hot leads: ${hot.map((h) => h.name).join(', ')}.`, `/leads?temperature=Hot&owner=${userId}&sort=score`);
   return list.length ? list : [{ text: 'You are all caught up. Review your pipeline for your next opportunity.', link: null }];
 }
 
-const briefItems = (userId: number, userScope: ReturnType<typeof leadScope>) => briefList(userId, userScope).map((i) => i.text);
 
 insights.get('/brief', (req, res) => {
-  const list = briefList(req.user.id, leadScope(req.user));
+  const list = briefList(req.user);
   res.json({ items: list.map((i) => i.text), links: list.map((i) => i.link), progress: targetProgress(req.user.id) });
 });
 
 insights.post('/ai/brief', requirePermission('ai.use'), async (req, res) => {
-  res.json({ text: await polishBrief(briefItems(req.user.id, leadScope(req.user))) });
+  res.json({ text: await polishBrief(briefList(req.user).map((i) => i.text)) });
 });
 
 insights.get('/leads/:id/next-action', (req, res) => {
-  const lead = visibleLead(req.user, Number(req.params.id));
-  const openTasks = all<any>('SELECT due_at FROM tasks WHERE lead_id = ? AND completed_at IS NULL', lead.id);
+  const lead = viewLead(req.user, Number(req.params.id));
+  const openTasks = all<any>(`SELECT t.due_at FROM tasks t WHERE t.lead_id = ? AND t.completed_at IS NULL AND ${workSql(req.user, 'tasks', 't')} AND ${listedTaskSql(req.user, 't')}`, lead.id);
   res.json(nextBestAction({
     stage: lead.stage,
     do_not_contact: lead.do_not_contact,
@@ -148,10 +151,10 @@ insights.get('/leads/:id/next-action', (req, res) => {
     intent: lead.intent,
     overdueTasks: openTasks.filter((t) => t.due_at < nowIso()).length,
     hasOpenTask: openTasks.length > 0,
-    hasUpcomingVisit: Boolean(get(`SELECT 1 AS x FROM site_visits WHERE lead_id = ? AND status IN ('Scheduled','Confirmed')`, lead.id)),
+    hasUpcomingVisit: Boolean(get(`SELECT 1 AS x FROM site_visits v WHERE v.lead_id = ? AND v.status IN ('Scheduled','Confirmed') AND ${workSql(req.user, 'site_visits', 'v')}`, lead.id)),
     windowOpen: windowOpen(lead),
-    hasBooking: Boolean(get(`SELECT 1 AS x FROM bookings WHERE lead_id = ? AND status = 'active'`, lead.id)),
-    documents: get<{ n: number }>('SELECT COUNT(*) n FROM documents WHERE lead_id = ?', lead.id)!.n,
+    hasBooking: Boolean(get(`SELECT 1 AS x FROM bookings b WHERE b.lead_id = ? AND b.status = 'active' AND ${workSql(req.user, 'bookings', 'b')}`, lead.id)),
+    documents: get<{ n: number }>(`SELECT COUNT(*) n FROM documents d WHERE d.lead_id = ? AND ${workSql(req.user, 'documents', 'd')}`, lead.id)!.n,
   }));
 });
 
@@ -177,19 +180,19 @@ insights.delete('/saved-filters/:id', (req, res) => {
 // ---------- Calendar ----------
 insights.get('/calendar', (req, res) => {
   const q = z.object({ from: z.string().regex(/^\d{4}-\d{2}-\d{2}$/), to: z.string().regex(/^\d{4}-\d{2}-\d{2}$/) }).parse(req.query);
-  const scope = leadScope(req.user);
+  const scope = leadView(req.user);
   const mine = !isManager(req.user.role) ? 'AND t.owner_id = ?' : '';
   const tasks = all(
-    `SELECT t.id, t.lead_id, t.type AS title, t.due_at AS at, l.name AS lead_name, u.name AS owner, 'task' AS kind
-     FROM tasks t JOIN leads l ON l.id = t.lead_id JOIN users u ON u.id = t.owner_id
-     WHERE ${scope.sql} ${mine} AND t.completed_at IS NULL AND t.type != 'Site Visit' AND t.due_at BETWEEN ? AND ?`,
+    `SELECT t.id, t.lead_id, t.type AS title, t.due_at AS at, l.name AS lead_name, ${personSql(req.user, 'u', 't.lead_id')} AS owner, 'task' AS kind
+     FROM tasks t JOIN ${scope.from} l ON l.id = t.lead_id JOIN users u ON u.id = t.owner_id
+     WHERE ${scope.sql} AND ${workSql(req.user, 'tasks', 't')} AND ${listedTaskSql(req.user, 't')} ${mine} AND t.completed_at IS NULL AND t.type != 'Site Visit' AND t.due_at BETWEEN ? AND ?`,
     ...scope.params, ...(mine ? [req.user.id] : []), `${q.from} 00:00:00`, `${q.to} 23:59:59`,
   );
   // Site visits switched off: the calendar shows follow-ups only.
   const visits = !featureOn('visits') ? [] : all(
     `SELECT v.id, v.lead_id, 'Site visit' AS title, v.scheduled_at AS at, l.name AS lead_name, p.name AS owner, 'visit' AS kind
-     FROM site_visits v JOIN leads l ON l.id = v.lead_id JOIN projects p ON p.id = v.project_id
-     WHERE ${scope.sql} AND v.status IN ('Scheduled','Confirmed','Checked In') AND v.scheduled_at BETWEEN ? AND ?`,
+     FROM site_visits v JOIN ${scope.from} l ON l.id = v.lead_id JOIN projects p ON p.id = v.project_id
+     WHERE ${scope.sql} AND ${workSql(req.user, 'site_visits', 'v')} AND v.status IN ('Scheduled','Confirmed','Checked In') AND v.scheduled_at BETWEEN ? AND ?`,
     ...scope.params, `${q.from} 00:00:00`, `${q.to} 23:59:59`,
   );
   res.json({ events: [...tasks, ...visits] });
@@ -251,9 +254,14 @@ insights.get('/projects/:id/qr', async (req, res) => {
 });
 
 // ---------- Deleted leads ----------
-insights.get('/leads-deleted', requirePermission('lead.delete'), (_req, res) => {
+insights.get('/leads-deleted', requirePermission('lead.delete'), (req, res) => {
+  // Only an admin deletes or restores a shared lead, and its stage is not one person's. A person who deleted one on their own side finds it here.
+  const admin = req.user.role === 'admin';
+  const own = admin ? '' : `AND NOT ${sharedSql('leads.id')}`;
+  const mine = admin ? '' : `UNION ALL SELECT l.id, l.name, l.source, m.stage, m.closed_at FROM lead_members m JOIN leads l ON l.id = m.lead_id
+    WHERE m.status = 'removed' AND m.closed_reason = 'deleted' AND m.closed_by = ${ints([req.user.id])} AND l.deleted_at IS NULL`;
   res.json({
-    leads: all(`SELECT id, name, source, stage, deleted_at FROM leads WHERE deleted_at IS NOT NULL AND merged_into IS NULL AND name != 'Erased contact' ORDER BY deleted_at DESC LIMIT 200`),
+    leads: all(`SELECT id, name, source, stage, deleted_at FROM leads WHERE deleted_at IS NOT NULL AND merged_into IS NULL AND name != 'Erased contact' ${own} ${mine} ORDER BY deleted_at DESC LIMIT 200`),
   });
 });
 

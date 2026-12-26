@@ -5,12 +5,13 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { mkdirSync, readFileSync, rmSync, statfsSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { HttpError } from '../auth.ts';
+import { HttpError, type SessionUser } from '../auth.ts';
 import { config } from '../config.ts';
 import { all, get, getSetting, minutesFromNow, nowIso, run, setSetting, tx } from '../db.ts';
 import { broadcast, normalizePhone } from './core.ts';
 import { logActivity } from './leads.ts';
 import { dataDir, decrypt, encrypt } from './secrets.ts';
+import { anyShared, isShared, workSql } from './sharedLeads.ts';
 
 export const MAX_RECORDING_BYTES = 60 * 1024 * 1024;
 
@@ -239,9 +240,13 @@ function usedBytes() {
   return used.bytes;
 }
 
-/** What the admin's storage view shows. Free disk space is 0 when the platform cannot say. */
-export function storageStats() {
-  const filed = get<{ n: number; b: number }>('SELECT COUNT(*) n, COALESCE(SUM(size), 0) b FROM call_recordings WHERE deleted_at IS NULL')!;
+/**
+ * What the admin's storage view shows. Free disk space is 0 when the platform cannot say.
+ * For anyone else the total leaves out recordings on shared leads that are not theirs to see, so it does not move with them.
+ */
+export function storageStats(viewer?: SessionUser) {
+  const mine = viewer && viewer.role !== 'admin' && anyShared() ? ` AND ${workSql(viewer, 'call_recordings', 'r')}` : '';
+  const filed = get<{ n: number; b: number }>(`SELECT COUNT(*) n, COALESCE(SUM(r.size), 0) b FROM call_recordings r WHERE r.deleted_at IS NULL${mine}`)!;
   const parked = get<{ n: number; b: number }>('SELECT COUNT(*) n, COALESCE(SUM(size), 0) b FROM call_recordings_parked WHERE deleted_at IS NULL')!;
   let free = 0;
   try {
@@ -268,6 +273,22 @@ export function sampleRecording(seconds = 3) {
 const toStored = (iso: string) => new Date(iso).toISOString().slice(0, 19).replace('T', ' ');
 
 /**
+ * On a shared lead another number of the customer belongs to the people who added it. An employee working the same lead is not
+ * matched by a number only a colleague knows: their call would show up on the lead by itself and give the colleague away.
+ * True for everyone who is not on that lead, and on every other lead.
+ */
+export const knowsNumberSql = (alias: string, userId: number) => {
+  if (!Number.isInteger(userId)) throw new Error('Only whole-number ids may go into SQL.');
+  return `(${alias}.created_by IS NULL OR ${alias}.created_by = ${userId}
+    OR NOT EXISTS (SELECT 1 FROM lead_members cm WHERE cm.lead_id = ${alias}.lead_id AND cm.user_id = ${userId} AND cm.status != 'removed')
+    OR EXISTS (SELECT 1 FROM lead_work_owner co WHERE co.kind = 'lead_phone' AND co.ref_id = ${alias}.id AND co.user_id = ${userId}))`;
+};
+
+/** May this person hear this recording, once it is known to be theirs to see? Their own on a shared lead needs no permission. */
+export const mayListen = (user: SessionUser, rec: { user_id: number | null; lead_id: number }) =>
+  user.permissions.includes('recording.listen') || (rec.user_id === user.id && isShared(rec.lead_id));
+
+/**
  * Finds the call a phone recording belongs to: the lead this salesperson tapped Call on
  * just before the call started, and if a number is known, it must be that lead's number
  * (its main number or one of its other numbers).
@@ -285,7 +306,7 @@ export function matchPhoneCall(userId: number, startedAtIso: string, number?: st
     `SELECT c.id, c.lead_id, l.phone FROM calls c JOIN leads l ON l.id = c.lead_id
      WHERE c.user_id = ? AND c.created_at BETWEEN ? AND ? AND l.deleted_at IS NULL ORDER BY c.created_at DESC`,
     userId, from, to,
-  ).filter((c) => !phone || c.phone === phone || Boolean(get('SELECT 1 AS x FROM lead_phones WHERE lead_id = ? AND phone = ?', c.lead_id, phone)));
+  ).filter((c) => !phone || c.phone === phone || Boolean(get(`SELECT 1 AS x FROM lead_phones p WHERE p.lead_id = ? AND p.phone = ? AND ${knowsNumberSql('p', userId)}`, c.lead_id, phone)));
   if (tapped.length) return { call_id: tapped[0].id as number, lead_id: tapped[0].lead_id as number };
   return null;
 }

@@ -4,6 +4,7 @@ import { config, telephonyLive } from '../config.ts';
 import { get, getSetting, run } from '../db.ts';
 import { broadcast } from './core.ts';
 import { logActivity, markResponded, rescore } from './leads.ts';
+import { isShared, memberOf, scorePart } from './sharedLeads.ts';
 
 const basicAuth = () => `Basic ${Buffer.from(`${config.exotel.apiKey}:${config.exotel.apiToken}`).toString('base64')}`;
 const exotelUrl = (path: string) => `https://${config.exotel.subdomain}/v1/Accounts/${config.exotel.sid}${path}`;
@@ -22,8 +23,10 @@ export function finishCall(providerId: string, status: string, durationSeconds: 
   );
   const spoke = normalized === 'completed' && Boolean(durationSeconds);
   logActivity(call.lead_id, 'call', spoke ? `Call: Connected, ${label(durationSeconds!)}` : `Call: ${normalized}`, '', call.user_id);
-  if (spoke) markResponded(call.lead_id);
-  rescore(call.lead_id);
+  if (spoke) markResponded(call.lead_id, call.user_id);
+  // On a shared lead a call counts for the person who made it. Someone who has no part changes nobody's score.
+  if (!isShared(call.lead_id)) rescore(call.lead_id);
+  else if (memberOf(call.lead_id, call.user_id)) scorePart(call.lead_id, call.user_id);
   broadcast('leads');
   return true;
 }

@@ -94,6 +94,8 @@ import com.archstone.connect.ui.design.SearchField
 import com.archstone.connect.ui.design.SkeletonCards
 import com.archstone.connect.ui.design.TabItem
 import com.archstone.connect.ui.design.cardShadow
+import com.archstone.connect.ui.lead.ProjectPick
+import com.archstone.connect.ui.lead.ShareSheet
 import com.archstone.connect.ui.theme.Crm
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.StateFlow
@@ -101,7 +103,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /** Which sheet is open on the Leads page. */
-private enum class Sheet { Filters, Add, Import, Assign, Stage, Label, SaveView }
+private enum class Sheet { Filters, Add, Import, Assign, Share, Stage, Label, SaveView }
 
 /**
  * The Leads page (web/src/pages/Leads.tsx), built for a phone: search and a Filters sheet with every web filter, quick
@@ -248,7 +250,9 @@ fun LeadsScreen(
         }
         Notes(ui, gates, onCallers = { vm.set("flag", "callers") }, onCampaignLeads = onOpenCampaignLeads)
         StageTabs(ui) { vm.set("stage", it) }
-        if (!ui.firstRun) QuickChips(vm.quick, ui, vm.meId, vm::toggleQuick) { vm.set("disposition", it) }
+        // "Shared" is an admin's chip only: while sharing is on, or while the list is narrowed to shared leads.
+        val sharedChip = gates.admin && (ui.sharing || ui.filters.flag == "shared")
+        if (!ui.firstRun) QuickChips(vm.quick, ui, vm.meId, vm::toggleQuick, onShared = if (sharedChip) ({ vm.set("flag", if (ui.filters.flag == "shared") "" else "shared") }) else null) { vm.set("disposition", it) }
         ActiveFilters(ui, onRemove = { k -> if (k == "date") vm.setFilters(ui.filters.copy(date = "", from = "", to = "")) else vm.set(k, "") },
             onOpen = { k -> filterKey = k; sheet = Sheet.Filters }, onClear = vm::clearFilters)
 
@@ -275,7 +279,7 @@ fun LeadsScreen(
                     }
                     else -> LazyColumn(
                         state = list,
-                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = if (ui.selecting) 120.dp else 96.dp),
+                        contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = if (!ui.selecting) 96.dp else if (gates.admin && ui.sharing) 180.dp else 120.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                         modifier = Modifier.fillMaxSize(),
                     ) {
@@ -313,6 +317,7 @@ fun LeadsScreen(
             if (ui.selecting) BulkBar(
                 ui, gates,
                 onAssign = { sheet = Sheet.Assign },
+                onShare = if (gates.admin && ui.sharing) ({ vm.loadShareOptions(); sheet = Sheet.Share }) else null,
                 onStage = { sheet = Sheet.Stage },
                 onLabel = { sheet = Sheet.Label },
                 modifier = Modifier.align(Alignment.BottomCenter),
@@ -350,11 +355,17 @@ fun LeadsScreen(
         )
         Sheet.Assign -> AssignSheet(ui.selected.size, ui.people, ui.busy,
             onAssign = { vm.assign(it); close() }, onAssignToMe = { vm.assignToMe(); close() }, onDismiss = close)
+        Sheet.Share -> ShareSheet(
+            title = "Share ${ui.selected.size} ${if (ui.selected.size == 1) "lead" else "leads"}", subtitle = "Everyone chosen gets every lead",
+            leads = ui.selected.size, adding = false, free = ui.shareOptions?.maxPeople ?: 5, options = ui.shareOptions, error = ui.shareError, onRetry = vm::loadShareOptions,
+            ownerId = null, projects = ui.projects.map { ProjectPick(it.id, it.name) }, busy = ui.busy, onDismiss = close,
+        ) { onDuty, picks, main -> vm.share(onDuty, picks, main, onDone = close) }
         Sheet.Stage -> StageSheet(ui.selected.size, ui.stages, ui.busy, onMove = { s, r -> vm.bulkStage(s, r); close() }, onDismiss = close)
         Sheet.Label -> LabelSheet(ui.selected.size, ui.labels, ui.busy, onApply = { l, add -> vm.bulkLabel(l, add); close() }, onDismiss = close)
         Sheet.SaveView -> SaveViewSheet(onSave = { vm.saveView(it); close() }, onDismiss = close)
         null -> Unit
     }
+    ui.skipped?.let { r -> SkippedSheet(r, vm::closeSkipped) }
     ui.reasonPrompt?.let { q -> ReasonSheet(q, ui.busy, onConfirm = vm::confirmReason, onDismiss = vm::cancelReason) }
     CallHost(vm.calls)
 }
@@ -472,7 +483,7 @@ private fun CampaignNote(hidden: Int, onCampaignLeads: () -> Unit) {
  * CountTabs), only when some leads have a result. One row instead of two, so the first leads show sooner.
  */
 @Composable
-private fun QuickChips(quick: List<Quick>, ui: LeadsUi, me: Long, onToggle: (Quick) -> Unit, onResult: (String) -> Unit) {
+private fun QuickChips(quick: List<Quick>, ui: LeadsUi, me: Long, onToggle: (Quick) -> Unit, onShared: (() -> Unit)?, onResult: (String) -> Unit) {
     val results = LeadsRules.resultTabs(Domain.DISPOSITIONS, ui.resultCounts, ui.filters.disposition)
     ChipRow(Modifier.padding(vertical = 6.dp)) {
         quick.forEach { q ->
@@ -484,6 +495,10 @@ private fun QuickChips(quick: List<Quick>, ui: LeadsUi, me: Long, onToggle: (Qui
                 else -> 0
             }
             CrmChip(q.label, on, onClick = { onToggle(q) }, icon = if (on) Icons.Outlined.Check else quickIcon(q), count = count.takeIf { it > 0 })
+        }
+        if (onShared != null) {
+            val on = ui.filters.flag == "shared"
+            CrmChip("Shared", on, onClick = onShared, icon = if (on) Icons.Outlined.Check else CrmIcons.Users)
         }
         if (results.isNotEmpty()) {
             Box(Modifier.padding(horizontal = 4.dp).align(Alignment.CenterVertically).size(width = 1.dp, height = 24.dp).background(Crm.colors.muted.copy(alpha = 0.5f)))
@@ -546,17 +561,23 @@ private fun keyToSheet(key: String) = when (key) {
 
 /** The sticky bar while picking leads: in thumb reach, one tap per bulk action. */
 @Composable
-private fun BulkBar(ui: LeadsUi, gates: LeadsGates, onAssign: () -> Unit, onStage: () -> Unit, onLabel: () -> Unit, modifier: Modifier = Modifier) {
+private fun BulkBar(ui: LeadsUi, gates: LeadsGates, onAssign: () -> Unit, onShare: (() -> Unit)?, onStage: () -> Unit, onLabel: () -> Unit, modifier: Modifier = Modifier) {
     val c = Crm.colors
-    Row(
+    Column(
         modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, bottom = 12.dp).cardShadow(CrmShape.card, raised = true).clip(CrmShape.card)
             .background(c.surface).heightIn(min = 64.dp).padding(horizontal = 8.dp, vertical = 8.dp),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically,
+        verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        if (gates.canReassign) CrmButton("Assign", onAssign, Modifier.weight(1f), ButtonVariant.Primary, icon = CrmIcons.UserCheck, loading = ui.busy, haptic = true)
-        CrmButton("Stage", onStage, Modifier.weight(1f), ButtonVariant.Soft, icon = CrmIcons.ArrowRightLeft, enabled = !ui.busy)
-        CrmButton("Label", onLabel, Modifier.weight(1f), ButtonVariant.Soft, icon = CrmIcons.Tag, enabled = !ui.busy)
+        // An admin who can share gets two rows: four buttons do not fit one row on a small phone.
+        if (onShare != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            if (gates.canReassign) CrmButton("Assign", onAssign, Modifier.weight(1f), ButtonVariant.Primary, icon = CrmIcons.UserCheck, loading = ui.busy, haptic = true)
+            CrmButton("Share with", onShare, Modifier.weight(1f), ButtonVariant.Primary, icon = CrmIcons.Users, enabled = !ui.busy, haptic = true)
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (onShare == null && gates.canReassign) CrmButton("Assign", onAssign, Modifier.weight(1f), ButtonVariant.Primary, icon = CrmIcons.UserCheck, loading = ui.busy, haptic = true)
+            CrmButton("Stage", onStage, Modifier.weight(1f), ButtonVariant.Soft, icon = CrmIcons.ArrowRightLeft, enabled = !ui.busy)
+            CrmButton("Label", onLabel, Modifier.weight(1f), ButtonVariant.Soft, icon = CrmIcons.Tag, enabled = !ui.busy)
+        }
     }
 }
 

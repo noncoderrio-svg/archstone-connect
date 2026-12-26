@@ -13,6 +13,10 @@ import com.archstone.connect.data.Session
 import com.archstone.connect.data.about
 import com.archstone.connect.data.call
 import com.archstone.connect.ui.calls.CallController
+import com.archstone.connect.ui.lead.PeopleOptions
+import com.archstone.connect.ui.lead.ShareResult
+import com.archstone.connect.ui.lead.SharedLeads
+import com.archstone.connect.ui.lead.SharedRules
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
@@ -61,6 +65,12 @@ data class LeadsUi(
     val busy: Boolean = false,
     /** Moving protected leads: the server's question, shown until a reason is given or the move is cancelled. */
     val reasonPrompt: String? = null,
+    /** Admins only: the switch for shared leads is on. Always false for everyone else. */
+    val sharing: Boolean = false,
+    val shareOptions: PeopleOptions? = null,
+    val shareError: String? = null,
+    /** Leads a share left out, with the reason for each, shown until closed. */
+    val skipped: ShareResult? = null,
     val add: AddLeadUi = AddLeadUi(),
     val import: ImportUi = ImportUi(),
 ) {
@@ -133,6 +143,8 @@ class LeadsViewModel(
             }
         }
         call { api.projects() }.onSuccess { p -> _ui.update { it.copy(projects = p.projects) } }
+        // Only an admin's app asks; an older server has no such route, and then nothing about sharing shows.
+        if (gates.admin) call { SharedLeads.api(graph.client).settings() }.onSuccess { s -> _ui.update { it.copy(sharing = s.settings.enabled) } }
     }
 
     private suspend fun loadSaved() {
@@ -226,6 +238,38 @@ class LeadsViewModel(
     }
 
     fun assignToMe() = assign(me)
+
+    // ---------- Share with several people (admins) ----------
+
+    fun loadShareOptions() {
+        if (!gates.admin) return
+        _ui.update { it.copy(shareOptions = null, shareError = null) }
+        viewModelScope.launch {
+            call { SharedLeads.api(graph.client).options() }
+                .onSuccess { o -> _ui.update { it.copy(shareOptions = o) } }
+                .onFailure { e -> _ui.update { it.copy(shareError = e.message ?: "The people could not be loaded.") } }
+        }
+    }
+
+    /** Shares the picked leads. One that cannot be shared (booked, stopped, full) comes back with its reason and is shown. */
+    fun share(onDuty: Boolean, picks: Map<Long, Long?>, main: Long?, onDone: () -> Unit) {
+        val ids = _ui.value.selected.toList()
+        if (!gates.admin || ids.isEmpty() || _ui.value.busy) return
+        if (ids.size > SharedRules.MAX_LEADS) { toast("Share up to ${SharedRules.MAX_LEADS} leads at a time."); return }
+        _ui.update { it.copy(busy = true) }
+        viewModelScope.launch {
+            call { SharedLeads.api(graph.client).share(SharedRules.shareBody(ids, onDuty, picks, main)) }
+                .onSuccess { r ->
+                    _ui.update { it.copy(busy = false, selected = emptySet(), skipped = r.takeIf { it.skipped.isNotEmpty() }) }
+                    onDone()
+                    if (r.skipped.isEmpty()) toast(SharedRules.shareSummary(r))
+                    load(reset = true, quiet = true)
+                }
+                .onFailure { e -> _ui.update { it.copy(busy = false) }; toast(e.message ?: "Nothing was shared.") }
+        }
+    }
+
+    fun closeSkipped() = _ui.update { it.copy(skipped = null) }
 
     fun confirmReason(reason: String) {
         val owner = pendingAssign ?: return
@@ -383,7 +427,8 @@ class LeadsViewModel(
             call { api.leads(s.filters.toQuery(page, clock.instant())) }
                 .onSuccess { r ->
                     _ui.update { u ->
-                        val merged = if (reset) r.leads else (u.leads + r.leads).distinctBy { it.id }
+                        val rows = SharedRules.listFor(gates.admin, r.leads)
+                        val merged = if (reset) rows else (u.leads + rows).distinctBy { it.id }
                         u.copy(
                             leads = merged, total = r.total, page = page, loading = false, refreshing = false, loadingMore = false, loaded = true,
                             error = null, stageCounts = r.stageCounts, resultCounts = r.resultCounts, unassigned = r.unassigned,
@@ -408,10 +453,11 @@ class LeadsViewModel(
         viewModelScope.launch {
             call { api.leads(s.filters.toQuery(1, clock.instant())) }.onSuccess { r ->
                 _ui.update { u ->
-                    val fresh = r.leads.associateBy { it.id }
+                    val rows = SharedRules.listFor(gates.admin, r.leads)
+                    val fresh = rows.associateBy { it.id }
                     val rest = u.leads.filter { it.id !in fresh }
                     u.copy(
-                        leads = r.leads + rest, total = r.total, stageCounts = r.stageCounts, resultCounts = r.resultCounts,
+                        leads = rows + rest, total = r.total, stageCounts = r.stageCounts, resultCounts = r.resultCounts,
                         unassigned = r.unassigned, severalCallers = r.severalCallers, duplicateGroups = r.duplicateGroups,
                         campaignHidden = r.campaignHidden, live = u.live + r.leads.associate { it.id to it.live },
                     )

@@ -7,10 +7,13 @@ import { BOOKING_ROLES, DOCUMENT_TYPES, HANDOVER_STAGES, RECEIPT_PREFIX } from '
 import { HttpError, requirePermission, type SessionUser } from '../auth.ts';
 import { config } from '../config.ts';
 import { all, get, getSetting, nowIso, run, tx } from '../db.ts';
-import { audit, broadcast, leadScope, visibleLead, workableLead } from '../services/core.ts';
+import { audit, broadcast } from '../services/core.ts';
 import { uploadToDrive } from '../services/google.ts';
 import { changeStage, logActivity } from '../services/leads.ts';
 import { dataDir, decrypt, encrypt } from '../services/secrets.ts';
+import {
+  BOOKING_PERSON_SQL, canSeeWork, isShared, leadView, memberOf, personOf, syncSharedLead, unbookPart, untagWork, viewLead, workLead, workOwnerOf, workSql,
+} from '../services/sharedLeads.ts';
 import { assertFeature, featureOn } from '../services/workplace.ts';
 
 export const postsales = Router();
@@ -23,7 +26,7 @@ publicBuyer.get('/buyer/:token', (req, res) => {
   assertFeature('bookings');
   const b = get<any>(
     `SELECT b.id, b.amount_lakhs, b.handover_status, l.name AS buyer, u.tower, u.number AS unit, u.configuration, p.name AS project, p.location, p.rera_number, o.name AS contact
-     FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id LEFT JOIN users o ON o.id = l.owner_id
+     FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id LEFT JOIN users o ON o.id = ${BOOKING_PERSON_SQL}
      WHERE b.portal_hash = ? AND b.portal_hash != '' AND b.status = 'active'`,
     portalHash(String(req.params.token)),
   );
@@ -61,7 +64,7 @@ const round = (v: number) => Math.round(v * 100000) / 100000;
 
 // ---------- Cost sheet ----------
 postsales.get('/leads/:id/cost-sheet', (req, res) => {
-  const lead = workableLead(req.user, Number(req.params.id));
+  const lead = workLead(req.user, Number(req.params.id));
   const q = z.object({ unit_id: z.coerce.number().int(), discount: z.coerce.number().min(0).max(50).default(0) }).parse(req.query);
   if (q.discount) assertFeature('discounts');
   const unit = get<any>('SELECT * FROM units WHERE id = ?', q.unit_id);
@@ -101,8 +104,31 @@ postsales.get('/leads/:id/cost-sheet', (req, res) => {
 // ---------- Bookings ----------
 const bookingScope = (user: SessionUser) => {
   if (!(BOOKING_ROLES as readonly string[]).includes(user.role)) throw new HttpError(403, 'Bookings are not available for your role.');
-  return leadScope(user);
+  return leadView(user);
 };
+
+/** On a shared lead, whose booking this is, for the timeline. Empty on any other lead. */
+export function forBooker(booking: { id: number; lead_id: number }): { for?: number } {
+  if (!isShared(booking.lead_id)) return {};
+  const who = get<{ id: number | null }>(`SELECT ${personOf('bookings', 'b')} AS id FROM bookings b WHERE b.id = ?`, booking.id)?.id;
+  return who != null ? { for: who } : {};
+}
+
+/**
+ * The customer goes back to `stage` after a booking is cancelled or erased. Call it once the booking row says so.
+ * On a shared lead only the booked person's part moves; with another booking still running, nothing moves.
+ */
+export function stageAfterBooking(booking: { id: number; lead_id: number }, stage: string | null, actorId: number, who: { for?: number }) {
+  if (!isShared(booking.lead_id)) {
+    const lead = get<any>('SELECT * FROM leads WHERE id = ?', booking.lead_id)!;
+    if (stage) changeStage(lead, stage, actorId);
+    return;
+  }
+  if (get(`SELECT 1 AS x FROM bookings WHERE lead_id = ? AND status = 'active'`, booking.lead_id)) return syncSharedLead(booking.lead_id);
+  const back = stage ?? 'Working Deal';
+  unbookPart(booking.lead_id, booking.id, actorId, back);
+  if (who.for != null && memberOf(booking.lead_id, who.for)) logActivity(booking.lead_id, 'stage', `Stage: Booked → ${back}`, '', actorId, who);
+}
 
 postsales.get('/bookings', (req, res) => {
   const scope = bookingScope(req.user);
@@ -112,8 +138,8 @@ postsales.get('/bookings', (req, res) => {
         COALESCE((SELECT SUM(x.amount_lakhs) FROM payments x WHERE x.booking_id = b.id AND x.paid_at IS NOT NULL), 0) AS collected_lakhs,
         (SELECT COUNT(*) FROM payments x WHERE x.booking_id = b.id) AS milestones,
         (SELECT COUNT(*) FROM payments x WHERE x.booking_id = b.id AND x.paid_at IS NULL AND x.due_date < date('now', '+330 minutes')) AS overdue
-       FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id
-       WHERE ${scope.sql} ORDER BY b.id DESC LIMIT 200`,
+       FROM bookings b JOIN ${scope.from} l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id
+       WHERE ${scope.sql} AND ${workSql(req.user, 'bookings', 'b')} ORDER BY b.id DESC LIMIT 200`,
       ...scope.params,
     ),
   });
@@ -122,8 +148,8 @@ postsales.get('/bookings', (req, res) => {
 export function visibleBooking(user: SessionUser, id: number) {
   bookingScope(user);
   const b = get<any>('SELECT * FROM bookings WHERE id = ?', id);
-  if (!b) throw new HttpError(404, 'Booking not found.');
-  visibleLead(user, b.lead_id);
+  if (!b || !canSeeWork(user, 'bookings', b.id)) throw new HttpError(404, 'Booking not found.');
+  viewLead(user, b.lead_id);
   return b;
 }
 
@@ -164,10 +190,18 @@ postsales.put('/bookings/:id/schedule', requirePermission('booking.manage'), (re
   res.json({ ok: true });
 });
 
+/** A payment and its booking. One that is not theirs to see answers exactly like one that does not exist. */
+export function visiblePayment(user: SessionUser, id: number) {
+  bookingScope(user); // The role is checked first, so its refusal says nothing about the payment.
+  const payment = get<any>('SELECT * FROM payments WHERE id = ?', id);
+  let booking: any = null;
+  try { if (payment) booking = visibleBooking(user, payment.booking_id); } catch (e) { if (!(e instanceof HttpError) || e.status !== 404) throw e; }
+  if (!booking) throw new HttpError(404, 'Payment not found.');
+  return { payment, booking };
+}
+
 postsales.post('/payments/:id/paid', requirePermission('payment.record'), (req, res) => {
-  const p = get<any>('SELECT * FROM payments WHERE id = ?', Number(req.params.id));
-  if (!p) throw new HttpError(404, 'Payment not found.');
-  const b = visibleBooking(req.user, p.booking_id);
+  const { payment: p, booking: b } = visiblePayment(req.user, Number(req.params.id));
   if (p.paid_at) throw new HttpError(409, 'This payment is already recorded.');
   const { reference } = z.object({ reference: z.string().trim().min(3, 'Enter the cheque or transaction reference.').max(80) }).parse(req.body);
   const receipt = tx(() => {
@@ -175,7 +209,7 @@ postsales.post('/payments/:id/paid', requirePermission('payment.record'), (req, 
     const count = get<{ n: number }>(`SELECT COUNT(*) n FROM payments WHERE receipt_number LIKE ?`, `${RECEIPT_PREFIX}-${year}-%`)!.n;
     const number = `${RECEIPT_PREFIX}-${year}-${String(count + 1).padStart(5, '0')}`;
     run('UPDATE payments SET paid_at = ?, reference = ?, receipt_number = ?, recorded_by = ? WHERE id = ?', nowIso(), reference, number, req.user.id, p.id);
-    logActivity(b.lead_id, 'payment', `Payment received: ${p.label}`, `₹${p.amount_lakhs} Lakhs. Receipt ${number}`, req.user.id);
+    logActivity(b.lead_id, 'payment', `Payment received: ${p.label}`, `₹${Math.round(p.amount_lakhs * 100) / 100} Lakhs. Receipt ${number}`, req.user.id, forBooker(b));
     return number;
   });
   audit(req, 'payment.record', 'payment', p.id, `${p.amount_lakhs}L ${receipt}`);
@@ -187,7 +221,7 @@ postsales.post('/bookings/:id/handover', requirePermission('booking.manage'), (r
   const b = visibleBooking(req.user, Number(req.params.id));
   const { status } = z.object({ status: z.enum(HANDOVER_STAGES) }).parse(req.body);
   run('UPDATE bookings SET handover_status = ? WHERE id = ?', status, b.id);
-  logActivity(b.lead_id, 'stage', `Handover stage: ${status}`, '', req.user.id);
+  logActivity(b.lead_id, 'stage', `Handover stage: ${status}`, '', req.user.id, forBooker(b));
   broadcast('bookings');
   res.json({ ok: true });
 });
@@ -197,14 +231,14 @@ postsales.post('/bookings/:id/cancel', requirePermission('settings.manage'), (re
   const b = visibleBooking(req.user, Number(req.params.id));
   if (b.status !== 'active') throw new HttpError(409, 'This booking is already cancelled.');
   const { reason } = z.object({ reason: z.string().trim().min(3, 'Give a reason.').max(300) }).parse(req.body);
+  const who = forBooker(b);
   const paidCommission = get(`SELECT 1 AS x FROM commissions WHERE booking_id = ? AND status = 'paid'`, b.id);
   tx(() => {
     run(`UPDATE bookings SET status = 'cancelled' WHERE id = ?`, b.id);
     run(`UPDATE units SET status = 'Available', lead_id = NULL WHERE id = ?`, b.unit_id);
     run(`UPDATE commissions SET status = 'cancelled' WHERE booking_id = ? AND status != 'paid'`, b.id);
-    const lead = get<any>('SELECT * FROM leads WHERE id = ?', b.lead_id)!;
-    changeStage(lead, 'Working Deal', req.user.id);
-    logActivity(b.lead_id, 'stage', 'Booking cancelled', reason, req.user.id);
+    stageAfterBooking(b, 'Working Deal', req.user.id, who);
+    logActivity(b.lead_id, 'stage', 'Booking cancelled', reason, req.user.id, who);
   });
   audit(req, 'booking.cancel', 'booking', b.id, reason);
   broadcast('bookings');
@@ -222,13 +256,13 @@ const sniff = (data: Buffer) => SIGNATURES.find((s) => s.bytes.every((b, i) => d
 
 const documentFor = (user: SessionUser, id: number) => {
   const d = get<any>('SELECT * FROM documents WHERE id = ?', id);
-  if (!d) throw new HttpError(404, 'Document not found.');
-  workableLead(user, d.lead_id);
+  if (!d || !canSeeWork(user, 'documents', d.id)) throw new HttpError(404, 'Document not found.');
+  workLead(user, d.lead_id);
   return d;
 };
 
 postsales.post('/leads/:id/documents', express.raw({ type: () => true, limit: MAX_FILE }), (req, res) => {
-  const lead = workableLead(req.user, Number(req.params.id));
+  const lead = workLead(req.user, Number(req.params.id));
   const q = z.object({ type: z.enum(DOCUMENT_TYPES), name: z.string().min(1).max(160) }).parse(req.query);
   const data = req.body as Buffer;
   if (!Buffer.isBuffer(data) || !data.length) throw new HttpError(400, 'The file is empty.');
@@ -242,6 +276,7 @@ postsales.post('/leads/:id/documents', express.raw({ type: () => true, limit: MA
     'INSERT INTO documents(lead_id, type, filename, mime, size, storage_name, uploaded_by) VALUES(?, ?, ?, ?, ?, ?, ?)',
     lead.id, q.type, filename, mime, data.length, storageName, req.user.id,
   );
+  untagWork('document', r.id); // An id can be used again after its row was deleted.
   logActivity(lead.id, 'document', `Document uploaded: ${q.type}`, '', req.user.id);
   audit(req, 'document.upload', 'lead', lead.id, q.type);
   broadcast('leads');
@@ -261,7 +296,8 @@ postsales.post('/documents/:id/review', requirePermission('booking.manage'), (re
   const d = documentFor(req.user, Number(req.params.id));
   const { status } = z.object({ status: z.enum(['verified', 'rejected']) }).parse(req.body);
   run('UPDATE documents SET status = ?, verified_by = ? WHERE id = ?', status, req.user.id, d.id);
-  logActivity(d.lead_id, 'document', `Document ${status}: ${d.type}`, '', req.user.id);
+  const whose = workOwnerOf('document', d.id) ?? d.uploaded_by;
+  logActivity(d.lead_id, 'document', `Document ${status}: ${d.type}`, '', req.user.id, isShared(d.lead_id) && whose ? { for: whose } : {});
   audit(req, `document.${status}`, 'document', d.id);
   broadcast('leads');
   res.json({ ok: true });
@@ -282,5 +318,6 @@ export function eraseDocuments(leadId: number) {
   for (const d of all<any>('SELECT id, storage_name FROM documents WHERE lead_id = ?', leadId)) {
     rmSync(join(docsDir(), d.storage_name), { force: true });
     run('DELETE FROM documents WHERE id = ?', d.id);
+    untagWork('document', d.id);
   }
 }

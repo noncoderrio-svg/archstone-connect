@@ -60,6 +60,8 @@ data class LeadsGates(
     /** Pick several leads (long press): anyone who works leads; view-only roles only look. */
     val canSelect: Boolean,
     val dialerOn: Boolean,
+    /** Admins only: shared leads (who is on them, sharing). Nobody else gets a word about them. */
+    val admin: Boolean = false,
 ) {
     companion object {
         fun of(s: Session) = LeadsGates(
@@ -69,6 +71,7 @@ data class LeadsGates(
             canReassign = s.can("lead.reassign"),
             canSelect = !s.viewOnly,
             dialerOn = s.on("dialer"),
+            admin = s.user.role == "admin",
         )
     }
 }

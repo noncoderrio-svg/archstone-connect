@@ -53,12 +53,12 @@ export function homesFor(lead: Requirement, limit = 6) {
   return { homes: distinct.slice(0, limit), total: scored.length };
 }
 
-/** Open leads a project could suit. The caller's lead scope limits who appears. */
-export function buyersFor(projectId: number, scope: { sql: string; params: (string | number)[] }) {
+/** Open leads a project could suit. The viewer's lead view (or scope) limits who appears. */
+export function buyersFor(projectId: number, scope: { from?: string; sql: string; params: (string | number)[] }) {
   const units = availableUnits(projectId);
   const leads = all<Requirement & { id: number; name: string; temperature: string; stage: string; score: number; owner_name: string | null }>(
     `SELECT l.id, l.name, l.temperature, l.stage, l.score, l.budget_lakhs, l.configuration, l.preferred_location, l.project_id, u.name AS owner_name
-     FROM leads l LEFT JOIN users u ON u.id = l.owner_id
+     FROM ${scope.from ?? 'leads'} l LEFT JOIN users u ON u.id = l.owner_id
      WHERE ${scope.sql} AND l.stage NOT IN ('Booked','Lost','Unqualified') AND l.do_not_contact = 0`,
     ...scope.params,
   );

@@ -12,14 +12,15 @@ import { z } from 'zod';
 import { PERMISSIONS, ROLES, ROLE_LABELS, isViewOnly, type Action, type Role } from '../../shared/domain.ts';
 import { HttpError, loadUser, permissionsFor, requirePermission, type SessionUser } from '../auth.ts';
 import { all, get, getSetting, minutesFromNow, nowIso, run, setSetting, tx } from '../db.ts';
-import { audit, broadcast, leadScope, maskPhone, phoneMasked, visibleLead, workableLead } from '../services/core.ts';
+import { audit, broadcast, maskPhone, phoneMasked } from '../services/core.ts';
 import { logActivity } from '../services/leads.ts';
 import {
-  POLICY_DEFAULTS, callScopeSql, dismissCall, inCallScope, istDayStart, linkCall, monitoringNotice, normaliseCallNumber, policyVersion, rematchNumber,
-  restoreCall, storedTime, syncPolicy, unignoreNumber, unlinkCall, type Policy,
+  POLICY_DEFAULTS, addNumber, callScopeSql, dismissCall, inCallScope, istDayStart, linkCall, monitoringNotice, nameFor, normaliseCallNumber, numbersOf, policyVersion,
+  rematchNumber, removeNumber, restoreCall, seesLeadSql, storedTime, syncPolicy, unignoreNumber, unlinkCall, type Policy,
 } from '../services/phoneCalls.ts';
-import { storageStats } from '../services/recordings.ts';
+import { mayListen, storageStats } from '../services/recordings.ts';
 import { dataDir } from '../services/secrets.ts';
+import { anyShared, canSeeWork, isShared, leadView, listedTaskSql, personSql, seesPerson, sharedSql, viewLead, workLead, workOn, workSql } from '../services/sharedLeads.ts';
 import { deviceView, hideDigits, offlineMinutes, scopedDevice } from './callSync.ts';
 
 export const callMonitor = Router();
@@ -64,11 +65,29 @@ export const filterQuery = z.object({
 });
 export type Filters = z.infer<typeof filterQuery>;
 
-export const UNRETURNED_MISSED_SQL = `pc.type IN ('missed', 'rejected') AND pc.dismissed_at IS NULL AND NOT EXISTS (
+/** Is there a shared lead whose colleagues this person must not notice? While there is none, every query stays as it was. */
+const hides = (user: SessionUser) => user.role !== 'admin' && anyShared();
+
+/**
+ * A missed call (`pc`) nobody has returned. On a shared lead a colleague's later call would switch the reminder off and give them
+ * away, so for everyone but an admin only a later call by the same employee counts there.
+ */
+export const unreturnedSql = (user: SessionUser) => `pc.type IN ('missed', 'rejected') AND pc.dismissed_at IS NULL AND NOT EXISTS (
   SELECT 1 FROM phone_calls pc2
   WHERE pc2.deleted_at IS NULL AND pc2.answered = 1 AND pc2.started_s > pc.started_s
     AND ((pc.number != '' AND pc2.number = pc.number) OR (pc.lead_id IS NOT NULL AND pc2.lead_id = pc.lead_id))
+    ${hides(user) ? `AND (pc2.user_id = pc.user_id OR NOT (${sharedSql('pc.lead_id')} OR ${sharedSql('pc2.lead_id')}))` : ''}
 )`;
+
+/**
+ * Calls (`pc`) with their employee (`u`) and lead (`l`). On a shared lead the part of the employee who made the call comes along
+ * (`cp`), because the lead row there sums up everyone's work. Use callField for the stage and the project.
+ */
+export const callFrom = (user: SessionUser) => `phone_calls pc JOIN users u ON u.id = pc.user_id LEFT JOIN leads l ON l.id = pc.lead_id${
+  hides(user) ? ' LEFT JOIN lead_members cp ON cp.lead_id = pc.lead_id AND cp.user_id = pc.user_id' : ''}`;
+/** The lead's stage or project as the person looking may know it. Needs callFrom, or `l` and `cp` joined the same way. */
+const callField = (user: SessionUser, column: 'stage' | 'project_id') =>
+  (hides(user) ? `CASE WHEN ${sharedSql('l.id')} THEN cp.${column} ELSE l.${column} END` : `l.${column}`);
 
 /** A day on its own means that day in India. Anything else is read as an exact time. */
 function parseTime(text: string, endOfDay: boolean) {
@@ -90,17 +109,17 @@ interface Where { sql: string[]; params: (string | number)[] }
 
 /**
  * Conditions on phone calls (`pc`), their employee (`u`) and their lead (`l`).
- * Always starts with the team limit, so no screen can show another team's calls.
+ * Always starts with the team limit, so no screen can show another team's calls, and leaves out a colleague's calls on a shared lead.
  */
 export function callWhere(user: SessionUser, f: Filters, range: { from: string | null; to: string | null }): Where {
   const scope = callScopeSql(user, 'pc.user_id');
-  const w: Where = { sql: [scope.sql, 'pc.deleted_at IS NULL'], params: [...scope.params] };
+  const w: Where = { sql: [scope.sql, 'pc.deleted_at IS NULL', ...(hides(user) ? [workSql(user, 'phone_calls', 'pc')] : [])], params: [...scope.params] };
   const add = (sql: string, ...params: (string | number)[]) => { w.sql.push(sql); w.params.push(...params); };
   if (range.from) add('pc.started_at >= ?', range.from);
   if (range.to) add('pc.started_at < ?', range.to);
   if (f.employee) add('pc.user_id = ?', f.employee);
   if (f.team) add('u.team = ?', f.team);
-  if (f.project) add('pc.lead_id IS NOT NULL AND l.project_id = ?', f.project);
+  if (f.project) add(`pc.lead_id IS NOT NULL AND ${callField(user, 'project_id')} = ?`, f.project);
   if (f.source) add('pc.lead_id IS NOT NULL AND l.source = ?', f.source);
   if (f.type) add('pc.type = ?', f.type);
   if (f.status) add(`pc.answered = ?`, f.status === 'answered' ? 1 : 0);
@@ -111,22 +130,19 @@ export function callWhere(user: SessionUser, f: Filters, range: { from: string |
   if (f.recording === 'flagged') add('EXISTS (SELECT 1 FROM call_recordings fr WHERE fr.phone_call_id = pc.id AND fr.flagged_at IS NOT NULL AND fr.deleted_at IS NULL)');
   if (f.match) add('pc.match_status = ?', f.match);
   if (f.device) add('pc.device_id = ?', f.device);
-  if (f.to_call_back === '1') add(UNRETURNED_MISSED_SQL);
+  if (f.to_call_back === '1') add(unreturnedSql(user));
   if (f.min_duration !== undefined && f.min_duration > 0) add('pc.duration_seconds >= ?', f.min_duration);
   if (f.q) {
-    const leads = leadScope(user);
     const digits = f.q.replace(/\D/g, '');
     // Someone whose role hides phone numbers cannot search by number either.
     const byNumber = digits.length >= 3 && !phoneMasked(user);
     add(
-      `(u.name LIKE ? ESCAPE '\\' OR (pc.lead_id IS NOT NULL AND l.name LIKE ? ESCAPE '\\' AND ${leads.sql})${byNumber ? ` OR pc.number LIKE ? ESCAPE '\\'` : ''})`,
-      likeText(f.q), likeText(f.q), ...leads.params, ...(byNumber ? [likeText(digits)] : []),
+      `(u.name LIKE ? ESCAPE '\\' OR (pc.lead_id IS NOT NULL AND l.name LIKE ? ESCAPE '\\' AND ${seesLeadSql(user, 'l.id')})${byNumber ? ` OR pc.number LIKE ? ESCAPE '\\'` : ''})`,
+      likeText(f.q), likeText(f.q), ...(byNumber ? [likeText(digits)] : []),
     );
   }
   return w;
 }
-
-export const CALL_FROM = `phone_calls pc JOIN users u ON u.id = pc.user_id LEFT JOIN leads l ON l.id = pc.lead_id`;
 
 // ---------- Presenting one call ----------
 const direction = (c: { type: string; match_method?: string }) =>
@@ -138,23 +154,22 @@ const callStatus = (c: { type: string; answered: number }) =>
 function visibleLeadIds(user: SessionUser, ids: (number | null)[]) {
   const wanted = [...new Set(ids.filter((i): i is number => Boolean(i)))];
   if (!wanted.length) return new Set<number>();
-  const scope = leadScope(user);
-  return new Set(all<{ id: number }>(`SELECT l.id FROM leads l WHERE l.id IN (${wanted.map(() => '?').join(',')}) AND ${scope.sql}`, ...wanted, ...scope.params).map((r) => r.id));
+  const v = leadView(user);
+  return new Set(all<{ id: number }>(`SELECT l.id FROM ${v.from} l WHERE l.id IN (${wanted.map(() => '?').join(',')}) AND ${v.sql}`, ...wanted).map((r) => r.id));
 }
 
 const aiFor = (recordingId: number) =>
   get<any>('SELECT id, status, summary, qualification, interest_level, objections, transcript, simulated, error FROM call_ai WHERE recording_id = ? AND deleted_at IS NULL', recordingId);
 
-const userName = (userId: number) => get<{ name: string }>('SELECT name FROM users WHERE id = ?', userId)?.name ?? '';
-
-const CALL_SELECT = `SELECT pc.*, u.name AS employee_name, d.name AS device_name, d.model AS device_model, l.name AS lead_name, l.source AS lead_source, p.name AS project_name
-  FROM ${CALL_FROM} LEFT JOIN call_devices d ON d.id = pc.device_id LEFT JOIN projects p ON p.id = l.project_id`;
+const callSelect = (user: SessionUser) => `SELECT pc.*, u.name AS employee_name, d.name AS device_name, d.model AS device_model, l.name AS lead_name, l.source AS lead_source, p.name AS project_name
+  FROM ${callFrom(user)} LEFT JOIN call_devices d ON d.id = pc.device_id LEFT JOIN projects p ON p.id = ${callField(user, 'project_id')}`;
 
 /** A call as the monitor screens show it. Lead details and AI appear only when this person may see the lead. */
 function callRows(user: SessionUser, rows: any[]) {
   const visible = visibleLeadIds(user, rows.map((r) => r.lead_id));
   const masked = phoneMasked(user);
   const manage = has(user, 'recording.manage');
+  const own = hides(user);
   return rows.map((c) => {
     const leadShown = Boolean(c.lead_id) && visible.has(c.lead_id);
     const leadHidden = Boolean(c.lead_id) && !leadShown;
@@ -178,12 +193,13 @@ function callRows(user: SessionUser, rows: any[]) {
         ? { ref: `r${filed.id}`, id: filed.id, parked: false, play_url: `/api/call-recordings/${filed.id}/play`, flagged: Boolean(filed.flagged_at) }
         : parked ? { ref: `p${parked.id}`, id: parked.id, parked: true, play_url: `/api/call-recordings/parked/${parked.id}/play`, flagged: false } : null,
       ai: ai ? { status: ai.status, summary: ai.summary, qualification: ai.qualification } : null,
-      recording_deleted_by: c.recording_status === 'deleted' && c.recording_deleted_by ? userName(c.recording_deleted_by) : '',
+      recording_deleted_by: c.recording_status === 'deleted' && c.recording_deleted_by ? nameFor(user, c.lead_id, c.recording_deleted_by) : '',
       dismissed: Boolean(c.dismissed_at), dismiss_reason: c.dismiss_reason,
       needs_callback: !c.dismissed_at && (c.type === 'missed' || c.type === 'rejected') && !Boolean(get(
         `SELECT 1 AS x FROM phone_calls pc2 WHERE pc2.deleted_at IS NULL AND pc2.answered = 1 AND pc2.started_s > ?
-         AND ((? != '' AND pc2.number = ?) OR (? IS NOT NULL AND pc2.lead_id = ?)) LIMIT 1`,
-        c.started_s, c.number ?? '', c.number ?? '', c.lead_id ?? null, c.lead_id ?? null,
+         AND ((? != '' AND pc2.number = ?) OR (? IS NOT NULL AND pc2.lead_id = ?))
+         ${own ? `AND (pc2.user_id = ? OR NOT (${c.lead_id && isShared(c.lead_id) ? '1 = 1' : sharedSql('pc2.lead_id')}))` : ''} LIMIT 1`,
+        c.started_s, c.number ?? '', c.number ?? '', c.lead_id ?? null, c.lead_id ?? null, ...(own ? [c.user_id] : []),
       )),
       callback_task_id: c.callback_task_id ?? null,
     };
@@ -207,7 +223,7 @@ callMonitor.get('/call-monitor/overview', requirePermission('calls.monitor'), (r
        COALESCE(SUM(pc.match_status = 'unmatched' AND pc.contact_kind = ''), 0) AS unmatched,
        COALESCE(SUM(pc.match_status = 'ambiguous' AND pc.contact_kind = ''), 0) AS ambiguous,
        COALESCE(SUM(pc.match_status = 'unmatched'), 0) AS unmatched_listed
-     FROM ${CALL_FROM} WHERE ${where}`,
+     FROM ${callFrom(req.user)} WHERE ${where}`,
     ...w.params,
   )!;
 
@@ -222,39 +238,38 @@ callMonitor.get('/call-monitor/overview', requirePermission('calls.monitor'), (r
   const cutoff = minutesFromNow(-offlineMinutes());
   const offline = devices.filter((d) => !d.last_seen_at || d.last_seen_at < cutoff);
   const holders = [...new Map(devices.map((d) => [d.user_id, d.user_name])).entries()];
-  const active = new Set(all<{ user_id: number }>(`SELECT DISTINCT pc.user_id FROM ${CALL_FROM} WHERE ${w.sql.join(' AND ')}`, ...w.params).map((r) => r.user_id));
+  const active = new Set(all<{ user_id: number }>(`SELECT DISTINCT pc.user_id FROM ${callFrom(req.user)} WHERE ${w.sql.join(' AND ')}`, ...w.params).map((r) => r.user_id));
   const noCalls = holders.filter(([userId]) => !active.has(userId)).map(([userId, name]) => ({ id: userId, name }));
 
-  const leads = leadScope(req.user);
   const rScope = callScopeSql(req.user, 'r.user_id');
   // The Review link opens Recordings with the employee, team, project and source kept, so the count uses them too.
   const fWhere: string[] = [];
   const fParams: (string | number)[] = [];
   if (f.employee) { fWhere.push('r.user_id = ?'); fParams.push(f.employee); }
   if (f.team) { fWhere.push('u.team = ?'); fParams.push(f.team); }
-  if (f.project) { fWhere.push('l.project_id = ?'); fParams.push(f.project); }
+  if (f.project) { fWhere.push(`${callField(req.user, 'project_id')} = ?`); fParams.push(f.project); }
   if (f.source) { fWhere.push('l.source = ?'); fParams.push(f.source); }
   const flagged = get<{ n: number }>(
     `SELECT COUNT(*) n FROM call_recordings r JOIN leads l ON l.id = r.lead_id LEFT JOIN users u ON u.id = r.user_id
-     LEFT JOIN phone_calls pc ON pc.id = r.phone_call_id
-     WHERE r.flagged_at IS NOT NULL AND r.deleted_at IS NULL AND pc.deleted_at IS NULL AND ${leads.sql} AND ${rScope.sql}${fWhere.map((x) => ` AND ${x}`).join('')}`,
-    ...leads.params, ...rScope.params, ...fParams,
+     LEFT JOIN phone_calls pc ON pc.id = r.phone_call_id${hides(req.user) ? ' LEFT JOIN lead_members cp ON cp.lead_id = r.lead_id AND cp.user_id = r.user_id' : ''}
+     WHERE r.flagged_at IS NOT NULL AND r.deleted_at IS NULL AND pc.deleted_at IS NULL AND ${seesLeadSql(req.user, 'l.id')} AND ${workSql(req.user, 'call_recordings', 'r')} AND ${rScope.sql}${fWhere.map((x) => ` AND ${x}`).join('')}`,
+    ...rScope.params, ...fParams,
   )!.n;
 
   const hours = new Map(all<any>(
     `SELECT CAST(strftime('%H', pc.started_at, '+330 minutes') AS INTEGER) AS hour,
        COALESCE(SUM(pc.type = 'incoming'), 0) AS incoming, COALESCE(SUM(pc.type = 'outgoing'), 0) AS outgoing, COALESCE(SUM(pc.type IN ('missed', 'rejected')), 0) AS missed
-     FROM ${CALL_FROM} WHERE ${where} GROUP BY hour`,
+     FROM ${callFrom(req.user)} WHERE ${where} GROUP BY hour`,
     ...w.params,
   ).map((h) => [h.hour, h]));
 
   const toCallBack = get<{ n: number }>(
-    `SELECT COUNT(*) n FROM ${CALL_FROM} WHERE ${where} AND ${UNRETURNED_MISSED_SQL}`,
+    `SELECT COUNT(*) n FROM ${callFrom(req.user)} WHERE ${where} AND ${unreturnedSql(req.user)}`,
     ...w.params,
   )!.n;
 
   const aiRows = all<{ qualification: string; n: number }>(
-    `SELECT ai.qualification, COUNT(*) n FROM ${CALL_FROM}
+    `SELECT ai.qualification, COUNT(*) n FROM ${callFrom(req.user)}
      JOIN call_recordings r ON r.phone_call_id = pc.id AND r.deleted_at IS NULL
      JOIN call_ai ai ON ai.recording_id = r.id AND ai.deleted_at IS NULL AND ai.status = 'done'
      WHERE ${where} GROUP BY ai.qualification`,
@@ -265,9 +280,9 @@ callMonitor.get('/call-monitor/overview', requirePermission('calls.monitor'), (r
 
   const conv = get<any>(
     `SELECT COUNT(DISTINCT pc.lead_id) AS leads_called,
-       COUNT(DISTINCT CASE WHEN l.stage = 'Booked' THEN pc.lead_id END) AS leads_booked,
-       COUNT(DISTINCT CASE WHEN l.stage IN ('Site Visit Scheduled', 'Site Visit Done', 'Booked') THEN pc.lead_id END) AS leads_visited
-     FROM ${CALL_FROM} WHERE ${where} AND pc.lead_id IS NOT NULL`,
+       COUNT(DISTINCT CASE WHEN ${callField(req.user, 'stage')} = 'Booked' THEN pc.lead_id END) AS leads_booked,
+       COUNT(DISTINCT CASE WHEN ${callField(req.user, 'stage')} IN ('Site Visit Scheduled', 'Site Visit Done', 'Booked') THEN pc.lead_id END) AS leads_visited
+     FROM ${callFrom(req.user)} WHERE ${where} AND pc.lead_id IS NOT NULL`,
     ...w.params,
   )!;
   const policy = syncPolicy();
@@ -296,7 +311,7 @@ callMonitor.get('/call-monitor/overview', requirePermission('calls.monitor'), (r
     employees_no_calls: noCalls,
     devices_offline: offline.map((d) => ({ id: d.id, name: d.name || d.model || 'Phone', user_name: d.user_name, last_seen_at: d.last_seen_at })),
     by_hour: Array.from({ length: 24 }, (_, hour) => ({ hour, incoming: hours.get(hour)?.incoming ?? 0, outgoing: hours.get(hour)?.outgoing ?? 0, missed: hours.get(hour)?.missed ?? 0 })),
-    storage: { ...storageStats(), retention_days: getSetting('recording_retention_days', 0) },
+    storage: { ...storageStats(req.user), retention_days: getSetting('recording_retention_days', 0) },
   });
 });
 
@@ -313,9 +328,9 @@ callMonitor.get('/call-monitor/employees', requirePermission('calls.monitor'), (
        COALESCE(SUM(pc.recording_status IN ('uploaded', 'parked')), 0) AS recordings,
        COALESCE(SUM(pc.answered = 1 AND pc.recording_status IN ('uploaded', 'parked')), 0) AS recorded_answered,
        COALESCE(SUM(pc.match_status = 'unmatched' AND pc.contact_kind = ''), 0) AS unmatched,
-       COALESCE(SUM(${UNRETURNED_MISSED_SQL}), 0) AS to_call_back,
+       COALESCE(SUM(${unreturnedSql(req.user)}), 0) AS to_call_back,
        MAX(pc.started_at) AS last_call_at
-     FROM ${CALL_FROM} WHERE ${w.sql.join(' AND ')} AND pc.dismissed_at IS NULL GROUP BY pc.user_id`,
+     FROM ${callFrom(req.user)} WHERE ${w.sql.join(' AND ')} AND pc.dismissed_at IS NULL GROUP BY pc.user_id`,
     ...w.params,
   ).map((s) => [s.user_id, s]));
 
@@ -383,8 +398,8 @@ callMonitor.get('/call-monitor/export.xlsx', requirePermission('calls.monitor'),
        COALESCE(SUM(pc.answered), 0) AS answered,
        COALESCE(SUM(CASE WHEN pc.answered = 1 THEN pc.duration_seconds ELSE 0 END), 0) AS talk_seconds,
        COALESCE(SUM(pc.recording_status IN ('uploaded', 'parked')), 0) AS recordings_uploaded,
-       COALESCE(SUM(${UNRETURNED_MISSED_SQL}), 0) AS to_call_back
-     FROM ${CALL_FROM} WHERE ${where}`,
+       COALESCE(SUM(${unreturnedSql(req.user)}), 0) AS to_call_back
+     FROM ${callFrom(req.user)} WHERE ${where}`,
     ...w.params,
   )!;
 
@@ -393,14 +408,14 @@ callMonitor.get('/call-monitor/export.xlsx', requirePermission('calls.monitor'),
        COALESCE(SUM(pc.type = 'incoming'), 0) AS incoming, COALESCE(SUM(pc.type = 'outgoing'), 0) AS outgoing,
        COALESCE(SUM(pc.type = 'missed'), 0) AS missed, COALESCE(SUM(pc.type = 'rejected'), 0) AS rejected,
        COALESCE(SUM(pc.answered), 0) AS connected,
-       COALESCE(SUM(${UNRETURNED_MISSED_SQL}), 0) AS to_call_back,
+       COALESCE(SUM(${unreturnedSql(req.user)}), 0) AS to_call_back,
        COALESCE(SUM(CASE WHEN pc.answered = 1 THEN pc.duration_seconds ELSE 0 END), 0) AS talk_seconds,
        COALESCE(SUM(pc.recording_status IN ('uploaded', 'parked')), 0) AS recordings
-     FROM ${CALL_FROM} WHERE ${where} GROUP BY u.id ORDER BY total DESC, u.name`,
+     FROM ${callFrom(req.user)} WHERE ${where} GROUP BY u.id ORDER BY total DESC, u.name`,
     ...w.params,
   );
 
-  const rawCalls = all<any>(`${CALL_SELECT} WHERE ${where} ORDER BY pc.started_at DESC, pc.id DESC LIMIT 2000`, ...w.params);
+  const rawCalls = all<any>(`${callSelect(req.user)} WHERE ${where} ORDER BY pc.started_at DESC, pc.id DESC LIMIT 2000`, ...w.params);
   const shownCalls = callRows(req.user, rawCalls);
 
   const wb = new ExcelJS.Workbook();
@@ -527,8 +542,8 @@ callMonitor.get('/phone-calls', requirePermission('calls.monitor'), (req, res) =
   const w = callWhere(req.user, f, range);
   if (q.dismissed !== '1') w.sql.push('pc.dismissed_at IS NULL');
   const where = w.sql.join(' AND ');
-  const total = get<{ n: number }>(`SELECT COUNT(*) n FROM ${CALL_FROM} WHERE ${where}`, ...w.params)!.n;
-  const rows = all<any>(`${CALL_SELECT} WHERE ${where} ORDER BY pc.started_at DESC, pc.id DESC LIMIT ? OFFSET ?`, ...w.params, f.page_size, (f.page - 1) * f.page_size);
+  const total = get<{ n: number }>(`SELECT COUNT(*) n FROM ${callFrom(req.user)} WHERE ${where}`, ...w.params)!.n;
+  const rows = all<any>(`${callSelect(req.user)} WHERE ${where} ORDER BY pc.started_at DESC, pc.id DESC LIMIT ? OFFSET ?`, ...w.params, f.page_size, (f.page - 1) * f.page_size);
   res.json({ rows: callRows(req.user, rows), total, page: f.page, page_size: f.page_size, range });
 });
 
@@ -545,18 +560,18 @@ callMonitor.get('/phone-calls/queue', requirePermission('recording.manage'), (re
   const base = w.sql.join(' AND ');
   if (kind !== 'all') { w.sql.push('pc.contact_kind = ?'); w.params.push(kind === 'unknown' ? '' : kind); }
   const where = w.sql.join(' AND ');
-  const total = get<{ n: number }>(`SELECT COUNT(*) n FROM ${CALL_FROM} WHERE ${where}`, ...w.params)!.n;
-  const raw = all<any>(`${CALL_SELECT} WHERE ${where} ORDER BY pc.started_at DESC, pc.id DESC LIMIT ? OFFSET ?`, ...w.params, f.page_size, (f.page - 1) * f.page_size);
+  const total = get<{ n: number }>(`SELECT COUNT(*) n FROM ${callFrom(req.user)} WHERE ${where}`, ...w.params)!.n;
+  const raw = all<any>(`${callSelect(req.user)} WHERE ${where} ORDER BY pc.started_at DESC, pc.id DESC LIMIT ? OFFSET ?`, ...w.params, f.page_size, (f.page - 1) * f.page_size);
   const masked = phoneMasked(req.user);
-  const leads = leadScope(req.user);
+  const v = leadView(req.user);
   const shown = callRows(req.user, raw);
   const rows = raw.map((c, i) => {
     const ids = parseJson<number[]>(c.match_candidates, []).filter((n) => Number.isInteger(n));
     const candidates = ids.length
       ? all<any>(
-          `SELECT l.id, l.name, l.phone, l.stage, o.name AS owner_name, p.name AS project_name FROM leads l LEFT JOIN users o ON o.id = l.owner_id LEFT JOIN projects p ON p.id = l.project_id
-           WHERE l.id IN (${ids.map(() => '?').join(',')}) AND ${leads.sql}`,
-          ...ids, ...leads.params,
+          `SELECT l.id, l.name, l.phone, l.stage, o.name AS owner_name, p.name AS project_name FROM ${v.from} l LEFT JOIN users o ON o.id = l.owner_id LEFT JOIN projects p ON p.id = l.project_id
+           WHERE l.id IN (${ids.map(() => '?').join(',')}) AND ${v.sql}`,
+          ...ids,
         ).map((l) => ({ id: l.id, name: l.name, phone: masked ? maskPhone(l.phone) : l.phone, stage: l.stage, owner_name: l.owner_name ?? '', project_name: l.project_name ?? '', why: 'alternate' }))
       : [];
     const scope = callScopeSql(req.user, 'user_id');
@@ -570,20 +585,20 @@ callMonitor.get('/phone-calls/queue', requirePermission('recording.manage'), (re
   const counts = get<any>(
     `SELECT COALESCE(SUM(pc.match_status = 'unmatched'), 0) AS unmatched, COALESCE(SUM(pc.match_status = 'ambiguous'), 0) AS ambiguous,
        COALESCE(SUM(pc.recording_status = 'parked'), 0) AS with_recording
-     FROM ${CALL_FROM} WHERE ${base} AND pc.contact_kind = ''`,
+     FROM ${callFrom(req.user)} WHERE ${base} AND pc.contact_kind = ''`,
     ...w.params.slice(0, kind === 'all' ? w.params.length : w.params.length - 1),
   )!;
   res.json({ rows, total, page: f.page, page_size: f.page_size, counts });
 });
 
 callMonitor.get('/phone-calls/:id', (req, res) => {
-  const c = get<any>(`${CALL_SELECT} WHERE pc.id = ? AND pc.deleted_at IS NULL`, id(req.params.id));
+  const c = get<any>(`${callSelect(req.user)} WHERE pc.id = ? AND pc.deleted_at IS NULL`, id(req.params.id));
   const monitor = Boolean(c) && has(req.user, 'calls.monitor') && inCallScope(req.user, c.user_id);
   const onLead = Boolean(c?.lead_id) && visibleLeadIds(req.user, [c.lead_id]).has(c.lead_id);
-  if (!c || (!monitor && !onLead)) throw new HttpError(404, 'Call not found.');
+  if (!c || (!monitor && !onLead) || !canSeeWork(req.user, 'phone_calls', c.id)) throw new HttpError(404, 'Call not found.');
   const trail = has(req.user, 'recording.manage')
     ? all(
-        `SELECT a.action, COALESCE(u.name, 'System') AS actor, a.detail, a.created_at FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
+        `SELECT a.action, COALESCE(${personSql(req.user, 'u', c.lead_id ? String(Number(c.lead_id)) : 'NULL')}, 'System') AS actor, a.detail, a.created_at FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id
          WHERE a.entity = 'phone_call' AND a.entity_id = ? ORDER BY a.id DESC LIMIT 100`,
         String(c.id),
       )
@@ -627,8 +642,9 @@ callMonitor.patch('/phone-calls/:id', (req, res) => {
   const c = get<any>('SELECT * FROM phone_calls WHERE id = ? AND deleted_at IS NULL', id(req.params.id));
   let allowed = Boolean(c) && has(req.user, 'recording.manage') && inCallScope(req.user, c.user_id);
   if (c && !allowed && c.match_status === 'matched' && c.lead_id) {
-    try { workableLead(req.user, c.lead_id); allowed = true; } catch { allowed = false; }
+    try { workLead(req.user, c.lead_id); allowed = true; } catch { allowed = false; }
   }
+  if (allowed) allowed = canSeeWork(req.user, 'phone_calls', c.id);
   if (!c || !allowed) throw new HttpError(404, 'Call not found.');
   if (b.note !== undefined) run('UPDATE phone_calls SET note = ? WHERE id = ?', b.note, c.id);
   if (b.tags !== undefined) run('UPDATE phone_calls SET tags = ? WHERE id = ?', JSON.stringify([...new Set(b.tags)]), c.id);
@@ -677,13 +693,14 @@ export function recordingFilter(user: SessionUser, q: Record<string, unknown>) {
     .parse({ state: q.state, flagged: q.flagged, ai: q.ai, lead: q.lead });
   const manage = has(user, 'recording.manage');
   const range = rangeOf(f, false);
-  const leads = leadScope(user);
   const scope = callScopeSql(user, 'rr.user_id');
   const sql: string[] = [];
   const params: (string | number)[] = [];
   const add = (s: string, ...p: (string | number)[]) => { sql.push(s); params.push(...p); };
   // Recordings on leads: the lead must be one this person sees. Parked ones: only for people who manage recordings.
-  add(`((rr.kind = 'r' AND ${leads.sql}) OR (rr.kind = 'p' AND ?))`, ...leads.params, manage ? 1 : 0);
+  add(`((rr.kind = 'r' AND ${seesLeadSql(user, 'rr.lead_id')}) OR (rr.kind = 'p' AND ?))`, manage ? 1 : 0);
+  // On a shared lead only recordings of people whose work they may see.
+  if (hides(user)) add(workSql(user, 'call_recordings', 'rr'));
   // A recording whose employee is unknown (very old rows) is shown to admins only.
   add(`(${user.role === 'admin' ? 'rr.user_id IS NULL OR ' : ''}${scope.sql})`, ...scope.params);
   // A recording of a call that is in the trash is never shown, even if it somehow stayed behind.
@@ -694,7 +711,7 @@ export function recordingFilter(user: SessionUser, q: Record<string, unknown>) {
   if (range.to) add('COALESCE(rr.recorded_at, rr.created_at) < ?', range.to);
   if (f.employee) add('rr.user_id = ?', f.employee);
   if (f.team) add('u.team = ?', f.team);
-  if (f.project) add('l.project_id = ?', f.project);
+  if (f.project) add(`${callField(user, 'project_id')} = ?`, f.project);
   if (f.source) add('l.source = ?', f.source);
   if (f.type) add('pc.type = ?', f.type);
   if (f.status) add('pc.answered = ?', f.status === 'answered' ? 1 : 0);
@@ -725,7 +742,8 @@ export function recordingFilter(user: SessionUser, q: Record<string, unknown>) {
         k.phone_call_id, NULL, NULL, '', k.simulated FROM call_recordings_parked k WHERE k.purpose = 'review' AND k.deleted_at IS NULL
     ) rr
     LEFT JOIN phone_calls pc ON pc.id = rr.phone_call_id LEFT JOIN leads l ON l.id = rr.lead_id LEFT JOIN users u ON u.id = rr.user_id
-    LEFT JOIN call_devices d ON d.id = rr.device_id LEFT JOIN call_ai ai ON ai.recording_id = rr.id AND rr.kind = 'r' AND ai.deleted_at IS NULL LEFT JOIN users fb ON fb.id = rr.flagged_by`;
+    LEFT JOIN call_devices d ON d.id = rr.device_id LEFT JOIN call_ai ai ON ai.recording_id = rr.id AND rr.kind = 'r' AND ai.deleted_at IS NULL LEFT JOIN users fb ON fb.id = rr.flagged_by${
+      hides(user) ? ' LEFT JOIN lead_members cp ON cp.lead_id = rr.lead_id AND cp.user_id = rr.user_id' : ''}`;
   return { f, from, where: sql.join(' AND '), params, manage };
 }
 
@@ -735,7 +753,7 @@ callMonitor.get('/call-recordings', requirePermission('calls.monitor'), (req, re
   const masked = phoneMasked(req.user);
   const rows = all<any>(
     `SELECT rr.*, pc.type, pc.number AS call_number, pc.match_status, l.name AS lead_name, l.phone AS lead_phone, u.name AS employee_name, d.name AS device_name, d.model AS device_model,
-       ai.status AS ai_status, ai.summary AS ai_summary, ai.qualification AS ai_qualification, fb.name AS flagged_by_name
+       ai.status AS ai_status, ai.summary AS ai_summary, ai.qualification AS ai_qualification, ${personSql(req.user, 'fb', 'rr.lead_id')} AS flagged_by_name
      FROM ${from} WHERE ${where} ORDER BY COALESCE(rr.recorded_at, rr.created_at) DESC, rr.id DESC LIMIT ? OFFSET ?`,
     ...params, f.page_size, (f.page - 1) * f.page_size,
   ).map((r) => {
@@ -1061,17 +1079,23 @@ const leadCallsQuery = z.object({
   recording: z.enum(['with', 'without']).optional(),
   page: z.coerce.number().int().min(1).max(100000).default(1),
   page_size: z.coerce.number().int().min(1).max(200).default(50),
+  /** Only this person's calls, when they are someone the viewer may see. Otherwise it is ignored without a word. */
+  person: z.coerce.number().int().positive().optional().catch(undefined),
 });
 
-/** One line per real call on this lead: calls the phone reported, then Call-button and office-line calls no phone reported. */
+/** One line per real call on this lead that the viewer may see: calls the phone reported, then Call-button and office-line calls no phone reported. */
 callMonitor.get('/leads/:id/calls', (req, res) => {
-  const lead = visibleLead(req.user, id(req.params.id));
+  const lead = viewLead(req.user, id(req.params.id));
   const f = leadCallsQuery.parse(clean(req.query));
+  const shared = isShared(lead.id);
+  const byProject = (userId: number) => shared && Boolean(get(`SELECT 1 AS x FROM lead_members m WHERE m.lead_id = ? AND m.user_id = ? AND ${workOn(req.user, 'm.lead_id', 'm.user_id')}`, lead.id, userId));
+  const person = f.person && (seesPerson(req.user, f.person) || byProject(f.person)) ? f.person : null;
+  const only = person ? [person] : [];
   const masked = phoneMasked(req.user);
   const editable = !isViewOnly(req.user.role);
   const show = (n: string) => (n ? (masked ? maskPhone(n) : n) : '');
   const recordingOf = (r: any) => (r
-    ? { id: r.id, play_url: `/api/call-recordings/${r.id}/play`, duration_seconds: r.duration_seconds, size: r.size, mime: r.mime, simulated: Boolean(r.simulated), flagged: Boolean(r.flagged_at), flag_reason: r.flag_reason }
+    ? { id: r.id, can_play: mayListen(req.user, r), play_url: `/api/call-recordings/${r.id}/play`, duration_seconds: r.duration_seconds, size: r.size, mime: r.mime, simulated: Boolean(r.simulated), flagged: Boolean(r.flagged_at), flag_reason: r.flag_reason }
     : null);
   const aiOf = (recordingId: number | undefined) => {
     const ai = recordingId ? aiFor(recordingId) : undefined;
@@ -1085,8 +1109,9 @@ callMonitor.get('/leads/:id/calls', (req, res) => {
 
   const phone = all<any>(
     `SELECT pc.*, u.name AS employee_name, d.name AS device_name, d.model AS device_model FROM phone_calls pc JOIN users u ON u.id = pc.user_id
-     LEFT JOIN call_devices d ON d.id = pc.device_id WHERE pc.lead_id = ? AND pc.dismissed_at IS NULL AND pc.deleted_at IS NULL`,
-    lead.id,
+     LEFT JOIN call_devices d ON d.id = pc.device_id WHERE pc.lead_id = ? AND pc.dismissed_at IS NULL AND pc.deleted_at IS NULL
+       AND ${workSql(req.user, 'phone_calls', 'pc')} ${person ? 'AND pc.user_id = ?' : ''}`,
+    lead.id, ...only,
   ).map((c) => {
     const rec = get<any>('SELECT * FROM call_recordings WHERE phone_call_id = ? AND deleted_at IS NULL ORDER BY id LIMIT 1', c.id)
       ?? (c.call_id ? get<any>('SELECT * FROM call_recordings WHERE call_id = ? AND deleted_at IS NULL ORDER BY id LIMIT 1', c.call_id) : undefined);
@@ -1097,13 +1122,14 @@ callMonitor.get('/leads/:id/calls', (req, res) => {
       number: show(c.number), number_masked: Boolean(c.number) && masked, sim_id: c.sim_id, match_method: c.match_method, simulated: false,
       recording_status: rec ? 'uploaded' : c.recording_status === 'parked' ? 'pending' : c.recording_status,
       recording: recordingOf(rec), ai: aiOf(rec?.id), note: c.note, tags: parseJson<string[]>(c.tags, []), editable,
-      recording_deleted_by: c.recording_status === 'deleted' && c.recording_deleted_by ? userName(c.recording_deleted_by) : '',
+      recording_deleted_by: c.recording_status === 'deleted' && c.recording_deleted_by ? nameFor(req.user, c.lead_id, c.recording_deleted_by) : '',
     };
   });
   const office = all<any>(
     `SELECT c.*, u.name AS employee_name FROM calls c JOIN users u ON u.id = c.user_id
-     WHERE c.lead_id = ? AND NOT EXISTS (SELECT 1 FROM phone_calls pc WHERE pc.call_id = c.id)`,
-    lead.id,
+     WHERE c.lead_id = ? AND NOT EXISTS (SELECT 1 FROM phone_calls pc WHERE pc.call_id = c.id)
+       AND ${workSql(req.user, 'calls', 'c')} ${person ? 'AND c.user_id = ?' : ''}`,
+    lead.id, ...only,
   ).map((c) => {
     const fromButton = String(c.provider_id ?? '').startsWith('phone-');
     const rec = get<any>('SELECT * FROM call_recordings WHERE call_id = ? AND deleted_at IS NULL ORDER BY id LIMIT 1', c.id);
@@ -1132,38 +1158,44 @@ callMonitor.get('/leads/:id/calls', (req, res) => {
     .filter((c) => !f.direction || c.direction === f.direction)
     .filter((c) => !f.status || c.status === f.status)
     .filter((c) => !f.recording || hasRecording(c) === (f.recording === 'with'));
-  const task = get<any>('SELECT id, type, due_at FROM tasks WHERE lead_id = ? AND completed_at IS NULL ORDER BY due_at LIMIT 1', lead.id);
+  const task = get<any>(
+    `SELECT t.id, t.type, t.due_at FROM tasks t WHERE t.lead_id = ? AND t.completed_at IS NULL AND ${workSql(req.user, 'tasks', 't')} AND ${listedTaskSql(req.user, 't')} ${person ? 'AND t.owner_id = ?' : ''}
+     ORDER BY t.due_at LIMIT 1`, lead.id, ...only,
+  );
+  // Today's app shows its player by this one switch: on a shared lead it is on when every call in view is the person's own.
+  const allOwn = shared && everything.length > 0 && everything.every((c) => c.employee.id === req.user.id);
   res.json({
     rows: rows.slice((f.page - 1) * f.page_size, f.page * f.page_size), total: rows.length, page: f.page, page_size: f.page_size,
     next_follow_up: task ? { id: task.id, type: task.type, due_at: task.due_at } : null,
     counts,
-    other_numbers: all<any>('SELECT id, phone, label, source FROM lead_phones WHERE lead_id = ? ORDER BY id', lead.id).map((p) => ({ ...p, phone: show(p.phone) })),
-    can: { listen: has(req.user, 'recording.listen'), download: has(req.user, 'recording.download'), manage: has(req.user, 'recording.manage'), edit: editable },
+    other_numbers: numbersOf(req.user, lead.id).map((p) => ({ id: p.id, phone: show(p.phone), label: p.label, source: p.source })),
+    can: { listen: has(req.user, 'recording.listen') || allOwn, download: has(req.user, 'recording.download'), manage: has(req.user, 'recording.manage'), edit: editable },
   });
 });
 
 // ---------- A lead's other numbers ----------
 callMonitor.get('/leads/:id/phones', (req, res) => {
-  const lead = visibleLead(req.user, id(req.params.id));
+  const lead = viewLead(req.user, id(req.params.id));
   const masked = phoneMasked(req.user);
   res.json({
-    phones: all<any>('SELECT id, phone, label, source, created_at FROM lead_phones WHERE lead_id = ? ORDER BY id', lead.id).map((p) => ({ ...p, phone: masked ? maskPhone(p.phone) : p.phone })),
+    phones: numbersOf(req.user, lead.id).map((p) => ({ ...p, phone: masked ? maskPhone(p.phone) : p.phone })),
   });
 });
 
 callMonitor.post('/leads/:id/phones', (req, res) => {
-  const lead = workableLead(req.user, id(req.params.id));
+  const lead = workLead(req.user, id(req.params.id));
   if (phoneMasked(req.user)) throw new HttpError(403, 'Phone numbers are hidden for your role.');
   const b = z.object({ phone: z.string().trim().min(1).max(30), label: z.string().trim().max(40).default('') }).parse(req.body);
   const n = normaliseCallNumber(b.phone);
   if (!n.usable) throw new HttpError(400, `"${b.phone}" is not a valid phone number.`);
   if (n.number === lead.phone) throw new HttpError(409, 'This is already the lead\'s main number.');
-  if (get('SELECT 1 AS x FROM lead_phones WHERE lead_id = ? AND phone = ?', lead.id, n.number)) throw new HttpError(409, 'This number is already on this lead.');
   const out = tx(() => {
-    const { id: phoneId } = run(`INSERT INTO lead_phones(lead_id, phone, label, source, created_by) VALUES(?, ?, ?, 'manual', ?)`, lead.id, n.number, b.label, req.user.id);
+    // A number a colleague already added to a shared lead is added for this person as if it were new.
+    const { id: phoneId, added } = addNumber(req.user, lead.id, n.number, b.label, 'manual');
+    if (!added) throw new HttpError(409, 'This number is already on this lead.');
     logActivity(lead.id, 'note', 'Other number added', b.label, req.user.id);
     // Earlier calls from this number that were waiting now go to the lead (or to review, if two leads share it).
-    return { id: phoneId, matched_calls: rematchNumber(n.number, 'late') };
+    return { id: phoneId, matched_calls: rematchNumber(n.number, 'late', null, 0, req.user) };
   });
   audit(req, 'lead.phone_add', 'lead', lead.id, `${maskPhone(n.number)}; ${out.matched_calls} earlier calls attached`);
   broadcast('leads');
@@ -1171,12 +1203,11 @@ callMonitor.post('/leads/:id/phones', (req, res) => {
 });
 
 callMonitor.delete('/leads/:id/phones/:phoneId', (req, res) => {
-  const lead = workableLead(req.user, id(req.params.id));
-  const row = get<any>('SELECT id, phone FROM lead_phones WHERE id = ? AND lead_id = ?', id(req.params.phoneId), lead.id);
-  if (!row) throw new HttpError(404, 'Number not found.');
-  // Calls already matched stay matched.
-  run('DELETE FROM lead_phones WHERE id = ?', row.id);
-  audit(req, 'lead.phone_remove', 'lead', lead.id, maskPhone(row.phone));
+  const lead = workLead(req.user, id(req.params.id));
+  // Calls already matched stay matched. On a shared lead a number a colleague also added stays on their side.
+  const phone = tx(() => removeNumber(req.user, lead.id, id(req.params.phoneId)));
+  if (!phone) throw new HttpError(404, 'Number not found.');
+  audit(req, 'lead.phone_remove', 'lead', lead.id, maskPhone(phone));
   broadcast('leads');
   res.json({ ok: true });
 });

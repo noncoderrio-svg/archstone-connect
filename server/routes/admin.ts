@@ -8,7 +8,7 @@ import { SPOKEN_PRIORITIES } from '../../shared/spokenAlerts.ts';
 import { ALERT_DEFAULTS, ROLES, SOURCES, isManager } from '../../shared/domain.ts';
 import {
   assertNotLocked, clearFailures, createSession, destroySession, destroyUserSessions, generatePassword, hashPassword,
-  HttpError, adminNeedsTwoFactor, adminTwoFactorRequired, recordFailure, requirePermission, sessionRemembered, verifyPassword,
+  HttpError, adminNeedsTwoFactor, adminTwoFactorRequired, recordFailure, requirePermission, sessionRemembered, verifyPassword, type SessionUser,
 } from '../auth.ts';
 import { config, telephonyLive, whatsappLive } from '../config.ts';
 import { all, db, get, getSetting, nowIso, run, setSetting, tx } from '../db.ts';
@@ -18,7 +18,8 @@ import { connectionList, saveConnection } from '../services/connections.ts';
 import { AI_CHOICES, aiChoice, pickAi } from '../services/aiChoice.ts';
 import { featureOn, features } from '../services/workplace.ts';
 import { dataDir } from '../services/secrets.ts';
-import { audit, broadcast, leadScope, subscribe } from '../services/core.ts';
+import { audit, broadcast, subscribe } from '../services/core.ts';
+import { BOOKING_PERSON_SQL, anyShared, ints, leadView, listedTaskSql, personSql, sharedSql, visitHostSql, workOn, workPeople, workSql } from '../services/sharedLeads.ts';
 import { clientLabel, loginHistory, recordLogin, recordOpen } from '../services/logins.ts';
 import { RULE_DEFAULTS, RULE_LABELS, listFlags, saveWatchRules, watchRules, type WatchRules } from '../services/watch.ts';
 import { screenProtection } from '../services/screen.ts';
@@ -29,7 +30,7 @@ import {
 import { pushToUser } from '../services/push.ts';
 import { ADMIN_NOT_TRACKED, RECORDINGS_OFF, callSyncExempt, istDayStart, monitoringNotice, signOutPhones, storedTime, syncPolicy } from '../services/phoneCalls.ts';
 import { assertManager, teamOf } from '../services/hierarchy.ts';
-import { topTelecallers } from '../services/targets.ts';
+import { topTelecallers, visitPersonSql } from '../services/targets.ts';
 import { clauseSql, enquiriesSql, leadFilters } from '../services/filters.ts';
 import { inboxNumberSql } from './messaging.ts';
 import { approvalsShownSql } from './sales.ts';
@@ -327,15 +328,15 @@ admin.post('/notifications/read', (req, res) => {
 
 // ---------- Dashboard ----------
 function countsFor(req: Request) {
-  const base = leadScope(req.user);
+  const base = leadView(req.user);
   const { project, owner, source, created_from, created_to } = req.query;
-  const filter = leadFilters({ project, owner, source, created_from, created_to });
-  const scope = { sql: base.sql + clauseSql(filter), params: [...base.params, ...filter.params] };
+  const filter = leadFilters({ project, owner, source, created_from, created_to }, { viewer: req.user });
+  const scope = { from: `${base.from} l`, sql: base.sql + clauseSql(filter), params: [...base.params, ...filter.params] };
   // Lead counts are real enquiries only, like the Leads page they open: calling-list numbers (CP and old database)
   // are counted on the Campaign leads page. Calls, visits and bookings still count every lead.
-  const enquiries = { sql: `${scope.sql} AND ${enquiriesSql()}`, params: scope.params };
+  const enquiries = { sql: `${scope.sql} AND ${enquiriesSql(req.user)}`, params: scope.params };
   const count = (extra: string, ...p: (string | number)[]) =>
-    get<{ n: number }>(`SELECT COUNT(*) n FROM leads l WHERE ${enquiries.sql} AND ${extra}`, ...enquiries.params, ...p)!.n;
+    get<{ n: number }>(`SELECT COUNT(*) n FROM ${scope.from} WHERE ${enquiries.sql} AND ${extra}`, ...enquiries.params, ...p)!.n;
   return { scope, enquiries, count };
 }
 
@@ -373,29 +374,32 @@ admin.get('/dashboard', (req, res) => {
 
   const activityCount = (type: string, extra = '') =>
     get<{ n: number }>(
-      `SELECT COUNT(*) n FROM activities a JOIN leads l ON l.id = a.lead_id
-       WHERE ${scope.sql} AND a.type = ? AND a.created_at >= ? ${extra}`,
+      `SELECT COUNT(*) n FROM activities a JOIN ${scope.from} ON l.id = a.lead_id
+       WHERE ${scope.sql} AND ${workSql(user, 'activities', 'a')} AND a.type = ? AND a.created_at >= ? ${extra}`,
       ...scope.params, type, today,
     )!.n;
 
   // A part switched off in Settings → Features gives the dashboard nothing to show for it.
   const visitsToday = !featureOn('visits') ? [] : all(
-    `SELECT v.id, v.lead_id, v.scheduled_at, v.status, l.name AS lead_name, p.name AS project_name, h.name AS host_name
-     FROM site_visits v JOIN leads l ON l.id = v.lead_id JOIN projects p ON p.id = v.project_id LEFT JOIN users h ON h.id = v.host_id
-     WHERE ${scope.sql} AND ${istDate('v.scheduled_at')} = date('now', '+330 minutes') ORDER BY v.scheduled_at`,
+    `SELECT v.id, v.lead_id, v.scheduled_at, v.status, l.name AS lead_name, p.name AS project_name, ${visitHostSql(user, 'h', 'v')} AS host_name
+     FROM site_visits v JOIN ${scope.from} ON l.id = v.lead_id JOIN projects p ON p.id = v.project_id LEFT JOIN users h ON h.id = v.host_id
+     WHERE ${scope.sql} AND ${workSql(user, 'site_visits', 'v')} AND ${istDate('v.scheduled_at')} = date('now', '+330 minutes') ORDER BY v.scheduled_at`,
     ...scope.params,
   );
 
+  // On a shared lead the heat is the person's own.
+  const ownHeat = !anyShared() ? 'l.temperature'
+    : `CASE WHEN ${sharedSql('l.id')} THEN (SELECT mp.temperature FROM lead_members mp WHERE mp.lead_id = l.id AND mp.user_id = t.owner_id) ELSE l.temperature END`;
   const myTasks = all(
-    `SELECT t.id, t.lead_id, t.type, t.due_at, t.notes, l.name AS lead_name, l.temperature FROM tasks t JOIN leads l ON l.id = t.lead_id
-     WHERE t.owner_id = ? AND t.completed_at IS NULL AND l.deleted_at IS NULL ORDER BY t.due_at LIMIT 12`,
+    `SELECT t.id, t.lead_id, t.type, t.due_at, t.notes, l.name AS lead_name, ${ownHeat} AS temperature FROM tasks t JOIN leads l ON l.id = t.lead_id
+     WHERE t.owner_id = ? AND t.completed_at IS NULL AND l.deleted_at IS NULL AND ${listedTaskSql(user, 't')} ORDER BY t.due_at LIMIT 12`,
     user.id,
   );
 
   const queue = ['telecaller', 'closing_manager'].includes(user.role)
     ? all(
-        `SELECT l.id, l.name, l.source, l.stage, l.temperature, l.created_at, p.name AS project_name FROM leads l LEFT JOIN projects p ON p.id = l.project_id
-         WHERE ${scope.sql} AND l.owner_id = ? AND l.stage IN ('Not Contacted','Contacted','Qualified')
+        `SELECT l.id, l.name, l.source, l.stage, l.temperature, l.created_at, p.name AS project_name FROM ${scope.from} LEFT JOIN projects p ON p.id = l.project_id
+         WHERE ${scope.sql} AND COALESCE(l.part_status, 'active') = 'active' AND l.owner_id = ? AND l.stage IN ('Not Contacted','Contacted','Qualified')
          ORDER BY l.first_response_at IS NOT NULL, l.score DESC, l.created_at DESC LIMIT 10`,
         ...scope.params, user.id,
       )
@@ -407,21 +411,28 @@ admin.get('/dashboard', (req, res) => {
   }));
 
   const bySource = all(
-    `SELECT l.source AS label, COUNT(*) AS value FROM leads l WHERE ${enquiries.sql} GROUP BY l.source ORDER BY value DESC LIMIT 7`,
+    `SELECT l.source AS label, COUNT(*) AS value FROM ${scope.from} WHERE ${enquiries.sql} GROUP BY l.source ORDER BY value DESC LIMIT 7`,
     ...enquiries.params,
   );
 
   const reports = user.role === 'admin' ? [] : teamOf(user.id);
   const teamFilter = reports.length || ['sourcing_manager', 'closing_manager'].includes(user.role) ? `AND u.id IN (${[user.id, ...reports].map(Number).join(',')})` : '';
+  // Each person's own numbers. A shared lead counts for everyone on it, by their own part, so a colleague's work never moves a number here.
+  // Only for people whose work the viewer may see: anyone else's totals leave shared leads out.
+  const some = anyShared();
+  const seen = (lead: string, person: string) => (some ? `AND ${workOn(user, lead, person)}` : '');
+  const heldShared = !some ? '' : `+ (SELECT COUNT(*) FROM lead_members mp JOIN leads l ON l.id = mp.lead_id WHERE mp.user_id = u.id AND mp.status != 'removed' AND l.deleted_at IS NULL ${seen('mp.lead_id', 'mp.user_id')}
+      ${featureOn('dialer') ? `AND (l.call_list_id IS NULL OR l.enquired_at IS NOT NULL OR mp.temperature = 'Hot'
+        OR mp.stage IN ('Qualified','Site Visit Scheduled','Site Visit Done','Working Deal','Booked'))` : ''})`;
   const leaderboard = isManager(user.role)
     ? all(
         `SELECT u.id, u.name, u.role,
-           (SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.deleted_at IS NULL AND ${enquiriesSql()}) AS leads,
-           (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.created_at >= ?) AS calls_today,
+           (SELECT COUNT(*) FROM leads l WHERE l.owner_id = u.id AND l.deleted_at IS NULL AND ${enquiriesSql()} ${some ? `AND NOT ${sharedSql('l.id')}` : ''}) ${heldShared} AS leads,
+           (SELECT COUNT(*) FROM activities a WHERE a.actor_id = u.id AND a.type = 'call' AND a.created_at >= ? ${seen('a.lead_id', 'a.actor_id')}) AS calls_today,
            (SELECT COUNT(*) FROM site_visits v JOIN leads l ON l.id = v.lead_id
-              WHERE v.host_id = u.id AND l.deleted_at IS NULL AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ?) AS visits_month,
+              WHERE ${visitPersonSql()} = u.id AND l.deleted_at IS NULL AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ? ${seen('v.lead_id', visitPersonSql())}) AS visits_month,
            (SELECT COUNT(*) FROM bookings b JOIN leads l ON l.id = b.lead_id
-              WHERE l.owner_id = u.id AND l.deleted_at IS NULL AND b.status = 'active' AND b.created_at >= ?) AS booked_month
+              WHERE ${BOOKING_PERSON_SQL} = u.id AND l.deleted_at IS NULL AND b.status = 'active' AND b.created_at >= ? ${seen('b.lead_id', BOOKING_PERSON_SQL)}) AS booked_month
          FROM users u WHERE u.role IN ('closing_manager','telecaller') AND u.status = 'active' ${teamFilter}
          ORDER BY booked_month DESC, visits_month DESC, calls_today DESC LIMIT 8`,
         today, month, month,
@@ -432,18 +443,18 @@ admin.get('/dashboard', (req, res) => {
   // (A lead's updated_at moves with every call or note, and direct bookings have no approval, so neither
   // "Booked leads updated this month" nor approved requests matched that list.)
   const bookedMonth = get<{ n: number; v: number }>(
-    `SELECT COUNT(*) n, COALESCE(SUM(b.amount_lakhs), 0) v FROM bookings b JOIN leads l ON l.id = b.lead_id
-     WHERE ${scope.sql} AND b.status = 'active' AND b.created_at >= ?`,
+    `SELECT COUNT(*) n, COALESCE(SUM(b.amount_lakhs), 0) v FROM bookings b JOIN ${scope.from} ON l.id = b.lead_id
+     WHERE ${scope.sql} AND ${workSql(user, 'bookings', 'b')} AND b.status = 'active' AND b.created_at >= ?`,
     ...scope.params, month,
   )!;
   const revenue = isManager(user.role) ? bookedMonth.v : null;
 
   // Unread chats, counted the way the WhatsApp inbox lists them: its own-number limit, and the dashboard's
   // project and person (the inbox cannot filter by when a lead was created, so that date is not applied).
-  const inboxBase = leadScope(user);
-  const inboxFilter = leadFilters({ project: req.query.project, owner: req.query.owner });
+  const inboxBase = leadView(user);
+  const inboxFilter = leadFilters({ project: req.query.project, owner: req.query.owner }, { viewer: user });
   const unread = get<{ n: number }>(
-    `SELECT COUNT(*) n FROM leads l WHERE ${inboxBase.sql}${clauseSql(inboxFilter)} AND l.last_message_at IS NOT NULL AND l.unread_count > 0 ${inboxNumberSql(user)}`,
+    `SELECT COUNT(*) n FROM ${inboxBase.from} l WHERE ${inboxBase.sql}${clauseSql(inboxFilter)} AND l.last_message_at IS NOT NULL AND l.unread_count > 0 ${inboxNumberSql(user)}`,
     ...inboxBase.params, ...inboxFilter.params,
   )!.n;
   const approvalsShown = approvalsShownSql(user);
@@ -451,13 +462,13 @@ admin.get('/dashboard', (req, res) => {
   const ownTasks = isManager(user.role) ? '' : `AND t.owner_id = ${Number(user.id)}`;
   // Overdue follow-ups, counted the way the Follow-ups list shows them: by the task's owner (not the lead's),
   // the dashboard's project, and no lead-created date, because that list has no such filter.
-  const taskFilter = leadFilters({ project: req.query.project });
+  const taskFilter = leadFilters({ project: req.query.project }, { viewer: user });
   const taskOwner = Number(req.query.owner) || null;
   // Unassigned leads ignore the "Assigned to" choice: a lead cannot both belong to someone and to no one,
   // and the link opens every unassigned lead in the dashboard's project and dates.
   const { project, source, created_from, created_to } = req.query;
-  const noOwnerFilter = leadFilters({ project, source, created_from, created_to, kind: 'enquiries' });
-  const unassignedBase = leadScope(user);
+  const noOwnerFilter = leadFilters({ project, source, created_from, created_to, kind: 'enquiries' }, { viewer: user });
+  const unassignedBase = leadView(user);
 
   // Admins see every telecaller; a Site Head sees results on their own projects.
   const topTele = user.role === 'admin' ? topTelecallers(null) : user.role === 'site_head' ? topTelecallers(user.project_ids) : null;
@@ -481,20 +492,20 @@ admin.get('/dashboard', (req, res) => {
     return dayList.map((d) => found.get(d) ?? 0);
   };
   const trend = {
-    leads: perDay(`SELECT ${istDate('l.created_at')} d, COUNT(*) n FROM leads l WHERE ${enquiries.sql} AND l.created_at >= ? GROUP BY d`, since),
+    leads: perDay(`SELECT ${istDate('l.created_at')} d, COUNT(*) n FROM ${scope.from} WHERE ${enquiries.sql} AND l.created_at >= ? GROUP BY d`, since),
     calls: perDay(
-      `SELECT ${istDate('a.created_at')} d, COUNT(*) n FROM activities a JOIN leads l ON l.id = a.lead_id
-       WHERE ${scope.sql} AND a.type = 'call' AND a.created_at >= ? ${!isManager(user.role) ? `AND a.actor_id = ${Number(user.id)}` : ''} GROUP BY d`,
+      `SELECT ${istDate('a.created_at')} d, COUNT(*) n FROM activities a JOIN ${scope.from} ON l.id = a.lead_id
+       WHERE ${scope.sql} AND ${workSql(user, 'activities', 'a')} AND a.type = 'call' AND a.created_at >= ? ${!isManager(user.role) ? `AND a.actor_id = ${Number(user.id)}` : ''} GROUP BY d`,
       since,
     ),
     visits: perDay(
-      `SELECT ${istDate('v.scheduled_at')} d, COUNT(*) n FROM site_visits v JOIN leads l ON l.id = v.lead_id
-       WHERE ${scope.sql} AND v.status != 'Cancelled' AND v.scheduled_at >= ? GROUP BY d`,
+      `SELECT ${istDate('v.scheduled_at')} d, COUNT(*) n FROM site_visits v JOIN ${scope.from} ON l.id = v.lead_id
+       WHERE ${scope.sql} AND ${workSql(user, 'site_visits', 'v')} AND v.status != 'Cancelled' AND v.scheduled_at >= ? GROUP BY d`,
       since,
     ),
     bookings: perDay(
-      `SELECT ${istDate('b.created_at')} d, COUNT(*) n FROM bookings b JOIN leads l ON l.id = b.lead_id
-       WHERE ${scope.sql} AND b.status = 'active' AND b.created_at >= ? GROUP BY d`,
+      `SELECT ${istDate('b.created_at')} d, COUNT(*) n FROM bookings b JOIN ${scope.from} ON l.id = b.lead_id
+       WHERE ${scope.sql} AND ${workSql(user, 'bookings', 'b')} AND b.status = 'active' AND b.created_at >= ? GROUP BY d`,
       since,
     ),
   };
@@ -510,28 +521,29 @@ admin.get('/dashboard', (req, res) => {
       hot: count(`l.temperature = 'Hot'`),
       awaitingResponse: count(`l.first_response_at IS NULL AND l.stage = 'Not Contacted'`),
       unassigned: get<{ n: number }>(
-        `SELECT COUNT(*) n FROM leads l WHERE ${unassignedBase.sql}${clauseSql(noOwnerFilter)} AND l.owner_id IS NULL`,
+        `SELECT COUNT(*) n FROM ${unassignedBase.from} l WHERE ${unassignedBase.sql}${clauseSql(noOwnerFilter)} AND l.owner_id IS NULL`,
         ...unassignedBase.params, ...noOwnerFilter.params,
       )!.n,
       unread,
       callsToday: activityCount('call', !isManager(user.role) ? `AND a.actor_id = ${Number(user.id)}` : ''),
       bookedThisMonth: bookedMonth.n,
       overdueTasks: get<{ n: number }>(
-        `SELECT COUNT(*) n FROM tasks t JOIN leads l ON l.id = t.lead_id WHERE ${unassignedBase.sql}${clauseSql(taskFilter)} ${ownTasks}
+        `SELECT COUNT(*) n FROM tasks t JOIN ${unassignedBase.from} l ON l.id = t.lead_id WHERE ${unassignedBase.sql}${clauseSql(taskFilter)} ${ownTasks}
+         AND ${workSql(user, 'tasks', 't')} AND ${listedTaskSql(user, 't')}
          ${taskOwner ? 'AND t.owner_id = ?' : ''} AND t.completed_at IS NULL AND t.due_at < ?`,
         ...unassignedBase.params, ...taskFilter.params, ...(taskOwner ? [taskOwner] : []), now,
       )!.n,
       pendingApprovals: !featureOn('approvals') ? 0 : get<{ n: number }>(
-        `SELECT COUNT(*) n FROM approvals a JOIN leads l ON l.id = a.lead_id WHERE ${scope.sql} ${approvalsShown.sql} AND a.status = 'pending'`,
+        `SELECT COUNT(*) n FROM approvals a JOIN ${scope.from} ON l.id = a.lead_id WHERE ${scope.sql} AND ${workSql(user, 'approvals', 'a')} ${approvalsShown.sql} AND a.status = 'pending'`,
         ...scope.params, ...approvalsShown.params,
       )!.n,
       revenueLakhs: revenue,
     },
     funnel,
     bySource,
-    channels: all(`SELECT CASE WHEN l.source IN ('99acres','MagicBricks','Housing.com') THEN 'Portals' WHEN l.source IN ('Manual','Walk-in','Referral','Channel Partner') THEN 'Manual and referrals' WHEN l.source = 'Sheet Upload' THEN 'Sheets' ELSE l.source END AS label, COUNT(*) AS value, SUM(l.created_at >= ?) AS today FROM leads l WHERE ${enquiries.sql} GROUP BY label ORDER BY value DESC`, today, ...enquiries.params),
+    channels: all(`SELECT CASE WHEN l.source IN ('99acres','MagicBricks','Housing.com') THEN 'Portals' WHEN l.source IN ('Manual','Walk-in','Referral','Channel Partner') THEN 'Manual and referrals' WHEN l.source = 'Sheet Upload' THEN 'Sheets' ELSE l.source END AS label, COUNT(*) AS value, SUM(l.created_at >= ?) AS today FROM ${scope.from} WHERE ${enquiries.sql} GROUP BY label ORDER BY value DESC`, today, ...enquiries.params),
     // Leads by the result of their last call, the same way the leads list filters by call result.
-    callOutcomes: all(`SELECT l.last_disposition AS label, COUNT(*) AS value FROM leads l WHERE ${enquiries.sql} AND l.last_disposition != '' GROUP BY l.last_disposition ORDER BY value DESC LIMIT 6`, ...enquiries.params),
+    callOutcomes: all(`SELECT l.last_disposition AS label, COUNT(*) AS value FROM ${scope.from} WHERE ${enquiries.sql} AND l.last_disposition != '' GROUP BY l.last_disposition ORDER BY value DESC LIMIT 6`, ...enquiries.params),
     visitsToday,
     myTasks,
     queue,
@@ -923,6 +935,33 @@ admin.put('/automations/:key', requirePermission('settings.manage'), (req, res) 
   res.json({ ok: true });
 });
 
+/** Records that belong to a lead, by the name the audit log uses for them. */
+const AUDIT_RECORDS: Record<string, string> = {
+  document: 'documents x', approval: 'approvals x', visit: 'site_visits x', site_visit: 'site_visits x', booking: 'bookings x',
+  payment: 'payments y JOIN bookings x ON x.id = y.booking_id', call_recording: 'call_recordings x', phone_call: 'phone_calls x', call_ai_suggestion: 'call_ai_suggestions x',
+};
+
+/**
+ * What the audit log leaves out for anyone but an admin, as SQL, or '' when nothing is. Sharing itself is never mentioned, and a row
+ * about a shared lead shows only when its actor is one of the viewer's own people. A deleted record cannot be traced to its lead any
+ * more, so once leads are shared those rows are left out too. Rows of any other kind count as about a lead when their detail says "lead 26".
+ */
+function sharedAuditSql(user: SessionUser) {
+  const people = workPeople(user);
+  if (people === 'all') return '';
+  const never = `a.action NOT IN ('settings.shared_leads','lead.share') AND a.action NOT LIKE 'lead.people%' AND a.action NOT LIKE 'lead.stop%'`;
+  if (!anyShared()) return never;
+  const records = Object.entries(AUDIT_RECORDS).map(([entity, from]) =>
+    `WHEN a.entity = '${entity}' AND a.entity_id != '' THEN COALESCE((SELECT CASE WHEN x.lead_id IS NULL THEN 0 ELSE ${sharedSql('x.lead_id')} END
+      FROM ${from} WHERE ${from.startsWith('payments') ? 'y' : 'x'}.id = CAST(a.entity_id AS INTEGER)), 1)`).join(' ');
+  return `${never} AND (a.actor_id IN (${ints(people.users)}) OR NOT (CASE
+    WHEN a.entity = 'lead' AND instr(a.entity_id, ',') = 0 THEN ${sharedSql('CAST(a.entity_id AS INTEGER)')}
+    WHEN a.entity = 'lead' THEN EXISTS (SELECT 1 FROM lead_members mp WHERE ',' || a.entity_id || ',' LIKE '%,' || mp.lead_id || ',%')
+    WHEN a.action = 'unit.customer' THEN EXISTS (SELECT 1 FROM lead_members mp WHERE ' ' || a.detail || ' ' LIKE '% ' || mp.lead_id || ' %')
+    ${records}
+    ELSE EXISTS (SELECT 1 FROM lead_members mp WHERE ' ' || replace(replace(replace(a.detail, ';', ' '), ',', ' '), ':', ' ') || ' ' LIKE '% lead ' || mp.lead_id || ' %') END))`;
+}
+
 admin.get('/audit', requirePermission('audit.view'), (req, res) => {
   const q = req.query as Record<string, string | undefined>;
   const where = ['1 = 1'];
@@ -932,12 +971,14 @@ admin.get('/audit', requirePermission('audit.view'), (req, res) => {
   if (q.group) { where.push('a.action LIKE ?'); params.push(`${q.group}.%`); }
   if (q.created_from) { where.push('datetime(a.created_at) >= datetime(?)'); params.push(q.created_from); }
   if (q.created_to) { where.push('datetime(a.created_at) <= datetime(?)'); params.push(q.created_to); }
+  const hidden = sharedAuditSql(req.user);
+  if (hidden) where.push(hidden);
   res.json({
     entries: all(
       `SELECT a.*, u.name AS actor FROM audit_log a LEFT JOIN users u ON u.id = a.actor_id WHERE ${where.join(' AND ')} ORDER BY a.id DESC LIMIT 500`,
       ...params,
     ),
-    groups: all<{ g: string }>(`SELECT DISTINCT substr(action, 1, instr(action, '.') - 1) AS g FROM audit_log WHERE instr(action, '.') > 0 ORDER BY g`).map((r) => r.g),
+    groups: all<{ g: string }>(`SELECT DISTINCT substr(action, 1, instr(action, '.') - 1) AS g FROM audit_log a WHERE instr(action, '.') > 0${hidden ? ` AND ${hidden}` : ''} ORDER BY g`).map((r) => r.g),
   });
 });
 

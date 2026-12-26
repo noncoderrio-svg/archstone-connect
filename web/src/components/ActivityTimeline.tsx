@@ -11,11 +11,11 @@ import { LABEL_COLORS } from './Labels.tsx';
 export type TimelineEntry = { id: number; type: string; title: string; body?: string; created_at: string; actor?: string | null };
 
 const TZ = 'Asia/Kolkata';
-const toDate = (s: string) => new Date(s.includes('T') ? s : `${s.replace(' ', 'T')}Z`);
+export const toDate = (s: string) => new Date(s.includes('T') ? s : `${s.replace(' ', 'T')}Z`);
 /** The India calendar day, as YYYY-MM-DD. */
-const istDay = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: TZ });
+export const istDay = (ms: number) => new Date(ms).toLocaleDateString('en-CA', { timeZone: TZ });
 
-function dayHeading(s: string) {
+export function dayHeading(s: string) {
   const at = toDate(s).getTime();
   const day = istDay(at);
   if (day === istDay(Date.now())) return 'Today';
@@ -25,7 +25,7 @@ function dayHeading(s: string) {
 }
 
 /** Icon and colour for each kind of event. Most are quiet; colour is kept for WhatsApp (green), visits and payments (done well) and compliance (red). */
-const KINDS: Record<string, { icon: ReactNode; tone: string }> = {
+export const KINDS: Record<string, { icon: ReactNode; tone: string }> = {
   call: { icon: <Phone size={15} />, tone: 'bg-surface-2 text-body' },
   phone_call: { icon: <PhoneCall size={15} />, tone: 'bg-surface-2 text-body' },
   recording: { icon: <Mic size={15} />, tone: 'bg-surface-2 text-body' },
@@ -46,7 +46,7 @@ const KINDS: Record<string, { icon: ReactNode; tone: string }> = {
 };
 
 /** Groups for the filter chips. "Changes" takes every other type: stage, assignment, documents, payments and so on. */
-const GROUPS: { value: string; label: string; types: string[] }[] = [
+export const GROUPS: { value: string; label: string; types: string[] }[] = [
   { value: 'call', label: 'Calls', types: ['call', 'phone_call', 'recording', 'ai_call'] },
   { value: 'whatsapp', label: 'Messages', types: ['whatsapp', 'bot', 'automation'] },
   { value: 'note', label: 'Notes', types: ['note', 'manager_note'] },
@@ -54,7 +54,7 @@ const GROUPS: { value: string; label: string; types: string[] }[] = [
   { value: 'task', label: 'Follow-ups', types: ['task'] },
   { value: 'change', label: 'Changes', types: [] },
 ];
-const groupOf = (type: string) => GROUPS.find((g) => g.types.includes(type))?.value ?? 'change';
+export const groupOf = (type: string) => GROUPS.find((g) => g.types.includes(type))?.value ?? 'change';
 /** Events that count as talking to the customer, for the "no contact" marker. */
 const CONTACT = new Set(['call', 'phone_call', 'whatsapp', 'visit']);
 const GAP_DAYS = 7;
@@ -129,11 +129,11 @@ export function nextOpenStep(tasks: any[], visits: any[]) {
   if (!open && !visit) return null;
   if (visit && (!open || toDate(visit.scheduled_at).getTime() < toDate(open.due_at).getTime())) {
     return {
-      kind: 'visit' as const, taskId: null, at: visit.scheduled_at as string, when: timeUntil(visit.scheduled_at), notes: '',
+      kind: 'visit' as const, taskId: null, at: visit.scheduled_at as string, when: timeUntil(visit.scheduled_at), notes: '', owner: '',
       text: `Site visit${visit.project_name ? ` at ${visit.project_name}` : ''}${visit.status === 'Confirmed' ? ' (confirmed)' : ''}`,
     };
   }
-  return { kind: 'task' as const, taskId: open.id as number, at: open.due_at as string, when: dueLabel(open.due_at), notes: (open.notes ?? '') as string, text: open.type as string };
+  return { kind: 'task' as const, taskId: open.id as number, at: open.due_at as string, when: dueLabel(open.due_at), notes: (open.notes ?? '') as string, owner: (open.owner_name ?? '') as string, text: open.type as string };
 }
 
 /**

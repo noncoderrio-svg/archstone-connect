@@ -66,15 +66,19 @@ export function LiveDot({ live }: { live?: LivePerson[] }) {
 }
 
 /** The banner on a lead page while someone else has it open or is on a call with it. */
-export function LiveBanner({ live }: { live?: LivePerson[] }) {
+export function LiveBanner({ live, together }: { live?: LivePerson[]; /** Several people are meant to work it: those who only look share one line. */ together?: boolean }) {
   if (!live?.length) return null;
+  const looking = together ? live.filter((p) => p.mode !== 'calling').map((p) => p.name) : [];
+  const rows = looking.length > 1
+    ? [...live.filter((p) => p.mode === 'calling').map((p) => ({ name: p.name, calling: true, many: false })), { name: `${looking.slice(0, -1).join(', ')} and ${looking[looking.length - 1]}`, calling: false, many: true }]
+    : live.map((p) => ({ name: p.name, calling: p.mode === 'calling', many: false }));
   return (
     <div className="mb-3 space-y-1.5" role="status">
-      {live.map((p) => (
+      {rows.map((p) => (
         <p key={p.name} className={cx('flex items-center gap-2 rounded-2xl px-3.5 py-2.5 text-sm font-medium',
-          p.mode === 'calling' ? 'bg-danger-soft text-danger-ink' : 'bg-warn-soft text-warn-ink')}>
-          <LiveMark calling={p.mode === 'calling'} />
-          <span>{p.mode === 'calling' ? `${p.name} is on a call with this lead now` : `${p.name} has this lead open`}</span>
+          p.calling ? 'bg-danger-soft text-danger-ink' : 'bg-warn-soft text-warn-ink')}>
+          <LiveMark calling={p.calling} />
+          <span>{p.calling ? `${p.name} is on a call with this lead now` : `${p.name} ${p.many ? 'have' : 'has'} this lead open`}</span>
         </p>
       ))}
     </div>

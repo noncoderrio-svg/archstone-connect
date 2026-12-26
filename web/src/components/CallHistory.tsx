@@ -10,7 +10,7 @@ import { CallAiPanel, CallPlayer, callLength, callStatusLabel, qualificationLabe
 import { CountTabs, SearchBox } from './Filters.tsx';
 import { Badge, Button, Card, CardHeader, Empty, ErrorNote, IconButton, Input, Menu, Modal, Select, Skeleton, Textarea, cx, useAction, useToast } from './ui.tsx';
 
-interface CallItem {
+export interface CallItem {
   key: string;
   phone_call_id: number | null;
   call_id: number | null;
@@ -29,14 +29,14 @@ interface CallItem {
   match_method: string;
   simulated: boolean;
   recording_status: 'none' | 'pending' | 'uploaded' | 'deleted' | 'office_line' | string;
-  recording: { id: number; play_url: string; duration_seconds: number | null; size: number; mime: string; simulated: boolean; flagged: boolean; flag_reason: string } | null;
+  recording: { id: number; play_url: string; duration_seconds: number | null; size: number; mime: string; simulated: boolean; flagged: boolean; flag_reason: string; can_play?: boolean } | null;
   ai: { status: string; summary: string; qualification: string; interest_level: string; objections: string[]; has_transcript: boolean; open_suggestions: number; simulated: boolean; error: string } | null;
   note: string;
   tags: string[];
   editable: boolean;
 }
-interface Can { listen: boolean; download: boolean; manage: boolean; edit: boolean }
-interface LeadCalls {
+export interface Can { listen: boolean; download: boolean; manage: boolean; edit: boolean }
+export interface LeadCalls {
   rows: CallItem[];
   total: number;
   page: number;
@@ -46,6 +46,9 @@ interface LeadCalls {
   other_numbers: { id: number; phone: string; label: string; source: string }[];
   can: Can;
 }
+
+/** The server says it for each recording. A server that does not say it yet gives one answer for all of them. */
+export const mayPlay = (c: CallItem, can: Can) => c.recording?.can_play ?? can.listen;
 
 const PAGE_SIZE = 100;
 const SOURCES: Record<string, string> = { phone: 'Company phone', office_line: 'Office line', crm: 'CRM Call button (the phone has not reported this call)' };
@@ -75,18 +78,18 @@ function dayLabel(s: string) {
 }
 const megabytes = (bytes: number) => (bytes >= 1048576 ? `${(bytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(bytes / 1024))} KB`);
 
-function CallIcon({ c, size = 15 }: { c: CallItem; size?: number }) {
+export function CallIcon({ c, size = 15 }: { c: CallItem; size?: number }) {
   if (c.status === 'missed') return <PhoneMissed size={size} />;
   if (c.status === 'rejected') return <PhoneOff size={size} />;
   if (c.direction === 'incoming') return <PhoneIncoming size={size} />;
   if (c.direction === 'outgoing') return <PhoneOutgoing size={size} />;
   return <Phone size={size} />;
 }
-const iconTone = (c: CallItem) => (c.status === 'missed' || c.status === 'rejected'
+export const iconTone = (c: CallItem) => (c.status === 'missed' || c.status === 'rejected'
   ? 'bg-danger-soft text-danger-ink'
   : c.status === 'answered' ? 'bg-ok-soft text-ok-ink' : 'bg-surface-2 text-muted');
 
-function RecordingBadge({ c }: { c: CallItem }) {
+export function RecordingBadge({ c }: { c: CallItem }) {
   if (c.recording_status === 'uploaded' || c.recording_status === 'office_line') return <Badge tone="green"><Mic size={12} />Recorded</Badge>;
   if (c.recording_status === 'pending') return <Badge tone="amber"><UploadCloud size={12} />Waiting for upload</Badge>;
   if (c.recording_status === 'deleted') return <Badge><MicOff size={12} />Recording deleted</Badge>;
@@ -94,7 +97,7 @@ function RecordingBadge({ c }: { c: CallItem }) {
   return <Badge><MicOff size={12} />No recording</Badge>;
 }
 
-function AiBadge({ ai }: { ai: CallItem['ai'] }) {
+export function AiBadge({ ai }: { ai: CallItem['ai'] }) {
   if (!ai) return null;
   if (AI_WORKING.includes(ai.status)) return <Badge tone="brand"><Sparkles size={12} />{ai.status === 'transcribing' ? 'Transcribing' : ai.status === 'analysing' ? 'AI analysing' : 'In AI queue'}</Badge>;
   if (ai.status === 'failed') return <Badge tone="red"><Sparkles size={12} />AI failed</Badge>;
@@ -176,7 +179,7 @@ function FlagBox({ c, can, onChanged }: { c: CallItem; can: Can; onChanged: () =
 }
 
 /** Everything about one call: the facts, the player, the AI panel, notes and tags. */
-function CallDetail({ c, leadId, can, onChanged }: { c: CallItem; leadId: number; can: Can; onChanged: () => void }) {
+export function CallDetail({ c, leadId, can, onChanged }: { c: CallItem; leadId: number; can: Can; onChanged: () => void }) {
   const { can: allowed } = useAuth();
   const del = useCallDelete(onChanged);
   const [seek, setSeek] = useState<number | null>(null);
@@ -185,6 +188,7 @@ function CallDetail({ c, leadId, can, onChanged }: { c: CallItem; leadId: number
   const seekTo = (seconds: number) => setSeek(seconds + (taps.current++ % 100) * 0.0001);
   const [recording, upload] = RECORDING[c.recording_status] ?? RECORDING.none;
   const rec = c.recording;
+  const play = mayPlay(c, can);
   const length = callLength(c.duration_seconds);
   return (
     <div className="space-y-4">
@@ -212,7 +216,7 @@ function CallDetail({ c, leadId, can, onChanged }: { c: CallItem; leadId: number
 
       <div>
         <h3 className="mb-1.5 text-[15px] font-semibold">Recording</h3>
-        {rec ? (can.listen
+        {rec ? (play
           ? <CallPlayer src={rec.play_url} canDownload={can.download} durationSeconds={rec.duration_seconds ?? c.duration_seconds} seekTo={seek} />
           : <p className="text-sm text-muted">This call has a recording. Ask an admin for permission to listen to recordings.</p>)
           : c.recording_status === 'office_line' && c.call_id ? <audio controls preload="none" src={`/api/calls/${c.call_id}/recording`} className="h-10 w-full" />
@@ -225,7 +229,7 @@ function CallDetail({ c, leadId, can, onChanged }: { c: CallItem; leadId: number
       </div>
 
       <div className="border-t border-line pt-4">
-        {rec ? <CallAiPanel recordingId={rec.id} leadId={leadId} canListen={can.listen} onChanged={onChanged} onSeek={can.listen ? seekTo : undefined} />
+        {rec ? <CallAiPanel recordingId={rec.id} leadId={leadId} canListen={play} onChanged={onChanged} onSeek={play ? seekTo : undefined} />
           : (
             <>
               <h3 className="flex items-center gap-1.5 text-[15px] font-semibold"><Sparkles size={16} className="text-brand-ink" />AI call analysis</h3>

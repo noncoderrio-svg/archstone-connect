@@ -1243,6 +1243,97 @@ CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_grants_refresh ON mcp_grants(refresh_h
 addColumn('mcp_grants', 'prev_refresh_hash', 'TEXT');
 db.exec('CREATE UNIQUE INDEX IF NOT EXISTS idx_mcp_grants_prev_refresh ON mcp_grants(prev_refresh_hash);');
 
+// ---------- Shared leads: one row per lead and person, each with their own work (docs/SHARED-LEADS-SPEC.md). Additive only. ----------
+// Written only by services/sharedLeads.ts. A lead with no row here is a normal lead with one owner.
+db.exec(`
+CREATE TABLE IF NOT EXISTS lead_members (
+  id INTEGER PRIMARY KEY,
+  lead_id INTEGER NOT NULL REFERENCES leads(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  project_id INTEGER REFERENCES projects(id),
+  status TEXT NOT NULL DEFAULT 'active',          -- active | closed | removed
+  closed_reason TEXT NOT NULL DEFAULT '',         -- do_not_contact | wrong_number | booked | stopped | handed_over | admin | deleted
+  closed_at TEXT,
+  closed_by INTEGER,
+  added_via TEXT NOT NULL DEFAULT 'admin',        -- owner | admin | rule | handoff | handover | merge
+  added_by INTEGER,
+  added_at TEXT NOT NULL DEFAULT (datetime('now')),
+  stage TEXT NOT NULL DEFAULT 'Not Contacted',
+  lost_reason TEXT NOT NULL DEFAULT '',
+  do_not_contact INTEGER NOT NULL DEFAULT 0,      -- this person's own mark
+  labels TEXT NOT NULL DEFAULT '[]',
+  notes TEXT NOT NULL DEFAULT '',
+  last_disposition TEXT NOT NULL DEFAULT '',
+  first_response_at TEXT,
+  last_activity_at TEXT NOT NULL DEFAULT (datetime('now')),
+  updated_at TEXT NOT NULL DEFAULT (datetime('now')),
+  email TEXT NOT NULL DEFAULT '',
+  configuration TEXT NOT NULL DEFAULT '',
+  budget_lakhs REAL,
+  preferred_location TEXT NOT NULL DEFAULT '',
+  timeline TEXT NOT NULL DEFAULT '',
+  profile TEXT NOT NULL DEFAULT '{}',
+  kyc_pan_enc TEXT NOT NULL DEFAULT '',
+  kyc_aadhaar_last4 TEXT NOT NULL DEFAULT '',
+  kyc_aadhaar_hash TEXT NOT NULL DEFAULT '',
+  score INTEGER NOT NULL DEFAULT 0,
+  temperature TEXT NOT NULL DEFAULT 'Cold',
+  score_reason TEXT NOT NULL DEFAULT '',
+  score_factors TEXT,
+  temperature_set_by INTEGER,
+  temperature_set_at TEXT,
+  temperature_note TEXT NOT NULL DEFAULT '',
+  hot_at TEXT,
+  sla_warned INTEGER NOT NULL DEFAULT 0,
+  sla_alerted INTEGER NOT NULL DEFAULT 0,
+  sla_escalated INTEGER NOT NULL DEFAULT 0,
+  inactive_alerted INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (lead_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_lead_members_user ON lead_members(user_id, status, lead_id);
+
+-- Whose work a row is, when its own person column does not say so (a manager acting on someone's part, a system
+-- row, an automatic message). Written for shared leads only.
+CREATE TABLE IF NOT EXISTS lead_work_owner (
+  -- activity | activity_seen | visit | visit_from | approval | booking | document | score_event | suggestion | message | chat | chat_end |
+  -- lead_phone | unit | handed_to | part_from | presales | consent
+  kind TEXT NOT NULL,
+  ref_id INTEGER NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  lead_id INTEGER NOT NULL,
+  PRIMARY KEY (kind, ref_id, user_id)
+) WITHOUT ROWID;
+CREATE INDEX IF NOT EXISTS idx_lead_work_owner_lead ON lead_work_owner(lead_id);
+
+-- A caller typed in that the customer of a shared lead said yes to WhatsApp: what the lead said before. The other people on it keep
+-- reading this until the customer or the office says something new. Who typed it is in lead_work_owner, kind 'consent'.
+CREATE TABLE IF NOT EXISTS lead_consent_before (
+  lead_id INTEGER PRIMARY KEY REFERENCES leads(id),
+  wa_opt_in INTEGER NOT NULL,
+  wa_opt_in_source TEXT NOT NULL,
+  wa_opt_in_at TEXT,
+  wa_opted_out_at TEXT
+);
+
+-- The channel partner that someone other than an admin set on their side of a shared lead. The other people on it do not read it until
+-- an admin sets the partner. See services/partnerClaims.ts.
+CREATE TABLE IF NOT EXISTS lead_partner_claims (
+  lead_id INTEGER NOT NULL REFERENCES leads(id),
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  partner_id INTEGER NOT NULL REFERENCES partners(id),
+  PRIMARY KEY (lead_id, user_id)
+);
+
+-- The project of each person on a "send to several people" routing rule, and who is the main person.
+CREATE TABLE IF NOT EXISTS lead_route_people (
+  route_id INTEGER NOT NULL REFERENCES lead_routes(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  project_id INTEGER REFERENCES projects(id),
+  is_main INTEGER NOT NULL DEFAULT 0,
+  PRIMARY KEY (route_id, user_id)
+) WITHOUT ROWID;
+`);
+
 type Row = Record<string, any>;
 type Params = SQLInputValue[];
 

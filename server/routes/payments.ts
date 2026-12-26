@@ -4,9 +4,10 @@ import { z } from 'zod';
 import { PAYMENT_OUTCOMES } from '../../shared/domain.ts';
 import { HttpError, requirePermission, type SessionUser } from '../auth.ts';
 import { all, get, nowIso, run } from '../db.ts';
-import { audit, broadcast, leadScope, maskPhone, phoneMasked } from '../services/core.ts';
+import { audit, broadcast, maskPhone, phoneMasked } from '../services/core.ts';
 import { logActivity } from '../services/leads.ts';
-import { visibleBooking } from './postsales.ts';
+import { ints, leadView, personSql, workSql } from '../services/sharedLeads.ts';
+import { forBooker, visiblePayment } from './postsales.ts';
 
 export const payments = Router();
 
@@ -25,10 +26,10 @@ const istDate = (offsetDays = 0) => get<{ d: string }>(`SELECT date('now', '+330
 /** The projects whose bookings this person may follow up. */
 function projectsFor(user: SessionUser) {
   if (user.role === 'admin') return all<{ id: number; name: string }>('SELECT id, name FROM projects ORDER BY name');
-  const scope = leadScope(user);
+  const scope = leadView(user);
   return all<{ id: number; name: string }>(
-    `SELECT DISTINCT p.id, p.name FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id
-     WHERE ${scope.sql} AND b.status = 'active'
+    `SELECT DISTINCT p.id, p.name FROM bookings b JOIN ${scope.from} l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id
+     WHERE ${scope.sql} AND b.status = 'active' AND ${workSql(user, 'bookings', 'b')}
      UNION SELECT p.id, p.name FROM projects p JOIN user_projects up ON up.project_id = p.id WHERE up.user_id = ?
      ORDER BY 2`,
     ...scope.params, user.id,
@@ -45,13 +46,13 @@ payments.get('/payments/dashboard', requirePermission('payment.followup'), (req,
   const monthStart = `${today.slice(0, 8)}01`;
   // paid_at is a stored UTC time; take its India date before comparing with the India month start.
   const paidIstDate = (paidAt: string) => new Date(Date.parse(`${paidAt.replace(' ', 'T')}Z`) + 330 * 60000).toISOString().slice(0, 10);
-  const scope = leadScope(req.user);
+  const scope = leadView(req.user);
   const masked = phoneMasked(req.user);
 
   const bookings = projectId ? all<any>(
     `SELECT b.id, b.lead_id, b.amount_lakhs, b.created_at, b.handover_status, l.name AS lead_name, l.phone, u.tower, u.number AS unit_number
-     FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id
-     WHERE ${scope.sql} AND b.status = 'active' AND u.project_id = ? ORDER BY l.name`,
+     FROM bookings b JOIN ${scope.from} l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id
+     WHERE ${scope.sql} AND ${workSql(req.user, 'bookings', 'b')} AND b.status = 'active' AND u.project_id = ? ORDER BY l.name`,
     ...scope.params, projectId,
   ) : [];
   const ids = bookings.map((b) => b.id);
@@ -109,20 +110,13 @@ payments.get('/payments/dashboard', requirePermission('payment.followup'), (req,
   });
 });
 
-function visiblePayment(user: SessionUser, id: number) {
-  const p = get<any>('SELECT * FROM payments WHERE id = ?', id);
-  if (!p) throw new HttpError(404, 'Payment not found.');
-  const booking = visibleBooking(user, p.booking_id);
-  return { payment: p, booking };
-}
-
 payments.get('/payments/:id/followups', requirePermission('payment.followup'), (req, res) => {
-  const { payment } = visiblePayment(req.user, Number(req.params.id));
+  const { payment, booking } = visiblePayment(req.user, Number(req.params.id));
   res.json({
-    followups: all(
-      `SELECT f.*, u.name AS user_name FROM payment_followups f LEFT JOIN users u ON u.id = f.user_id WHERE f.payment_id = ? ORDER BY f.id DESC`,
+    followups: all<any>(
+      `SELECT f.*, ${personSql(req.user, 'u', String(ints([booking.lead_id])))} AS user_name FROM payment_followups f LEFT JOIN users u ON u.id = f.user_id WHERE f.payment_id = ? ORDER BY f.id DESC`,
       payment.id,
-    ),
+    ).map((f) => (f.user_name === 'Office' ? { ...f, user_id: null } : f)),
   });
 });
 
@@ -141,7 +135,7 @@ payments.post('/payments/:id/followups', requirePermission('payment.followup'), 
     'INSERT INTO payment_followups(payment_id, user_id, outcome, notes, promised_on, created_at) VALUES(?, ?, ?, ?, ?, ?)',
     payment.id, req.user.id, b.outcome, b.notes, promised, nowIso(),
   );
-  logActivity(booking.lead_id, 'payment', `Payment follow-up: ${payment.label}`, [b.outcome, promised ? `promised ${promised}` : '', b.notes].filter(Boolean).join(' · '), req.user.id);
+  logActivity(booking.lead_id, 'payment', `Payment follow-up: ${payment.label}`, [b.outcome, promised ? `promised ${promised}` : '', b.notes].filter(Boolean).join(' · '), req.user.id, forBooker(booking));
   audit(req, 'payment.followup', 'payment', payment.id, b.outcome);
   broadcast('bookings');
   res.status(201).json({ id: r.id });

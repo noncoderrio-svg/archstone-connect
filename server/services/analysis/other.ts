@@ -1,8 +1,9 @@
 // Duplicates at a glance and flats on hand against demand.
 import { z } from 'zod';
 import type { SessionUser } from '../../auth.ts';
-import { all, minutesFromNow } from '../../db.ts';
+import { all, get, minutesFromNow } from '../../db.ts';
 import { DUPLICATE_REASONS, TEAM_WINDOW_DAYS, combineGroups, leadFlags, scopeDuplicateGroups } from '../leadFlags.ts';
+import { seesPerson, workSql } from '../sharedLeads.ts';
 import { featureOn } from '../workplace.ts';
 import type { ReadTool } from '../aiExec/toolBase.ts';
 import {
@@ -25,17 +26,26 @@ const duplicatesOverview: ReadTool = {
     const combined = combineGroups(groups);
     const inGroups = new Set(combined.flatMap((g) => g.ids));
     const scope = scopeOf(user);
-    const recent = all<{ id: number; name: string; owner: string | null }>(
-      `SELECT l.id, l.name, u.name AS owner FROM leads l LEFT JOIN users u ON u.id = l.owner_id
+    const recent = all<{ id: number; name: string; owner: string | null; shared: number }>(
+      `SELECT l.id, l.name, u.name AS owner, l.shared FROM ${scope.from} l LEFT JOIN users u ON u.id = l.owner_id
        WHERE ${scope.sql} AND l.merged_into IS NULL AND l.last_activity_at >= ? ORDER BY l.last_activity_at DESC LIMIT ?`,
       ...scope.params, minutesFromNow(-TEAM_WINDOW_DAYS * 1440), RECENT_LEADS,
     );
     const flags = leadFlags(recent.map((l) => l.id), user, { skipDuplicates: true });
+    // On a shared lead only what this person may see counts, whatever the tags say.
+    if (user.role !== 'admin') for (const l of recent) {
+      const f = l.shared ? flags.get(l.id) : undefined;
+      if (!f) continue;
+      f.callers = f.callers.filter((c) => seesPerson(user, c.id));
+      f.enquiries = 1 + get<{ n: number }>(
+        `SELECT COUNT(*) n FROM activities a WHERE a.lead_id = ? AND a.type = 'enquiry' AND a.title LIKE 'Enquired again%' AND ${workSql(user, 'activities', 'a')}`, l.id,
+      )!.n;
+    }
     const several = recent.map((l) => ({ l, callers: (flags.get(l.id)?.callers ?? []).filter((c) => c.called_at) }))
       .filter((x) => x.callers.length >= 2)
       .sort((a, b) => b.callers.length - a.callers.length);
     const leadNames = new Map(all<{ id: number; name: string }>(
-      'SELECT id, name FROM leads WHERE id IN (SELECT value FROM json_each(?))', JSON.stringify([...inGroups].slice(0, 2000)),
+      `SELECT l.id, l.name FROM ${scope.from} l WHERE ${scope.sql} AND l.id IN (SELECT value FROM json_each(?))`, ...scope.params, JSON.stringify([...inGroups].slice(0, 2000)),
     ).map((r) => [r.id, r.name]));
     return {
       totals: {
@@ -82,12 +92,12 @@ const inventoryVsDemand: ReadTool = {
     const leads = leadFacts(scope, p, { project_id: a.project_id });
     const byProject = new Map(groupBy(leads, (l) => l.project_id ?? 0, String).map((g) => [g.key, g.leads]));
     const visits = featureOn('visits') ? new Map(all<{ project_id: number; n: number }>(
-      `SELECT v.project_id, COUNT(*) n FROM site_visits v JOIN leads l ON l.id = v.lead_id WHERE ${scope.sql}
+      `SELECT v.project_id, COUNT(*) n FROM site_visits v JOIN ${scope.from} l ON l.id = v.lead_id WHERE ${scope.sql} AND ${scope.sees('site_visits', 'v')}
        AND v.status IN ('Checked In','Completed') AND v.scheduled_at >= ? AND v.scheduled_at < ? GROUP BY v.project_id`, ...scope.params, p.from, p.to,
     ).map((r) => [r.project_id, r.n])) : null;
     const bookings = featureOn('bookings') ? new Map(all<{ project_id: number; n: number; lakhs: number }>(
-      `SELECT un.project_id, COUNT(*) n, COALESCE(SUM(b.amount_lakhs), 0) lakhs FROM bookings b JOIN units un ON un.id = b.unit_id JOIN leads l ON l.id = b.lead_id
-       WHERE ${scope.sql} AND b.status = 'active' AND b.created_at >= ? AND b.created_at < ? GROUP BY un.project_id`, ...scope.params, p.from, p.to,
+      `SELECT un.project_id, COUNT(*) n, COALESCE(SUM(b.amount_lakhs), 0) lakhs FROM bookings b JOIN units un ON un.id = b.unit_id JOIN ${scope.from} l ON l.id = b.lead_id
+       WHERE ${scope.sql} AND ${scope.sees('bookings', 'b')} AND b.status = 'active' AND b.created_at >= ? AND b.created_at < ? GROUP BY un.project_id`, ...scope.params, p.from, p.to,
     ).map((r) => [r.project_id, r])) : null;
     const rows = projects.map((pr) => {
       const mine = units.filter((u) => u.project_id === pr.id);

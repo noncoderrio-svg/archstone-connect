@@ -9,15 +9,16 @@ import { CALL_TASK_TYPES, LOST_REASONS } from '../../../shared/domain.ts';
 import { HttpError, userById, type SessionUser } from '../../auth.ts';
 import { all, get, getSetting, minutesFromNow, nowIso, run, tx } from '../../db.ts';
 import { applyListBatch, planListBatch, type ListBatchPlan } from '../callLists.ts';
-import { audit, notify, notifyUrgent, workableLead, type Actor } from '../core.ts';
+import { audit, notify, notifyUrgent, type Actor } from '../core.ts';
 import { managerChain, teamOf } from '../hierarchy.ts';
 import {
   allowedAssignees, assignLeads, autoDistribute, changeLeadStage, checkLeadStage, checkLeadTemperature, createFollowUp,
-  planAssign, planAutoDistribute, setLeadTemperature,
+  planAssign, planAutoDistribute, setLeadTemperature, takesFollowUp,
 } from '../leadWrites.ts';
 import { PROTECTED_STAGES, protectionOf } from '../protection.ts';
 import { REPORT_DEFAULTS, sendReportTo } from '../scheduler.ts';
 import { temperatureFor } from '../scoring.ts';
+import { isShared, partFor, workLead, workSql } from '../sharedLeads.ts';
 import { planStaffMessage, resolveStaffRecipients, sendStaffMessage, type StaffMessagePlan } from '../staffMessages.ts';
 import type { ToolCall, ToolResult } from './providers.ts';
 import { hideDetails, storedArgs, toIst } from './scrub.ts';
@@ -80,6 +81,13 @@ function istToUtc(value: string) {
   return new Date(ms).toISOString().slice(0, 19).replace('T', ' ');
 }
 
+/** An admin sees everyone on a shared lead at once, so a change that belongs to one person is made on the lead page. */
+function refuseUnlessOnePerson(user: SessionUser, leadId: number) {
+  const lead = workLead(user, leadId);
+  if (user.role === 'admin' && isShared(lead.id)) throw new HttpError(400, 'This lead is shared. Open it and choose whose part to change.');
+  return lead;
+}
+
 const BECOMES_PROTECTED = 'The lead becomes protected: it keeps its owner while this lasts.';
 
 // ---------- The change tools ----------
@@ -97,7 +105,9 @@ export const WRITE_TOOLS: WriteTool[] = [
     }),
     targets: (a) => ({ leads: [a.lead_id], people: [] }),
     prepare(user, a) {
-      const lead = workableLead(user, a.lead_id);
+      const lead = refuseUnlessOnePerson(user, a.lead_id);
+      const part = partFor(user, lead);
+      if (part && !takesFollowUp(part)) throw new HttpError(422, 'This contact is marked do not contact.');
       const notes = String(a.notes ?? '').trim();
       refuseHidden(notes, 'note');
       const due = istToUtc(a.due_at);
@@ -105,9 +115,9 @@ export const WRITE_TOOLS: WriteTool[] = [
       if (dueMs <= Date.now()) throw new HttpError(400, 'Choose a follow-up time in the future.');
       if (dueMs > Date.now() + 365 * 86400000) throw new HttpError(400, 'Choose a follow-up time within a year.');
       const dup = get<{ due_at: string }>(
-        `SELECT due_at FROM tasks WHERE lead_id = ? AND type = ? AND completed_at IS NULL
-           AND datetime(due_at) BETWEEN datetime(?, '-30 minutes') AND datetime(?, '+30 minutes') ORDER BY id LIMIT 1`,
-        lead.id, a.type, due, due,
+        `SELECT t.due_at FROM tasks t WHERE t.lead_id = ? AND t.type = ? AND t.completed_at IS NULL
+           AND datetime(t.due_at) BETWEEN datetime(?, '-30 minutes') AND datetime(?, '+30 minutes') AND ${workSql(user, 'tasks', 't')}${part ? ' AND t.owner_id = ?' : ''} ORDER BY t.id LIMIT 1`,
+        lead.id, a.type, due, due, ...(part ? [part.user_id] : []),
       );
       const name = leadLabel(lead);
       return {
@@ -144,6 +154,7 @@ export const WRITE_TOOLS: WriteTool[] = [
       const note = String(a.note ?? '').trim();
       refuseHidden(note, 'note');
       const auto = a.temperature === 'automatic';
+      refuseUnlessOnePerson(user, a.lead_id);
       const c = checkLeadTemperature(aiActor(user), a.lead_id, { temperature: auto ? null : a.temperature, note });
       const lead = c.lead;
       const name = leadLabel(lead);
@@ -173,6 +184,7 @@ export const WRITE_TOOLS: WriteTool[] = [
     args: z.object({ lead_id: id, stage: z.string().min(2).max(60), lost_reason: z.enum(LOST_REASONS).optional() }),
     targets: (a) => ({ leads: [a.lead_id], people: [] }),
     prepare(user, a) {
+      refuseUnlessOnePerson(user, a.lead_id);
       const c = checkLeadStage(aiActor(user), a.lead_id, { stage: a.stage, ...(a.lost_reason ? { lost_reason: a.lost_reason } : {}) });
       if (c.changed && c.to === 'Site Visit Scheduled') throw new HttpError(400, 'Book the visit on the lead page so a time and host are set.');
       const lead = c.lead;
@@ -207,6 +219,8 @@ export const WRITE_TOOLS: WriteTool[] = [
     prepare(user, a, ctx) {
       const plan = planAssign(aiActor(user), { leadIds: sortedIds(a.lead_ids), ownerId: a.to_user_id });
       const target = clean(plan.target.name);
+      const several = user.role === 'admin' ? plan.leads.find((l) => l.shared) : undefined;
+      if (several) throw new HttpError(400, `${leadLabel(several)} is shared. Open the lead to change its people.`);
       const moving = plan.leads.filter((l) => l.owner_id !== plan.target.id);
       const owners = userNames(sortedIds(moving.map((l) => l.owner_id).filter((x): x is number => Boolean(x))));
       const why = new Map(plan.guarded.map((g) => [g.lead.id as number, g.why]));
