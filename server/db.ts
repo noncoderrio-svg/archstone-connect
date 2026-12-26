@@ -1295,7 +1295,7 @@ CREATE INDEX IF NOT EXISTS idx_lead_members_user ON lead_members(user_id, status
 -- Whose work a row is, when its own person column does not say so (a manager acting on someone's part, a system
 -- row, an automatic message). Written for shared leads only.
 CREATE TABLE IF NOT EXISTS lead_work_owner (
-  -- activity | activity_seen | visit | visit_from | approval | booking | document | score_event | suggestion | message | chat | chat_end |
+  -- activity | activity_seen | activity_kept | visit | visit_from | approval | booking | document | score_event | suggestion | message | chat | chat_end |
   -- lead_phone | unit | handed_to | part_from | presales | consent
   kind TEXT NOT NULL,
   ref_id INTEGER NOT NULL,

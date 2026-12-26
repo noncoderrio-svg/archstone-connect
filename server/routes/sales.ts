@@ -9,7 +9,7 @@ import { addVisitToCalendar, isConnected, removeVisitFromCalendar } from '../ser
 import { managerChain } from '../services/hierarchy.ts';
 import { changeStage, logActivity, rescore } from '../services/leads.ts';
 import {
-  anyShared, bookPart, canSeeWork, isShared, leadView, memberOf, partFor, partLead, personOf, personSql, shownApproval, tagWork, takesWork, untagWork, viewLead, visitHostSql, visitWordsSql,
+  anyShared, bookPart, canSeeWork, holderFor, isShared, leadView, memberOf, partFor, partLead, personOf, personSql, shownApproval, tagWork, takesWork, tellAdmins, untagWork, viewLead, visitHostSql, visitWordsSql,
   workLead, workOwnerOf, workSql,
   type Member,
 } from '../services/sharedLeads.ts';
@@ -621,20 +621,29 @@ sales.post('/visits', async (req, res) => {
   // For someone who handed the lead over this is their own answer (see leadOf), not the one a closed part gives to jobs.
   if (lead.do_not_contact) throw new HttpError(422, 'This contact is marked do not contact.');
   const otp = String(randomInt(100000, 1000000));
+  // Booked on a lead that was handed over: the visit is for who has it now, as on any other lead. It reads as a visit handed over
+  // with the lead: the person it was booked for keeps seeing it, and the credit for booking it.
+  const holder = part ? holderFor(lead.id, part.user_id) : undefined;
+  const host: number | null = holder?.user_id ?? lead.owner_id;
   const visitId = tx(() => {
     const r = run(
       `INSERT INTO site_visits(lead_id, project_id, host_id, scheduled_at, otp, pickup, created_by) VALUES(?, ?, ?, ?, ?, ?, ?)`,
-      lead.id, b.project_id, lead.owner_id, b.scheduled_at, otp, b.pickup ? 1 : 0, req.user.id,
+      lead.id, b.project_id, host, b.scheduled_at, otp, b.pickup ? 1 : 0, req.user.id,
     );
-    if (part) tagWork('visit', r.id, part.user_id, lead.id);
+    if (part) tagWork('visit', r.id, holder?.user_id ?? part.user_id, lead.id);
+    if (part && holder) tagWork('visit_from', r.id, part.user_id, lead.id);
     logActivity(lead.id, 'visit', 'Site visit scheduled', formatIst(b.scheduled_at), req.user.id, forPart(part));
-    run('INSERT INTO tasks(lead_id, owner_id, type, due_at) VALUES(?, ?, ?, ?)', lead.id, lead.owner_id ?? req.user.id, 'Site Visit', b.scheduled_at);
+    run('INSERT INTO tasks(lead_id, owner_id, type, due_at) VALUES(?, ?, ?, ?)', lead.id, host ?? req.user.id, 'Site Visit', b.scheduled_at);
     moveForVisit(lead, 'Site Visit Scheduled', req.user.id, part?.user_id ?? null);
+    // Handed to someone who had a part of their own all along: nobody who works the lead expects this customer, and only the admins can say who does.
+    if (part && !holder && part.closed_reason === 'handed_over') {
+      tellAdmins(lead.id, 'Site visit needs a person', `${lead.name}: ${req.user.name} booked a site visit on a part that was handed over. Choose who takes it.`);
+    }
     return r.id;
   });
   const fresh = part ? leadOf(lead, part) : get<any>('SELECT * FROM leads WHERE id = ?', lead.id)!;
   const confirmed = await sendAutomation('visit_confirm', fresh, { visit_time: formatIst(b.scheduled_at), otp }).catch(() => false);
-  const calendarUser = [lead.owner_id, req.user.id].find((u) => u && isConnected(u));
+  const calendarUser = [host, req.user.id].find((u) => u && isConnected(u));
   let calendar = false;
   if (calendarUser) {
     const project = get<any>('SELECT name, location FROM projects WHERE id = ?', b.project_id);
@@ -649,7 +658,9 @@ sales.post('/visits', async (req, res) => {
 
 const visitFor = (user: SessionUser, visitId: number) => {
   const v = get<any>('SELECT * FROM site_visits WHERE id = ?', visitId);
-  if (!v || !canSeeWork(user, 'site_visits', visitId)) throw new HttpError(404, 'Visit not found.');
+  if (!v) throw new HttpError(404, 'Visit not found.');
+  // Someone who cannot open the lead reads what any other lead answers. A colleague's visit on a lead they can open is not there for them.
+  if (!canSeeWork(user, 'site_visits', visitId)) { viewLead(user, v.lead_id); throw new HttpError(404, 'Visit not found.'); }
   workLead(user, v.lead_id);
   // On a shared lead: whose visit it is. Their part, their stage, their follow-ups.
   const personId: number | null = isShared(v.lead_id)
@@ -661,8 +672,8 @@ const visitFor = (user: SessionUser, visitId: number) => {
   // Someone who handed the visit over with the lead can still act on it. They read their own line too, as when the visit is still theirs.
   const mine = personId != null && personId !== user.id && Boolean(get(`SELECT 1 AS x FROM lead_work_owner WHERE kind = 'visit_from' AND ref_id = ? AND user_id = ?`, visitId, user.id));
   const log = (type: string, title: string, body: string) => {
-    logActivity(v.lead_id, type, title, body, user.id, forPerson);
-    if (mine) logActivity(v.lead_id, type, title, body, user.id);
+    const line = logActivity(v.lead_id, type, title, body, user.id, forPerson);
+    if (mine) tagWork('activity_seen', line, user.id, v.lead_id);
   };
   return { v, personId, forPerson, lead, score, log };
 };

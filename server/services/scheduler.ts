@@ -12,7 +12,7 @@ import { assignLead, logActivity, nextTelecaller } from './leads.ts';
 import { emailLive, sendMail } from './mail.ts';
 import { buildReport, reportPdf, reportWorkbook, summaryLine } from './reports.ts';
 import { dataDir } from './secrets.ts';
-import { BOOKING_PERSON_SQL, anyShared, heldUntil, isShared, liveTaskSql, partLead, personOf, sharedRules, sharedSql, touchPart, updatePart, type PartFields } from './sharedLeads.ts';
+import { BOOKING_PERSON_SQL, anyShared, callClocks, isShared, liveTaskSql, partLead, personOf, sharedRules, sharedSql, touchPart, updatePart, type PartFields } from './sharedLeads.ts';
 import { formatIst, processQueue, queueCampaign, sendAutomation, sendToStaff } from './whatsapp.ts';
 import { runIdleWorkflows } from './workflows.ts';
 import { marketingTick } from './marketing/pipeline.ts';
@@ -112,15 +112,12 @@ const msOf = (at: string) => Date.parse(`${at.replace(' ', 'T').slice(0, 19)}Z`)
  * When the first-call clock of a person's part began: when they were given it, or when the queue stopped holding the customer back
  * from them, whichever is later. Null while it is held: nobody is told to hurry while they are made to wait.
  */
-function clockStart(leadId: number, userId: number, addedAt: string): number | null {
-  if (heldUntil(leadId, userId)) return null;
-  const { gap_minutes: gap, daily_limit: limit } = sharedRules();
+function clockStart(clocks: ReturnType<typeof callClocks>, leadId: number, userId: number, addedAt: string): number | null {
+  if (clocks.heldUntil(leadId, userId)) return null;
+  const { gap_minutes: gap, daily_limit: limit } = clocks.rules;
   const starts = [msOf(addedAt)];
-  const calls = all<{ user_id: number; at: string; listed: number }>(
-    `SELECT user_id, created_at AS at, NOT EXISTS (SELECT 1 FROM phone_calls p WHERE p.call_id = c.id) AS listed FROM calls c WHERE c.lead_id = ?
-     UNION ALL SELECT user_id, datetime(started_at), 1 FROM phone_calls WHERE lead_id = ? AND deleted_at IS NULL AND (type = 'outgoing' OR answered = 1)
-     UNION ALL SELECT actor_id, created_at, 0 FROM activities WHERE lead_id = ? AND type = 'call' AND hidden_at IS NULL AND actor_id IS NOT NULL`, leadId, leadId, leadId,
-  );
+  // Every call on the lead, read for all waiting parts in one go: a pass must not ask the database about each part.
+  const calls = clocks.calls(leadId);
   const others = calls.filter((c) => c.user_id !== userId).map((c) => msOf(c.at));
   if (gap && others.length) starts.push(Math.max(...others) + gap * 60_000);
   // The daily limit was reached yesterday: the wait ended at midnight, India time.
@@ -139,8 +136,9 @@ function checkPartSla(minutes: number, inHours: boolean) {
      WHERE m.status = 'active' AND m.first_response_at IS NULL AND m.stage = 'Not Contacted' AND l.deleted_at IS NULL AND (m.sla_alerted = 0 OR m.sla_escalated = 0)`,
   );
   let late = 0;
+  const clocks = callClocks(waiting.map((m) => m.lead_id));
   for (const m of waiting) {
-    const start = clockStart(m.lead_id, m.user_id, m.added_at);
+    const start = clockStart(clocks, m.lead_id, m.user_id, m.added_at);
     if (start == null) continue;
     const waited = (Date.now() - start) / 60_000;
     const mark = (fields: PartFields) => updatePart(m.lead_id, m.user_id, { ...fields, updated_at: m.updated_at });
@@ -248,8 +246,9 @@ export function checkInactiveLeads() {
        WHERE m.status = 'active' AND l.deleted_at IS NULL AND m.stage NOT IN ('Booked','Lost','Unqualified','Future Prospect') AND m.inactive_alerted = 0
          AND m.last_activity_at <= ?`, minutesFromNow(-alertDays * 1440),
     );
+    const clocks = callClocks(quiet.map((m) => m.lead_id));
     for (const m of quiet) {
-      if (heldUntil(m.lead_id, m.user_id)) continue;
+      if (clocks.heldUntil(m.lead_id, m.user_id)) continue;
       updatePart(m.lead_id, m.user_id, { inactive_alerted: 1, updated_at: m.updated_at });
       notify(m.user_id, 'Lead has gone quiet', `${m.name}: no activity for ${alertDays} days`, `/leads/${m.lead_id}`);
     }
@@ -364,15 +363,16 @@ export async function sendFollowUpDrips() {
   const quietSince = minutesFromNow(-waitDays * 1440);
   // The summary on a shared lead mixes everyone's stage and activity, so there the main person's part is what counts.
   const leads = all<any>(
-    `SELECT l.* FROM leads l WHERE l.deleted_at IS NULL AND l.drip_count < 2 AND CASE WHEN ${sharedSql('l.id')}
+    `SELECT l.*, ${sharedSql('l.id')} AS is_shared FROM leads l WHERE l.deleted_at IS NULL AND l.drip_count < 2 AND CASE WHEN ${sharedSql('l.id')}
        THEN EXISTS (SELECT 1 FROM lead_members m WHERE m.lead_id = l.id AND m.user_id = l.owner_id AND m.status = 'active' AND m.stage IN ('Contacted','Did Not Respond') AND m.last_activity_at <= ?)
        ELSE l.stage IN ('Contacted','Did Not Respond') AND l.last_activity_at <= ? END`, quietSince, quietSince,
   );
-  for (const lead of leads) {
-    // A shared lead's chat is the main person's, so the message is in their name and about their project.
-    if (await sendAutomation('follow_up', lead.owner_id ? partLead(lead.id, lead.owner_id) ?? lead : lead)) {
+  for (const { is_shared: shared, ...lead } of leads) {
+    // A shared lead's chat is the main person's, so the message is in their name and about their project. A lead with one owner is
+    // used as it was read: it is not read again.
+    if (await sendAutomation('follow_up', shared && lead.owner_id ? partLead(lead.id, lead.owner_id) ?? lead : lead)) {
       run('UPDATE leads SET drip_count = drip_count + 1 WHERE id = ?', lead.id);
-      if (isShared(lead.id)) touchPart(lead.id, lead.owner_id); // The wait before the next one starts again, as on any other lead.
+      if (shared) touchPart(lead.id, lead.owner_id); // The wait before the next one starts again, as on any other lead.
     }
   }
 }

@@ -3,7 +3,7 @@ import { all, get, getSetting, nowIso, run, tx } from '../db.ts';
 import { alertUser } from './alerts.ts';
 import { broadcast, normalizePhone, notify } from './core.ts';
 import { matchRoute, nextFromRoute, sharePlan } from './routing.ts';
-import { isShared, memberOf, membersOf, restoreOwnSide, scorePart, settleConsent, shareNewLead, tagWork, tellAdmins, touchPart, typedConsent, untagWork, updatePart } from './sharedLeads.ts';
+import { chainOf, holderFor, isShared, memberOf, membersOf, restoreOwnSide, scorePart, settleConsent, shareNewLead, tagWork, tellAdmins, touchPart, typedConsent, untagWork, updatePart, type Member } from './sharedLeads.ts';
 import { assignmentExclusions, featureOn } from './workplace.ts';
 import { runWorkflows } from './workflows.ts';
 import { rescore } from './scoring.ts';
@@ -42,17 +42,21 @@ export function logActivity(leadId: number, type: string, title: string, body = 
     return id;
   }
   untagWork('activity', id); // An id can be used again after its row was deleted.
+  let whose: number | null = null;
   if (opts.for === 'everyone') touchPart(leadId, 'everyone');
   else if (opts.for != null) {
     if (opts.for !== actorId) tagWork('activity', id, opts.for, leadId);
-    touchPart(leadId, opts.for);
+    touchPart(leadId, whose = opts.for);
   } else {
     const own = memberOf(leadId, actorId);
-    if (own && own.status !== 'removed') touchPart(leadId, own.user_id);
+    if (own && own.status !== 'removed') touchPart(leadId, whose = own.user_id);
     else if (actorId != null && get<{ role: string }>('SELECT role FROM users WHERE id = ?', actorId)?.role === 'admin') {
       run('UPDATE leads SET last_activity_at = ?, updated_at = ? WHERE id = ?', nowIso(), nowIso(), leadId);
     }
   }
+  // A line on a part that was handed over is on the lead of who has it now, as on any other lead.
+  const holder = whose != null ? holderFor(leadId, whose) : undefined;
+  if (holder) tagWork('activity_seen', id, holder.user_id, leadId);
   return id;
 }
 
@@ -225,10 +229,14 @@ function changePartStage(lead: any, stage: string, actorId: number | null, lostR
   if (!part || part.status === 'removed') throw new HttpError(400, 'Choose whose part to change.');
   if (stage === part.stage || (part.stage === 'Booked' && !opts.byHand)) return;
   if (stage === 'Lost' && !lostReason) throw new HttpError(400, 'Please choose a lost reason.');
+  // A lead that was handed over has one stage, for its pre-sales and for who has it now, and both read the line: see chainOf.
+  const chain = chainOf(lead.id, part.user_id);
+  const others = [chain.giver, chain.holder].filter((m): m is Member => m != null && m.user_id !== part.user_id);
   tx(() => {
-    updatePart(lead.id, part.user_id, { stage, lost_reason: stage === 'Lost' ? lostReason : '' });
-    logActivity(lead.id, 'stage', viaTitle(`Stage: ${part.stage} → ${stage}`, opts.via), lostReason, actorId, { for: part.user_id });
-    scorePart(lead.id, part.user_id);
+    for (const m of [part, ...others]) updatePart(lead.id, m.user_id, { stage, lost_reason: stage === 'Lost' ? lostReason : '' });
+    const line = logActivity(lead.id, 'stage', viaTitle(`Stage: ${part.stage} → ${stage}`, opts.via), lostReason, actorId, { for: part.user_id });
+    for (const m of others) tagWork('activity_seen', line, m.user_id, lead.id);
+    for (const m of [part, ...others]) scorePart(lead.id, m.user_id);
   });
   broadcast('leads');
   // The rules run on this person's own part.

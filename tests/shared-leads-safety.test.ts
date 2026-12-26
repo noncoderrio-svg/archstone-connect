@@ -73,7 +73,7 @@ test('handing over again is refused in the words of any other lead, so the limit
   await k.switchOn({ gap_minutes: 0, daily_limit: 0 });
 });
 
-test('after a hand-off the telecaller has the lead as pre-sales, until the customer books or everyone is stopped', async () => {
+test('after a hand-off the telecaller has the lead as pre-sales, until the customer books with a colleague or everyone is stopped', async () => {
   const id = await k.shared(['ann', 'bob']);
   await ok('POST', `/leads/${id}/tasks`, 'ann', { type: 'Call back', due_at: at(1), notes: 'both of us' });
   await ok('POST', `/leads/${id}/handoff`, 'ann', { sales_id: k.ids.cm, notes: 'please take over' });
@@ -82,22 +82,32 @@ test('after a hand-off the telecaller has the lead as pre-sales, until the custo
   assert.deepEqual([k.part(id, 'ann').status, sl.membersOf(id, 'active').length], ['closed', 2]);
   await ok('POST', `/leads/${id}/note`, 'ann', { body: 'one more thing' });
   await ok('POST', `/leads/${id}/tasks`, 'ann', { type: 'WhatsApp', due_at: at(2) });
-  assert.equal((await see('cm', id)).tasks.length, 1, 'only the copy handed over');
+  // The lead is one lead for the two of them, as with one owner: he reads her follow-up on it, and the one she sets now is his.
+  assert.deepEqual([(await see('cm', id)).tasks.length, (await see('ann', id)).tasks.length], [2, 2]);
+  assert.deepEqual(k.db.all('SELECT type, owner_id FROM tasks WHERE lead_id = ? ORDER BY id', id).map((t: any) => [t.type, t.owner_id]), [['Call back', k.ids.ann], ['WhatsApp', k.ids.cm]]);
   // Her own mark works, stays hers, and can be taken off without making her a caller again.
   const admin = listen('admin', id);
   await ok('PATCH', `/leads/${id}`, 'ann', { do_not_contact: true });
   assert.deepEqual([admin().includes('Do not contact marked'), (await see('ann', id)).lead.do_not_contact, (await see('cm', id)).lead.do_not_contact], [true, 1, 0]);
   await ok('PATCH', `/leads/${id}`, 'ann', { do_not_contact: false });
   assert.deepEqual([(await see('ann', id)).lead.do_not_contact, k.part(id, 'ann').closed_reason], [0, 'handed_over']);
-  // Only the receiver's copy is due for reminders: the customer is not chased twice.
+  // Nothing was copied, so each follow-up is due once: hers for her, as on any other lead, and the later one for who has the lead.
   k.db.run('UPDATE tasks SET due_at = ? WHERE lead_id = ?', at(0.0007), id);
   const [hers, his] = [listen('ann', id), listen('cm', id)];
   (await import('../server/services/scheduler.ts')).sendFollowUpReminders();
-  assert.deepEqual([hers().length, his().length], [0, 1]);
+  assert.deepEqual([hers().length, his().length], [1, 1]);
+  // The person she handed it to books: the same deal going on, which stops nothing for the pre-sales on any other lead.
   await book('cm', id, k.p2);
-  assert.equal((await see('ann', id)).lead.do_not_contact, 1);
-  await refused('POST', `/leads/${id}/tasks`, 'ann', { type: 'Call back', due_at: at(1) }, 422, 'This contact is marked do not contact.');
-  await refused('PATCH', `/leads/${id}`, 'ann', { do_not_contact: false }, 403, 'This lead is closed. Ask an admin.');
+  assert.equal((await see('ann', id)).lead.do_not_contact, 0);
+  await ok('POST', `/leads/${id}/tasks`, 'ann', { type: 'Call back', due_at: at(1) });
+  // A colleague books: the lead closes for her, in words that name nobody.
+  const other = await k.shared(['ann', 'bob']);
+  await ok('POST', `/leads/${other}/handoff`, 'ann', { sales_id: k.ids.cm, notes: 'please take over' });
+  assert.equal((await see('ann', other)).lead.do_not_contact, 0);
+  await book('bob', other, k.p2);
+  assert.equal((await see('ann', other)).lead.do_not_contact, 1);
+  await refused('POST', `/leads/${other}/tasks`, 'ann', { type: 'Call back', due_at: at(1) }, 422, 'This contact is marked do not contact.');
+  await refused('PATCH', `/leads/${other}`, 'ann', { do_not_contact: false }, 403, 'This lead is closed. Ask an admin.');
 });
 
 test('a hand-off to someone whose own part is closed is told to the admins', async () => {
@@ -130,7 +140,8 @@ test('a visit handed over with the lead: both see it, each reads their own name,
   assert.deepEqual(hers[1].map((v: any) => [v.status, v.rating, v.feedback, v.next_step]), [['Completed', null, '', '']]);
   const { visitPersonSql } = await import('../server/services/targets.ts');
   assert.equal(k.db.get(`SELECT ${visitPersonSql()} AS who FROM site_visits v WHERE v.id = ?`, visit).who, k.ids.ann);
-  assert.deepEqual([k.part(id, 'cm').stage, k.part(id, 'ann').stage], ['Working Deal', 'Site Visit Scheduled']);
+  // One stage for the lead that was handed over, as its pre-sales reads on any other lead.
+  assert.deepEqual([k.part(id, 'cm').stage, k.part(id, 'ann').stage, (await see('ann', id)).lead.stage], ['Working Deal', 'Working Deal', 'Working Deal']);
 });
 
 // ---------------------------------------------------------------- Merge

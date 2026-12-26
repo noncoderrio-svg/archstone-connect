@@ -24,7 +24,7 @@ import { dismissDuplicates, duplicatesPage } from '../services/duplicates.ts';
 import { leavePresence, livePeople, touchPresence, type LivePerson } from '../services/leadPresence.ts';
 import {
   NOT_A_COPY_SQL, addPeople, anyShared, assertSharingOn, canSeeWork, canShare, changePerson, closePart, deleteOwnSide, eraseSharedLead, giveOpenWork, isShared,
-  leadView, listedTaskSql, mayOpenPeople, memberOf, membersOf, mergeSharedLeads, movePart, partFor, partLead, peopleOn, peopleOptions, peoplePage, personSql,
+  holderFor, leadView, listedTaskSql, mayOpenPeople, memberOf, membersOf, mergeSharedLeads, movePart, onlyPartSeen, partFor, partLead, peopleOn, peopleOptions, peoplePage, personSql,
   removeOwnMark, removePerson, restoreOwnSide, scorePart, shareLeads, sharedRules, shownApproval, stopEveryone, syncSharedLead, takesWork, tellAdmins, updatePart, viewLead, visitWordsSql,
   workLead, workPeople, workRows, workSql,
   type Member, type PartFields,
@@ -72,11 +72,7 @@ function tagFilter(flag: unknown, user: SessionUser): Flag {
   if (flag === 'repeat') {
     return { where: [...base.where, `(l.shared = 0 OR EXISTS (SELECT 1 FROM activities a WHERE a.lead_id = l.id AND a.type = 'enquiry' AND a.title LIKE 'Enquired again%' AND ${workSql(user, 'activities', 'a')}))`], params: base.params };
   }
-  if (flag === 'callers') {
-    const ids = people.users.join(',');
-    return { where: [...base.where, `(l.shared = 0 OR (SELECT COUNT(DISTINCT x.who) FROM (SELECT c.lead_id, c.user_id AS who FROM calls c UNION ALL SELECT p.lead_id, p.user_id FROM phone_calls p
-      UNION ALL SELECT a.lead_id, a.actor_id FROM activities a WHERE a.type IN ('call','note')) x WHERE x.lead_id = l.id AND x.who IN (${ids})) >= 2)`], params: base.params };
-  }
+  // 'callers' counts, on a shared lead, only the people whose call or comment the viewer reads: see peopleSql in leadFlags.ts.
   return base;
 }
 
@@ -92,7 +88,6 @@ function flagsFor(ids: number[], user: SessionUser) {
   for (const leadId of hiddenOn(ids, user)) {
     const f = flags.get(leadId);
     if (!f) continue;
-    f.callers = f.callers.filter((p) => sees(user, p.id));
     f.enquiries = 1 + get<{ n: number }>(
       `SELECT COUNT(*) n FROM activities a WHERE a.lead_id = ? AND a.type = 'enquiry' AND a.title LIKE 'Enquired again%' AND ${workSql(user, 'activities', 'a')}`, leadId,
     )!.n;
@@ -527,13 +522,15 @@ crm.post('/leads/:id/call', (req, res) => {
     duration_seconds: z.number().int().min(0).max(7200).optional(),
   }).parse(req.body);
   tx(() => {
-    logActivity(lead.id, 'call', `Call: ${body.disposition}`, body.notes ?? '', req.user.id);
-    // On a shared lead the result goes to the caller's own part. Someone who has none (an admin, a manager) changes nobody's.
+    // On a shared lead the result goes to the caller's own part. Someone who has none and reads one person's part (their manager, a
+    // site head) called for that person, as on any other lead. An admin, or a manager with several people on it, changes nobody's.
     const own = shared ? memberOf(lead.id, req.user.id) : undefined;
-    const part = own && own.status !== 'removed' ? own : undefined;
+    const mine = own && own.status !== 'removed' ? own : undefined;
+    const part = mine ?? (shared ? onlyPartSeen(req.user, lead) ?? undefined : undefined);
+    logActivity(lead.id, 'call', `Call: ${body.disposition}`, body.notes ?? '', req.user.id, part && !mine ? { for: part.user_id } : {});
     if (!shared) run('UPDATE leads SET last_disposition = ? WHERE id = ?', body.disposition, lead.id);
     else if (part) updatePart(lead.id, part.user_id, { last_disposition: body.disposition });
-    markResponded(lead.id, req.user.id);
+    markResponded(lead.id, part ? part.user_id : req.user.id);
     // Saving the result releases the agent to the next lead.
     run(
       `UPDATE calls SET pending = 0,
@@ -543,7 +540,7 @@ crm.post('/leads/:id/call', (req, res) => {
       body.duration_seconds ?? null, lead.id, req.user.id,
     );
     if (shared) {
-      if (part && takesWork(part)) moveOwnPart(lead, part, body.disposition);
+      if (part && takesWork(part)) moveOwnPart(lead, part, body.disposition, req.user.id);
       if (part) scorePart(lead.id, part.user_id);
       return;
     }
@@ -561,22 +558,23 @@ crm.post('/leads/:id/call', (req, res) => {
 });
 
 /** What a call result does to the caller's own part of a shared lead: the same steps as on any lead, for them alone. */
-function moveOwnPart(lead: any, part: Member, disposition: string) {
+function moveOwnPart(lead: any, part: Member, disposition: string, byUserId: number) {
   const mine = { for: part.user_id };
   if (disposition === 'Qualified' || (disposition === 'Interested' && lead.call_list_id != null)) {
-    if (['Not Contacted', 'Contacted'].includes(part.stage)) changeStage(lead, 'Qualified', part.user_id, '', mine);
+    if (['Not Contacted', 'Contacted'].includes(part.stage)) changeStage(lead, 'Qualified', byUserId, '', mine);
   } else if (part.stage === 'Not Contacted') {
-    changeStage(lead, disposition === 'Wrong Number' ? 'Unqualified' : 'Contacted', part.user_id, '', mine);
+    changeStage(lead, disposition === 'Wrong Number' ? 'Unqualified' : 'Contacted', byUserId, '', mine);
   }
-  if (disposition === 'Wrong Number') closePart(lead.id, part.user_id, 'wrong_number', part.user_id);
+  if (disposition === 'Wrong Number') closePart(lead.id, part.user_id, 'wrong_number', byUserId);
 }
 
 crm.post('/leads/:id/note', (req, res) => {
   const lead = workLead(req.user, id(req.params.id));
   const { body } = z.object({ body: z.string().trim().min(1).max(2000) }).parse(req.body);
-  // A note is the writer's own, unless they name the person it is for.
+  // A note is the writer's own, unless they name the person it is for. Someone with no part who reads one person's part (their
+  // manager, a site head) wrote it on that person's lead, as on any other lead.
   const person = personIn(req.body);
-  const part = person != null ? partFor(req.user, lead, person) : null;
+  const part = person != null ? partFor(req.user, lead, person) : onlyPartSeen(req.user, lead);
   logActivity(lead.id, 'note', 'Note added', body, req.user.id, forPart(part));
   broadcast('leads');
   res.json({ ok: true });
@@ -593,8 +591,13 @@ crm.post('/leads/:id/handoff', (req, res) => {
   if (part) {
     // Only this person's part moves. The answer is the same whether or not the receiver was on the lead already.
     tx(() => {
-      if (['Not Contacted', 'Contacted'].includes(part.stage)) changeStage(lead, 'Qualified', req.user.id, '', { for: part.user_id });
-      movePart({ user: req.user, ip: req.ip }, lead.id, part.user_id, target.id, 'handoff', body.notes);
+      // A manager hands off a lead their own person handed over before: it is whoever has it now who passes it on, as on any other lead.
+      const holder = holderFor(lead.id, part.user_id);
+      movePart({ user: req.user, ip: req.ip }, lead.id, holder?.user_id ?? part.user_id, target.id, 'handoff', body.notes);
+      // Then the stage, so the two lines come in the order they have on any other lead. It is the stage of the lead that moved: for
+      // whoever still reads it (changeStage sets both ends of a hand-off chain), else for the receiver.
+      const stays = memberOf(lead.id, part.user_id)?.status !== 'removed';
+      if (['Not Contacted', 'Contacted'].includes(part.stage)) changeStage(lead, 'Qualified', req.user.id, '', { for: stays ? part.user_id : target.id });
     });
     return res.json({ ok: true });
   }

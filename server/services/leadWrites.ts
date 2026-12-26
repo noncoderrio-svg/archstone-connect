@@ -11,7 +11,7 @@ import { teamOf } from './hierarchy.ts';
 import { assignLead, changeStage, logActivity, nextTelecaller, viaTitle } from './leads.ts';
 import { protectionOf } from './protection.ts';
 import { KEPT_FROM_EARLIER, setTemperature, temperatureFor, type Temperature } from './scoring.ts';
-import { addPeople, changePerson, isShared, leadView, memberOf, movePart, partFor, partLead, passOnAgain, seesPerson, sharedRules, syncSharedLead, takesWork, viewLead, workLead, type Member } from './sharedLeads.ts';
+import { addPeople, changePerson, holderFor, isShared, leadView, memberOf, movePart, partFor, partLead, passOnAgain, seesPerson, sharedRules, syncSharedLead, tagWork, takesWork, viewLead, workLead, workOwnerOf, type Member } from './sharedLeads.ts';
 
 export type { Actor } from './core.ts';
 
@@ -65,8 +65,10 @@ function planAssignChecks(actor: Actor, input: AssignInput) {
   // Leads someone is actively working keep their owner, unless a manager gives a reason.
   const leads = input.leadIds.map((leadId) => viewLead(user, leadId));
   const guarded = leads
-    // An admin only adds a person to a shared lead: nobody loses it, so there is nothing to protect.
-    .filter((l) => l.owner_id && l.owner_id !== input.ownerId && !(l.shared && user.role === 'admin'))
+    // An admin only adds a person to a shared lead: nobody loses it, so there is nothing to protect. Unless the lead goes back to who
+    // handed it over: then whoever has it loses it, and their part is protected as any other lead is.
+    .map((l) => (l.shared && user.role === 'admin' ? heldPart(l, input.ownerId) : l))
+    .filter((l) => l && l.owner_id && l.owner_id !== input.ownerId)
     .map((l) => ({ lead: l, why: protectionOf(l) }))
     .filter((g): g is { lead: any; why: string } => Boolean(g.why));
   if (guarded.length && !isManager(user.role) && user.role !== 'admin') {
@@ -116,7 +118,10 @@ export function assignLeads(actor: Actor, input: AssignInput, opts: { quiet?: bo
   if (opts.quiet) tellOnce(new Map([[input.ownerId, given.size]]), actor);
   for (const g of guarded) {
     audit(auditBy(actor), 'lead.protection_override', 'lead', g.lead.id, aiDetail(actor, `${g.why}; from user ${g.lead.owner_id} to ${input.ownerId}; reason: ${reason}`));
-    logActivity(g.lead.id, 'assign', viaTitle('Protected lead moved by a manager', actor.via), `${g.why}. Reason: ${reason}`, actor.user.id);
+    // On a shared lead the line is about the part that moved: whoever had it and whoever has it now both read it, as on any other lead.
+    const moved = isShared(g.lead.id) && g.lead.part_id != null ? g.lead.owner_id as number : null;
+    const line = logActivity(g.lead.id, 'assign', viaTitle('Protected lead moved by a manager', actor.via), `${g.why}. Reason: ${reason}`, actor.user.id, moved != null ? { for: moved } : {});
+    if (moved != null && given.has(g.lead.id)) tagWork('activity_seen', line, input.ownerId, g.lead.id);
   }
   audit(auditBy(actor), 'lead.reassign', 'lead', input.leadIds.join(','), aiDetail(actor, `to user ${input.ownerId}`));
   return { ok: true as const, overridden: guarded.length, changed };
@@ -136,16 +141,50 @@ function assignShared(actor: Actor, lead: any, ownerId: number, quiet = false): 
     // Assigning adds a person here, which is sharing.
     if (!onLead && !sharedRules().enabled) throw new HttpError(409, `${lead.name} is shared and sharing is switched off, so nobody can be added. Open the lead to choose its main person.`);
     if (!onLead) addPeople(actor, lead.id, [{ user_id: ownerId }], { quiet });
-    if (lead.owner_id !== ownerId) changePerson(actor, lead.id, ownerId, { main: true });
-    return !onLead;
+    // Handed over, or taken from them, and now given back: their part opens again with what the holder has, as on any other lead.
+    const holder = there ? handedTo(lead.id, there) : null;
+    const back = holder != null && movePart(actor, lead.id, holder, ownerId, 'admin', 'Reassigned', { quiet });
+    // Given back with the holder's do-not-contact mark, their part is not being worked: the main person stays who it is.
+    if (rawOwner(lead.id) !== ownerId && memberOf(lead.id, ownerId)?.status === 'active') changePerson(actor, lead.id, ownerId, { main: true });
+    return !onLead || back;
   }
-  // They handed it over themselves before: on any other lead they can still give it to someone else.
+  // They handed it over themselves before: on any other lead they can still give it to someone else, or take it back, also after
+  // marking it do not contact. The mark is on their own part and stays there.
   const own = memberOf(lead.id, actor.user.id);
-  if (own?.closed_reason === 'handed_over' && takesWork(own)) return passOnAgain(actor, lead.id, own.user_id, ownerId, { quiet });
+  if (own?.closed_reason === 'handed_over' && takesWork({ ...own, do_not_contact: 0 })) return passOnAgain(actor, lead.id, own.user_id, ownerId, { quiet });
+  // Given back to whoever handed it over, or had it taken from them: their part opens again.
+  const holder = there ? handedTo(lead.id, there) : null;
+  const seen = seenPart(actor.user, lead);
+  if (holder != null && seen?.user_id === holder) return movePart(actor, lead.id, holder, ownerId, 'admin', 'Reassigned', { quiet });
+  // One of their people handed it to someone they cannot see (outside their team). On any other lead a manager can still take that
+  // lead, give it back or give it to someone else: the holder's part moves, exactly as when that person passes it on themself.
+  if (seen && seen.user_id !== actor.user.id && seen.closed_reason === 'handed_over' && takesWork({ ...seen, do_not_contact: 0 })) {
+    return passOnAgain(actor, lead.id, seen.user_id, ownerId, { quiet });
+  }
   if (onLead && seesPerson(actor.user, ownerId)) return false;
   const part = partFor(actor.user, lead)!;
   if (part.user_id === ownerId) return false;
   return movePart(actor, lead.id, part.user_id, ownerId, 'admin', 'Reassigned', { quiet });
+}
+
+/** For an admin: the lead as whoever has it holds it, when assigning it to this person gives it back to them. Null when nobody loses it. */
+function heldPart(lead: any, ownerId: number): any | null {
+  const there = memberOf(lead.id, ownerId);
+  const holder = there ? memberOf(lead.id, handedTo(lead.id, there)) : undefined;
+  return holder ? { ...lead, owner_id: holder.user_id, part_id: holder.id, stage: holder.stage, temperature: holder.temperature } : null;
+}
+/** The part this person would move, or null when they would have to choose one. */
+function seenPart(user: SessionUser, lead: any): Member | null {
+  try { return partFor(user, lead); } catch (e) { if (e instanceof HttpError) return null; throw e; }
+}
+const rawOwner = (leadId: number) => get<{ owner_id: number | null }>('SELECT owner_id FROM leads WHERE id = ?', leadId)?.owner_id ?? null;
+/** Who works the lead that this person handed over, when it can go back to them: the holder's part is open, or closed by the holder's own mark, and the lead is not stopped. */
+function handedTo(leadId: number, part: Member): number | null {
+  if (part.status !== 'closed' || part.closed_reason !== 'handed_over') return null;
+  const holder = memberOf(leadId, workOwnerOf('handed_to', part.id));
+  // A holder who marked the customer do not contact can give the lead back too: the mark goes with it.
+  const marked = holder?.status === 'closed' && (holder.closed_reason === 'do_not_contact' || holder.closed_reason === 'wrong_number');
+  return holder && (holder.status === 'active' || marked) ? holder.user_id : null;
 }
 
 // ---------- Auto-distribute ----------
@@ -297,7 +336,8 @@ export function createFollowUp(actor: Actor, leadId: number, input: unknown) {
   if (Number.isNaN(Date.parse(`${body.due_at.replace(' ', 'T').slice(0, 19)}Z`))) throw new HttpError(400, 'That follow-up date and time is not valid.');
   const part = partFor(actor.user, lead, personIn(input));
   if (part && !takesFollowUp(part)) throw new HttpError(422, 'This contact is marked do not contact.');
-  const owner = part ? part.user_id : lead.owner_id ?? actor.user.id;
+  // On a lead that was handed over a new follow-up is for who has it now, as on any other lead. The person it was set for reads it there.
+  const owner = part ? holderFor(lead.id, part.user_id)?.user_id ?? part.user_id : lead.owner_id ?? actor.user.id;
   const { id: taskId } = run('INSERT INTO tasks(lead_id, owner_id, type, due_at, notes) VALUES(?, ?, ?, ?, ?)', lead.id, owner, body.type, body.due_at, body.notes ?? '');
   logActivity(lead.id, 'task', viaTitle(`Follow-up set: ${body.type}`, actor.via), body.notes ?? '', actor.user.id, forPart(part));
   broadcast('leads');

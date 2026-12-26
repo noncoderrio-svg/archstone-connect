@@ -7,11 +7,11 @@
  * whatever names people goes to `tellAdmins` or to a timeline row with no owner row, which only admins can read.
  */
 import {
-  BOOKING_PERSON_SQL, CLOSED_NOTE, PART_COLUMNS, heldUntil, ints, isShared, listedTaskSql, memberOf, membersOf, personOf, personSql, safetyOf, sharedRules, workOn, workPeople, workSql,
+  BOOKING_PERSON_SQL, CLOSED_NOTE, PART_COLUMNS, holderFor, heldUntil, ints, isShared, listedTaskSql, memberOf, membersOf, personOf, personSql, safetyOf, sharedRules, workOn, workPeople, workSql,
   type ClosedReason, type Member,
 } from './sharedView.ts';
 import { SHARED_LEAD_ROLES, SHARED_STAGE_ORDER } from '../../shared/domain.ts';
-import { HttpError, type SessionUser } from '../auth.ts';
+import { HttpError, userById, type SessionUser } from '../auth.ts';
 import { all, get, nowIso, run, tx } from '../db.ts';
 import { alertUser } from './alerts.ts';
 import { audit, broadcast, notify, type Actor } from './core.ts';
@@ -32,9 +32,10 @@ const parseList = (text: string): string[] => { try { const v = JSON.parse(text)
 // ---------- Whose work a row is ----------
 /**
  * Kinds where several people may have a row: another number of the customer, a visit that was handed over (each person it came from),
- * a timeline line shown to who took the lead over, and who typed in a WhatsApp yes.
+ * a timeline line shown to who took the lead over ('activity_seen'), a line someone could read before its writer got a part of their own
+ * and still reads under that name ('activity_kept'), and who typed in a WhatsApp yes.
  */
-const SEVERAL = ['lead_phone', 'visit_from', 'activity_seen', 'consent', 'chat_end'];
+const SEVERAL = ['lead_phone', 'visit_from', 'activity_seen', 'activity_kept', 'consent', 'chat_end'];
 /**
  * Says whose work a row is when its own person column does not. One person for each row, except the kinds above.
  * About a part (its id): 'handed_to' says who the lead was handed to, 'part_from' who it came from, 'presales' who reads as its pre-sales.
@@ -46,8 +47,8 @@ export function tagWork(kind: string, refId: number, userId: number, leadId: num
 /** Forgets who a row belonged to. Call it when the row itself is deleted: SQLite can give the same id to a new row. */
 export function untagWork(kind: string, refId: number, userId?: number) {
   run(`DELETE FROM lead_work_owner WHERE kind = ? AND ref_id = ?${userId == null ? '' : ' AND user_id = ?'}`, kind, refId, ...(userId == null ? [] : [userId]));
-  const beside = userId == null ? { visit: 'visit_from', activity: 'activity_seen', message: 'chat' }[kind] : undefined;
-  if (beside) run('DELETE FROM lead_work_owner WHERE kind = ? AND ref_id = ?', beside, refId);
+  const beside = userId == null ? { visit: ['visit_from'], activity: ['activity_seen', 'activity_kept'], message: ['chat'] }[kind] : undefined;
+  for (const other of beside ?? []) run('DELETE FROM lead_work_owner WHERE kind = ? AND ref_id = ?', other, refId);
 }
 /** Forgets what was said about a part itself, before its id can be used again. */
 const untagPart = (partId: number) => { for (const kind of ['handed_to', 'part_from', 'presales']) untagWork(kind, partId); };
@@ -115,6 +116,18 @@ export function partFor(actor: SessionUser, lead: any, personId?: number | null,
   if (picked && (toRead || (working.length || seen.length) === 1)) return picked;
   if (picked) throw new HttpError(400, 'Choose whose part to change.');
   throw new HttpError(404, 'Lead not found.');
+}
+
+/**
+ * For a note or a call with no person named, by someone who has no part of their own: the one part they read, or null. On any other
+ * lead what a manager or a site head writes is on the owner's lead: the owner reads it, and a call moves the lead on. With several
+ * people in sight nobody is guessed, and for an admin never: their line stays the office's own.
+ */
+export function onlyPartSeen(actor: SessionUser, lead: any): Member | null {
+  if (actor.role === 'admin' || !isShared(lead.id)) return null;
+  const own = memberOf(lead.id, actor.id);
+  if (own && own.status !== 'removed') return null;
+  try { return partFor(actor, lead, null); } catch (e) { if (e instanceof HttpError) return null; throw e; }
 }
 
 const partVisible = (viewer: SessionUser, m: Member) => {
@@ -193,7 +206,7 @@ const freshStart = (): PartFields => ({
 /**
  * The lines every lead begins with, for a new person: how it came in, and who it was given to. The first is there already for
  * everyone when the customer or an admin made the lead. When a colleague typed it in, this person gets the line without a name
- * or the colleague's words (admins do not see the copy: see NOT_A_COPY_SQL).
+ * or the colleague's words (admins do not see the copy: see NOT_A_COPY_SQL). Returns the "Assigned to" line, or 0.
  */
 function firstRows(leadId: number, userId: number, body: string, byId: number | null) {
   const made = get<{ title: string; created_at: string; hidden: number }>(
@@ -204,7 +217,7 @@ function firstRows(leadId: number, userId: number, body: string, byId: number | 
     const copy = logActivity(leadId, 'created', made.title, '', null, { for: userId });
     run('UPDATE activities SET created_at = ? WHERE id = ?', made.created_at, copy);
   }
-  if (byId != null) logActivity(leadId, 'assign', `Assigned to ${nameOf(userId)}`, body, byId, { for: userId });
+  return byId != null ? logActivity(leadId, 'assign', `Assigned to ${nameOf(userId)}`, body, byId, { for: userId }) : 0;
 }
 /** Leaves out the copies of the "Lead created" line that firstRows makes, for an admin's timeline. Needs activities `a`. */
 export const NOT_A_COPY_SQL = `NOT (a.type = 'created' AND EXISTS (SELECT 1 FROM lead_work_owner wo WHERE wo.kind = 'activity' AND wo.ref_id = a.id))`;
@@ -254,14 +267,21 @@ function insertOwnerPart(lead: any, via: 'owner' | 'merge', stays: boolean, byId
   // anyone else who gets no part: the owner read it yesterday, and it must not vanish because a colleague was added.
   // How the customer came in is everyone's when the customer or an admin made the lead.
   const outsider = (by: string) => `(x.${by} IS NULL OR u.role = 'admin' OR x.${by} NOT IN (${insiders}))`;
-  for (const [kind, table, by, extra] of [['activity', 'activities', 'actor_id', `AND x.type NOT IN ('created','enquiry')`], ['score_event', 'score_events', 'actor_id', ''], ['document', 'documents', 'uploaded_by', '']] as const) {
+  // A request for approval made by anyone else (their manager asking for a discount, or someone who gets a part now) is about the owner's
+  // deal, and stays on their page. Whoever asked still reads their own request: see workSql.
+  for (const [kind, table, by, extra, who] of [['activity', 'activities', 'actor_id', `AND x.type NOT IN ('created','enquiry')`, outsider('actor_id')], ['score_event', 'score_events', 'actor_id', '', outsider('actor_id')],
+    ['document', 'documents', 'uploaded_by', '', outsider('uploaded_by')], ['approval', 'approvals', 'requested_by', '', '1 = 1']] as const) {
     run(`INSERT OR IGNORE INTO lead_work_owner(kind, ref_id, user_id, lead_id) SELECT ?, x.id, ?, x.lead_id FROM ${table} x LEFT JOIN users u ON u.id = x.${by}
-         WHERE x.lead_id = ? AND ${outsider(by)} ${extra} AND NOT EXISTS (SELECT 1 FROM lead_work_owner w WHERE w.kind = ? AND w.ref_id = x.id)`,
+         WHERE x.lead_id = ? AND ${who} ${extra} AND NOT EXISTS (SELECT 1 FROM lead_work_owner w WHERE w.kind = ? AND w.ref_id = x.id)`,
       kind, lead.owner_id, lead.id, kind);
   }
   // "Lead created" or "Enquired again" typed in by such a person: shown to the owner, and still that person's line for the admins.
   run(`INSERT OR IGNORE INTO lead_work_owner(kind, ref_id, user_id, lead_id) SELECT 'activity_seen', x.id, ?, x.lead_id FROM activities x JOIN users u ON u.id = x.actor_id
        WHERE x.lead_id = ? AND x.type IN ('created','enquiry') AND u.role != 'admin' AND x.actor_id NOT IN (${insiders})`, lead.owner_id, lead.id);
+  // What the others who get a part now wrote before it: the owner read that too, and keeps reading it under their names. It stays
+  // those people's own line. Only what they write from now on is out of the owner's sight.
+  run(`INSERT OR IGNORE INTO lead_work_owner(kind, ref_id, user_id, lead_id) SELECT 'activity_kept', x.id, ?, x.lead_id FROM activities x JOIN users u ON u.id = x.actor_id
+       WHERE x.lead_id = ? AND u.role != 'admin' AND x.actor_id != ? AND x.actor_id IN (${insiders})`, lead.owner_id, lead.id, lead.owner_id);
   // The customer's other numbers are facts, not somebody's work, and the owner has them already.
   keepNumbers(lead.id, lead.owner_id);
   if (lead.presales_id && lead.presales_id !== lead.owner_id) tagWork('presales', memberOf(lead.id, lead.owner_id)!.id, lead.presales_id, lead.id);
@@ -329,8 +349,11 @@ function putOnLead(lead: any, person: PersonInput, via: Member['added_via'], byI
       ...freshStart(), added_via: via, added_by: byId,
       ...(person.project_id !== undefined ? { project_id: person.project_id } : {}),
     });
+    // A part of their own from now on, whoever they once got the lead from.
+    untagWork('part_from', before.id);
   } else {
     const project = person.project_id !== undefined ? person.project_id : defaultProject(person.user_id, lead.project_id);
+    keepLines(lead.id, person.user_id);
     insertPart(lead.id, person.user_id, { ...customerFacts(lead), project_id: project, notes, added_via: via, added_by: byId });
   }
   firstRows(lead.id, person.user_id, 'Reassigned', via === 'admin' ? byId : null);
@@ -370,8 +393,10 @@ function endChat(leadId: number, before: number | null, now: number, tagLead = l
   const worked = before != null && before !== now && Boolean(get(
     `SELECT 1 AS x WHERE EXISTS (SELECT 1 FROM activities a WHERE a.lead_id IN (?, ?) AND a.actor_id = ? AND a.type IN ('call','note') AND a.hidden_at IS NULL)
        OR EXISTS (SELECT 1 FROM calls c WHERE c.lead_id IN (?, ?) AND c.user_id = ?)
-       OR EXISTS (SELECT 1 FROM phone_calls p WHERE p.lead_id IN (?, ?) AND p.user_id = ? AND p.deleted_at IS NULL)`,
-    leadId, tagLead, before, leadId, tagLead, before, leadId, tagLead, before,
+       OR EXISTS (SELECT 1 FROM phone_calls p WHERE p.lead_id IN (?, ?) AND p.user_id = ? AND p.deleted_at IS NULL)
+       OR EXISTS (SELECT 1 FROM site_visits v WHERE v.lead_id IN (?, ?) AND ? IN (v.created_by, v.host_id))
+       OR EXISTS (SELECT 1 FROM activities a WHERE a.lead_id IN (?, ?) AND a.actor_id = ? AND a.type IN ('stage','task','visit') AND a.hidden_at IS NULL)`,
+    leadId, tagLead, before, leadId, tagLead, before, leadId, tagLead, before, leadId, tagLead, before, leadId, tagLead, before,
   ));
   const from = worked ? (rows.length ? 0 : -1) : rows.findIndex((m) => (m.whose != null && m.whose !== now) || (m.number_user != null && m.number_user !== now)
     || (m.actor_id != null && m.actor_id !== now && m.role !== 'admin') || (m.direction === 'out' && m.actor_id == null && m.template_id != null) || Boolean(named?.test(m.body)));
@@ -644,6 +669,8 @@ export function restoreOwnSide(actor: { user: { id: number; name: string } }, le
  * nothing is copied and nobody but the admins hears of it: any alert would give a colleague away.
  * Only a part that is being worked can move. Otherwise a customer who booked, or asked not to be called, would get a new caller,
  * and one part could be handed on again and again. The number of people working the lead never goes up here.
+ * Whoever passes the lead on keeps reading it only as its pre-sales, as on any other lead: the telecaller it came from, or whoever
+ * handed it off when it had no pre-sales yet. Anyone in between is off the lead, and the pre-sales reads the new holder (see chainOf).
  * Returns true when the receiver is new on the lead. That is not for the person asking to know.
  */
 export function movePart(actor: Actor, leadId: number, fromUserId: number, toUserId: number, via: 'admin' | 'handoff' | 'handover', note = '', opts: { quiet?: boolean } = {}): boolean {
@@ -652,34 +679,51 @@ export function movePart(actor: Actor, leadId: number, fromUserId: number, toUse
   if (!from || from.status === 'removed') throw new HttpError(404, 'Lead not found.');
   const to = activeUser(toUserId);
   if (!to) throw new HttpError(400, 'That user is not active.');
+  const before = memberOf(leadId, toUserId);
+  // The lead goes back to whoever handed it to this person, or had it taken from them: their old part opens again, as on any other lead.
+  const returns = Boolean(before && before.status === 'closed' && before.closed_reason === 'handed_over' && workOwnerOf('handed_to', before.id) === fromUserId);
+  // Marked do not contact by the holder: it still goes back, with the mark, as on any other lead. Nobody new gets such a customer.
+  const carried = returns && from.status === 'closed' && (from.closed_reason === 'do_not_contact' || from.closed_reason === 'wrong_number');
   if (from.closed_reason === 'handed_over') throw new HttpError(403, 'This lead is not assigned to you.');
-  if (from.closed_reason === 'do_not_contact' || from.closed_reason === 'wrong_number') throw new HttpError(422, 'This contact is marked do not contact.');
-  if (from.status !== 'active') throw new HttpError(403, 'This lead is closed. Ask an admin.');
+  if (!carried && (from.closed_reason === 'do_not_contact' || from.closed_reason === 'wrong_number')) throw new HttpError(422, 'This contact is marked do not contact.');
+  if (!carried && from.status !== 'active') throw new HttpError(403, 'This lead is closed. Ask an admin.');
   const lead = rawLead(leadId);
   const actorId = actor.user.id;
-  // A hand-off, or a manager taking a telecaller's lead for someone who is not a telecaller: on any other lead the telecaller stays
-  // its pre-sales and keeps reading it. Given to another telecaller, that one is the pre-sales and the first no longer has the lead.
-  const keeps = via === 'handoff' || (via === 'admin' && to.role !== 'telecaller' && get<{ role: string }>('SELECT role FROM users WHERE id = ?', fromUserId)?.role === 'telecaller');
-  const before = memberOf(leadId, toUserId);
-  const already = Boolean(before && before.status !== 'removed');
+  const now = nowIso();
+  // A hand-off, or a manager taking the lead for someone who is not a telecaller: on any other lead its pre-sales keeps reading it. That
+  // is this person when they are a telecaller, or handed it off themselves before; a hand-off also makes them the pre-sales when the
+  // lead had none. Given to another telecaller, that one is the pre-sales and the first no longer has the lead.
+  const presalesBefore = get<{ role: string }>('SELECT role FROM users WHERE id = ?', fromUserId)?.role === 'telecaller' ? fromUserId : workOwnerOf('presales', from.id);
+  const keeps = !returns && to.role !== 'telecaller' && (presalesBefore === fromUserId ? via !== 'handover' : via === 'handoff' && presalesBefore == null);
+  const already = Boolean(before && before.status !== 'removed') && !returns;
   tx(() => {
-    // The person who hands over reads the same line in both cases.
-    if (keeps || already) logActivity(leadId, 'assign', `Assigned to ${to.name}`, note, actorId, keeps ? { for: fromUserId } : {});
+    // The person who hands over reads the same line in both cases. So does the receiver: one line, not one for each of them.
+    const line = keeps || already ? logActivity(leadId, 'assign', `Assigned to ${to.name}`, note, actorId, keeps ? { for: fromUserId } : {}) : 0;
     const visits = openVisits(leadId, fromUserId);
+    let given = line;
     if (!already) {
       const fields: PartFields = {
         ...customerFacts(from), project_id: from.project_id, stage: from.stage, lost_reason: from.lost_reason, labels: from.labels,
         temperature: from.temperature, temperature_set_by: from.temperature_set_by, temperature_set_at: from.temperature_set_at, hot_at: from.hot_at,
-        added_via: via, added_by: actorId,
       };
-      if (before) setPart(leadId, toUserId, { ...fields, ...freshStart() });
-      else insertPart(leadId, toUserId, fields);
-      firstRows(leadId, toUserId, note, actorId);
-      // Someone who hands the lead over still finds their follow-ups on it, as on any other lead, so the receiver gets their own copies.
-      if (keeps) {
-        run(`INSERT INTO tasks(lead_id, owner_id, type, due_at, notes, created_at) SELECT lead_id, ?, type, due_at, notes, created_at FROM tasks
-             WHERE lead_id = ? AND owner_id = ? AND completed_at IS NULL ORDER BY id`, toUserId, leadId, fromUserId);
-      } else run('UPDATE tasks SET owner_id = ? WHERE lead_id = ? AND owner_id = ? AND completed_at IS NULL', toUserId, leadId, fromUserId);
+      // What the others on the lead could read of this person stays readable to them, under the same name.
+      if (!before) keepLines(leadId, toUserId);
+      if (returns) {
+        // Their own mark, made while someone else had the lead, or the holder's.
+        const marked = carried ? from : before!.do_not_contact ? before! : null;
+        setPart(leadId, toUserId, {
+          ...fields, status: marked ? 'closed' : 'active', closed_reason: carried ? from.closed_reason : marked ? 'do_not_contact' : '', closed_at: marked ? marked.closed_at : null,
+          closed_by: marked ? marked.closed_by : null, do_not_contact: marked ? 1 : 0, last_activity_at: now,
+        });
+        untagWork('handed_to', before!.id);
+      } else if (before) setPart(leadId, toUserId, { ...fields, added_via: via, added_by: actorId, ...freshStart(), added_at: now });
+      else insertPart(leadId, toUserId, { ...fields, added_via: via, added_by: actorId, added_at: now });
+      given = firstRows(leadId, toUserId, note, keeps ? null : actorId) || line;
+      if (keeps) tagWork('activity_seen', line, toUserId, leadId);
+      // Someone who hands the lead over keeps their follow-ups, as on any other lead, and the receiver reads them on the lead (workSql:
+      // the two are one chain). Nothing is copied, so each follow-up is there once, whoever finishes or moves it.
+      if (returns) returnWork(leadId, from, before!);
+      else if (!keeps) carryWork(leadId, fromUserId, toUserId);
       const received = memberOf(leadId, toUserId)!;
       tagWork('part_from', received.id, fromUserId, leadId);
       // Who reads as the pre-sales: the telecaller it came from, else whoever that was for them. As on any other lead.
@@ -687,18 +731,36 @@ export function movePart(actor: Actor, leadId: number, fromUserId: number, toUse
         : workOwnerOf('presales', from.id) ?? (via === 'handoff' ? fromUserId : null);
       if (presales != null) tagWork('presales', received.id, presales, leadId); else untagWork('presales', received.id);
       showLines(leadId, fromUserId, toUserId, visits);
-      for (const visitId of visits) handVisit(leadId, visitId, fromUserId, toUserId);
+      if (!returns) for (const visitId of visits) handVisit(leadId, visitId, fromUserId, toUserId);
     } else if (visits.length) {
       tellAdmins(leadId, 'Site visit needs a person', `${lead.name}: ${nameOf(fromUserId)} handed over to ${to.name}, who was already on this lead. Choose who takes the visit.`);
     }
     setPart(leadId, fromUserId, {
-      status: keeps ? 'closed' : 'removed', closed_reason: keeps ? 'handed_over' : 'admin', closed_at: nowIso(), closed_by: actorId,
+      status: keeps ? 'closed' : 'removed', closed_reason: keeps ? 'handed_over' : 'admin', closed_at: now, closed_by: actorId,
     });
     if (keeps) tagWork('handed_to', from.id, toUserId, leadId);
     releaseCalls(leadId, fromUserId);
+    // Whoever handed the lead to this person before, or had it taken from them: on any other lead a new telecaller is the pre-sales
+    // from now on and the first one no longer has the lead; with anyone else as the owner they stay its pre-sales and read the new owner.
+    if (!already) {
+      for (const first of membersOf(leadId, 'on_lead').filter((m) => m.user_id !== toUserId && m.user_id !== fromUserId && m.closed_reason === 'handed_over' && workOwnerOf('handed_to', m.id) === fromUserId)) {
+        if (to.role === 'telecaller') {
+          setPart(leadId, first.user_id, { status: 'removed', closed_reason: 'admin', closed_at: now, closed_by: actorId });
+          untagWork('handed_to', first.id);
+          releaseCalls(leadId, first.user_id);
+          // What they had on the lead was there for whoever had it, and still is for the new telecaller.
+          carryWork(leadId, first.user_id, toUserId);
+        } else {
+          tagWork('handed_to', first.id, toUserId, leadId);
+          // Who it went to is a line on their lead too, as on any other lead.
+          if (given) tagWork('activity_seen', given, first.user_id, leadId);
+        }
+      }
+    }
     // The receiver may have closed their own part before. Then nobody took the lead over, and only an admin can put that right.
     const working = membersOf(leadId, 'active');
-    const taken = working.some((m) => m.user_id === toUserId);
+    // Given back with a do-not-contact mark, the holder's or their own: the lead is theirs again all the same, as on any other lead.
+    const taken = working.some((m) => m.user_id === toUserId) || carried || (returns && Boolean(before!.do_not_contact));
     if (lead.owner_id === fromUserId) setMain(leadId, taken ? toUserId : oldest(working)?.user_id ?? toUserId, taken && !already);
     if (!taken) {
       tellAdmins(leadId, working.length ? 'Hand-over was not taken' : 'Nobody is working this lead',
@@ -713,6 +775,74 @@ export function movePart(actor: Actor, leadId: number, fromUserId: number, toUse
   });
   broadcast('leads');
   return !already;
+}
+
+/**
+ * A part moves on and its person is off the lead. What they had on it goes along, as on any other lead: their follow-ups, requests for
+ * approval, files and past visits are the receiver's now (visits still ahead are handed over one by one, see handVisit). They stay the
+ * one who asked, and who booked. Their notes, calls and results stay their own.
+ */
+function carryWork(leadId: number, fromUserId: number, toUserId: number) {
+  for (const [kind, table] of [['approval', 'approvals'], ['document', 'documents']] as const) {
+    for (const x of all<{ id: number }>(`SELECT x.id FROM ${table} x WHERE x.lead_id = ? AND ${personOf(table, 'x')} = ?`, leadId, fromUserId)) tagWork(kind, x.id, toUserId, leadId);
+  }
+  for (const v of all<{ id: number }>(`SELECT x.id FROM site_visits x WHERE x.lead_id = ? AND NOT x.${OPEN_VISIT} AND ${personOf('site_visits', 'x')} = ?`, leadId, fromUserId)) {
+    tagWork('visit_from', v.id, fromUserId, leadId);
+    tagWork('visit', v.id, toUserId, leadId);
+  }
+  run('UPDATE tasks SET owner_id = ? WHERE lead_id = ? AND owner_id = ?', toUserId, leadId, fromUserId);
+}
+
+/**
+ * A part goes back to who had it before (`to`, their old part as it was). What was done on the lead since they handed it over comes
+ * along, as on any other lead, by everyone who had it in between: the last holder, whoever that one got it from, and so on back to the
+ * returning person. They read those people's lines under their names, and the requests for approval, files, visits and follow-ups are
+ * theirs now. Nothing from before a holder had the lead: that may be a part of the holder's own.
+ */
+function returnWork(leadId: number, from: Member, to: Member) {
+  const at = to.closed_at ?? from.added_at;
+  const holders: Member[] = [];
+  for (let h: Member | undefined = from; h && h.user_id !== to.user_id && !holders.some((x) => x.id === h!.id); h = memberOf(leadId, workOwnerOf('part_from', h.id))) {
+    holders.push(h);
+    // A part they had before the hand-over did not come through it, so nobody further back belongs to this chain.
+    if (h.added_at < at) break;
+  }
+  const theirs = (table: 'activities' | 'approvals' | 'documents' | 'site_visits') => `x.lead_id = ? AND ${personOf(table, 'x')} = ?`;
+  const cameFrom = `EXISTS (SELECT 1 FROM lead_work_owner w WHERE w.kind = 'visit_from' AND w.ref_id = x.id AND w.user_id = ?)`;
+  const chain = ints([to.user_id, ...holders.map((h) => h.user_id)]);
+  for (const holder of holders) {
+    // A part the holder had all along is counted from after the moment of the hand-over, never from the same second.
+    const since = `${holder.added_at < at ? '>' : '>='} ?`;
+    run(`INSERT OR IGNORE INTO lead_work_owner(kind, ref_id, user_id, lead_id) SELECT 'activity_seen', x.id, ?, x.lead_id FROM activities x
+         WHERE ${theirs('activities')} AND x.created_at ${since}`, to.user_id, leadId, holder.user_id, at);
+    for (const [kind, table] of [['approval', 'approvals'], ['document', 'documents']] as const) {
+      for (const x of all<{ id: number }>(`SELECT x.id FROM ${table} x WHERE ${theirs(table)} AND x.created_at ${since}`, leadId, holder.user_id, at)) tagWork(kind, x.id, to.user_id, leadId);
+    }
+    // Visits: one that came from the returning person is theirs again as if it had never left, so it counts as booked by them. One a
+    // holder booked is on their lead now, and that holder stays the one who booked it (see visitCredit for a telecaller's target).
+    for (const v of all<{ id: number; open: number; came: number }>(`SELECT x.id, x.${OPEN_VISIT} AS open, ${cameFrom} AS came FROM site_visits x
+         WHERE ${theirs('site_visits')} AND (${cameFrom} OR x.created_at ${since})`, to.user_id, leadId, holder.user_id, to.user_id, at)) {
+      if (v.came) run(`DELETE FROM lead_work_owner WHERE kind = 'visit_from' AND ref_id = ? AND user_id IN (${chain})`, v.id); else tagWork('visit_from', v.id, holder.user_id, leadId);
+      if (v.open) run('UPDATE site_visits SET host_id = ? WHERE id = ?', to.user_id, v.id);
+      tagWork('visit', v.id, to.user_id, leadId);
+    }
+    // Follow-ups set while the lead was away are the returning person's now. Their own never left them.
+    run(`UPDATE tasks SET owner_id = ? WHERE lead_id = ? AND owner_id = ? AND created_at ${since}`, to.user_id, leadId, holder.user_id, at);
+  }
+}
+
+/**
+ * Someone who wrote on the lead before gets a part of their own now. Whatever the people on the lead could read of them stays readable
+ * to those people, with the name it had: a line that vanished, or turned into 'Office', would tell them that this person works the
+ * customer too. Only what is written from now on is the new person's own. Call it before the part is made.
+ */
+function keepLines(leadId: number, userId: number) {
+  for (const m of membersOf(leadId, 'on_lead')) {
+    const reader = m.user_id === userId ? null : userById(m.user_id);
+    if (!reader || reader.role === 'admin') continue;
+    run(`INSERT OR IGNORE INTO lead_work_owner(kind, ref_id, user_id, lead_id) SELECT 'activity_kept', a.id, ?, a.lead_id FROM activities a
+         WHERE a.lead_id = ? AND a.actor_id = ? AND ${workSql({ ...reader, data_scope: 'own' }, 'activities', 'a')}`, m.user_id, leadId, userId);
+  }
 }
 
 /**
@@ -742,11 +872,15 @@ export function passOnAgain(actor: Actor, leadId: number, userId: number, toUser
   const to = activeUser(toUserId);
   if (!to) throw new HttpError(400, 'That user is not active.');
   const holder = memberOf(leadId, workOwnerOf('handed_to', from.id));
-  const theirs = holder?.status === 'active' && (workOwnerOf('part_from', holder.id) === userId || holder.added_by === userId);
+  // Theirs to move when it reached the holder through their hand-over, however many people had it in between. A holder who marked the
+  // customer do not contact can only give the lead back, with the mark: movePart refuses anyone else in the words of any other lead.
+  const theirs = holder != null && holderFor(leadId, userId)?.user_id === holder.user_id;
   return tx(() => {
-    if (theirs && toUserId !== userId) {
+    if (theirs) {
+      // To themself: the lead comes back and their own part opens again.
       const added = movePart(actor, leadId, holder.user_id, toUserId, 'admin', 'Reassigned', opts);
-      tagWork('handed_to', from.id, toUserId, leadId);
+      // Given to another telecaller, that one is the pre-sales now and this person no longer has the lead: nothing left to point at.
+      if (toUserId !== userId && memberOf(leadId, userId)?.status === 'closed') tagWork('handed_to', from.id, toUserId, leadId);
       return added;
     }
     if (toUserId === userId) setPart(leadId, userId, { status: 'active', closed_reason: '', closed_at: null, closed_by: null });
@@ -862,7 +996,8 @@ export function bookPart(leadId: number, bookingId: number, creditUserId: number
     tagWork('booking', bookingId, creditUserId, leadId);
     const open: PartFields = { status: 'active', closed_reason: '', closed_at: null, closed_by: null, do_not_contact: 0, stage: 'Booked', lost_reason: '' };
     if (memberOf(leadId, creditUserId)) setPart(leadId, creditUserId, open);
-    else insertPart(leadId, creditUserId, { ...customerFacts(lead), project_id: defaultProject(creditUserId, lead.project_id), added_via: 'admin', added_by: byUserId, ...open });
+    else keepLines(leadId, creditUserId);
+    if (!memberOf(leadId, creditUserId)) insertPart(leadId, creditUserId, { ...customerFacts(lead), project_id: defaultProject(creditUserId, lead.project_id), added_via: 'admin', added_by: byUserId, ...open });
     setMain(leadId, creditUserId);
     for (const m of membersOf(leadId, 'active')) if (m.user_id !== creditUserId) closePart(leadId, m.user_id, 'booked', byUserId);
     const approval = get<{ approval_id: number | null }>('SELECT approval_id FROM bookings WHERE id = ?', bookingId)?.approval_id ?? 0;

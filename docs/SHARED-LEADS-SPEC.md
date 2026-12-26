@@ -204,6 +204,12 @@ export function updatePart(leadId: number, userId: number, fields: PartFields): 
 export function touchPart(leadId: number, who: number | 'everyone'): void;
 export function tagWork(kind: string, refId: number, userId: number, leadId: number): void;       // INSERT OR IGNORE
 export function workOwnerOf(kind: string, refId: number): number | null;
+/** The hand-off chain a part is in (section 8.5): who handed the lead over and still reads it as its pre-sales, and who has it now. */
+export function chainOf(leadId: number, userId: number | null | undefined): { giver?: Member; holder?: Member };
+/** Who has the lead this person handed over, when the two are one chain. */
+export const holderFor: (leadId: number, giverUserId: number) => Member | undefined;
+/** The same link as SQL, for lead_members aliases `g` (gave it) and `h` (has it). */
+export const chainLinkSql: (g: string, h: string) => string;
 
 // ---------- People (each checks nothing about the caller's role; the route does) ----------
 export function shareLeads(actor: Actor, input: ShareInput): ShareResult;                          // section 8
@@ -228,7 +234,7 @@ export function syncSharedLead(leadId: number): void;                           
 export const LEAD_PEOPLE_SQL: string;
 /** Who a booking counts for. Needs bookings `b` and leads `l` (raw). */
 export const BOOKING_PERSON_SQL: string;
-/** Leaves out follow-ups of a closed or removed part. Needs a tasks alias. */
+/** Leaves out follow-ups of a closed or removed part, but not of a part that was handed over (section 8.5). Needs a tasks alias. */
 export const liveTaskSql: (alias: string) => string;
 /** When this person may be offered or reminded about the customer again, or null when now is fine. Server use only. */
 export function heldUntil(leadId: number, userId: number): string | null;
@@ -296,7 +302,8 @@ The remaining fragments (also tested). `U` is `ints(users)`; for an admin each i
 -- personSql(v, 'u', 'a.lead_id')
 CASE WHEN u.id IS NULL THEN NULL WHEN <workOn(v, 'a.lead_id', 'u.id')> THEN u.name ELSE 'Office' END
 -- liveTaskSql('t')
-NOT EXISTS (SELECT 1 FROM lead_members lt WHERE lt.lead_id = t.lead_id AND lt.user_id = t.owner_id AND lt.status != 'active')
+NOT EXISTS (SELECT 1 FROM lead_members lt WHERE lt.lead_id = t.lead_id AND lt.user_id = t.owner_id AND lt.status != 'active'
+  AND NOT (lt.status = 'closed' AND lt.closed_reason = 'handed_over' AND lt.do_not_contact = 0))
 -- LEAD_PEOPLE_SQL, used as FROM ${LEAD_PEOPLE_SQL} lp
 (SELECT l.id AS lead_id, l.owner_id AS user_id, l.project_id, l.stage, l.temperature, l.created_at AS given_at, l.first_response_at,
    l.last_activity_at, l.source, l.call_list_id, 'active' AS status
@@ -431,7 +438,7 @@ A write by someone other than the part's person is logged with `logActivity(...,
 
 ### 6.4 What closing a part does
 
-`closePart` sets status, reason, time and person; `do_not_contact = 1` for the first two reasons. The part keeps its stage, notes and history, and the caller still sees the lead with "Do not contact" showing. Follow-ups of a closed part stay in the table but `liveTaskSql` keeps them out of lists, reminders, overdue alerts, summaries and performance. Then `syncSharedLead`.
+`closePart` sets status, reason, time and person; `do_not_contact = 1` for the first two reasons. The part keeps its stage, notes and history, and the caller still sees the lead with "Do not contact" showing. Follow-ups of a closed part stay in the table but `liveTaskSql` keeps them out of lists, reminders, overdue alerts, summaries and performance (not those of a part that was handed over: section 8.5). Then `syncSharedLead`.
 
 If the closed part is the main person's, `owner_id` stays until an admin changes it, except after a booking (section 7). The admin alert then says so.
 
@@ -481,20 +488,43 @@ Given by the admin, else: the lead's project if the person is assigned to it, el
 
 Everyone else who worked the lead before (a former owner, a pre-sales person) loses it, as on a reassignment. The admin sees them on the people page under "Earlier".
 
+Approval requests made before the first share by anyone but the owner (their manager, an admin, or a colleague who gets a part now) get the owner row `approval` of the owner: they were asked on the owner's deal and stay on the owner's page, with `requested_by` named as before. Whoever asked always reads their own request (`workSql` for approvals: `requested_by` is one of the viewer's people).
+
 ### 8.4 Adding, removing, changing, moving
 
 - **Add:** as step 2 above. Someone removed before gets their old part back, open, with their old work. Over the limit: 409 "At most 5 people can work one lead."
 - **Remove:** status `removed`, `calls.pending = 0` for their calls on this lead (else the calling page would hold them on a lead they cannot open). Their work stays for the admin. They are not told, as today. Removing the main person needs a new one: given, else the oldest active part. The last active person cannot be removed: 409 "Keep at least one person on this lead."
 - **Change project:** only the part. Work already done keeps its own project.
 - **Change main person:** `owner_id`. From then on they see the chat. Names of others in old messages show as "Office".
-- **Move a part** (`movePart`, A to B): used by hand-off, a manager's reassign and absence. If B is not on the lead: B gets a part with A's project, stage, lost reason, heat, tags, requirement fields, open follow-ups and upcoming visits (`owner_id` and owner rows change). Notes, results and history are not copied. If B is already on the lead: nothing is copied and nothing is said. A's part: `closed` with `handed_over` for a hand-off, else `removed`. If A was the main person, B becomes it. The number of people does not change, so the limit is not checked.
-- **Hand off by a telecaller:** `movePart(..., 'handoff', note)`. The note is an activity of the telecaller with an owner row for the receiver, so the receiver reads it under the name "Office". Stage at least Qualified. When the receiver was already on the lead, the note stays with the telecaller (admins can read it) and the receiver gets no alert, because an alert would give the colleague away. Same answer `{ "ok": true }` whether or not the receiver was already on the lead.
+- **Move a part** (`movePart`, A to B): used by hand-off, a manager's reassign and absence. If B is not on the lead: B gets a part with A's project, stage, lost reason, heat, tags and requirement fields, and A's upcoming visits (`host_id` and owner rows change). Notes, calls, results and history are not copied. If B is already on the lead: nothing is copied and nothing is said. If A was the main person, B becomes it. The number of people does not change, so the limit is not checked. What becomes of A's part and of A's follow-ups, requests and files is the rule of any other lead (who is its pre-sales), written out in 8.5 under **The hand-off chain**: A stays as `closed`, `handed_over` when A reads the lead as its pre-sales from now on, else A is `removed` and what A had on the lead goes to B.
+- **Hand off** (`POST /leads/:id/handoff`): `movePart(..., 'handoff', note)`, then the stage: at least Qualified. In that order, so the two lines read "Assigned to <name>" and then "Stage: ... → Qualified", as on any other lead. The note is the body of the "Assigned to" line, an activity of the person handing off that the receiver reads under their name (`activity_seen`). The stage is set for whoever still reads the lead (`changeStage` sets both ends of a chain), else for the receiver. When the receiver was already on the lead, the note stays with the telecaller (admins can read it) and the receiver gets no alert, because an alert would give the colleague away. Same answer `{ "ok": true }` whether or not the receiver was already on the lead.
 
 ### 8.5 `POST /leads/assign` on a shared lead
 
 - Admin: the chosen person is added if needed and becomes the main person. The others stay. No protected-lead question.
 - Anyone else with `lead.reassign`: `movePart` from the part they see to the chosen person. Team limit and protection run on the view as today. If the chosen person is already on the lead, answer ok and change nothing.
 - `POST /leads/auto-distribute` only takes leads with no owner, so it never meets a shared lead.
+- **The hand-off chain** (`chainOf`). A lead that is handed over, passed on and given back is ONE lead going on, for the person who gave it and for whoever has it. On a lead with one owner these are its pre-sales and its owner, and both read everything on it. Here:
+  - **Who stays.** The *giver* is whoever reads the lead as its pre-sales after the move: a telecaller whose lead goes to someone who is no telecaller (by hand-off, or taken by a manager), or anyone who hands off a lead that had no pre-sales yet (`presales_id = COALESCE(presales_id, owner)`), and again after it came back to them. Their part is `closed`, `handed_over`, with a `handed_to` row naming the *holder*. Anyone else who passes the lead on is `removed`: a closing manager who got it from a telecaller and hands it on no longer has it, as on any other lead (404), and the giver's `handed_to` row then names the new holder; the giver reads the "Assigned to <name>" line of that move (`activity_seen`). A manager who hands off a lead their own person handed over before (`POST /leads/:id/handoff` on a part that is `handed_over`) passes on the holder's part in the same way; to the holder themself it changes nothing. Passed on to a telecaller, that one is the pre-sales and the giver is `removed` too.
+  - **The link** (`chainLinkSql`): giver `closed`/`handed_over`, holder not `removed` and named by the giver's `handed_to` row, the holder's part has a `part_from` row and `added_at >= ` the giver's `closed_at` (both are written with one time stamp in `movePart`). A receiver who had a part of their own all along has neither, so that part is in no chain and stays fully apart: nothing below reaches it, in either direction. A part put back on the lead by an admin loses its `part_from` row.
+  - **One stage.** `changeStage` on either end sets the stage of both parts, and the line gets an `activity_seen` row for the other end. A visit booked on the giver's part moves both to Site Visit Scheduled.
+  - **Follow-ups, visits, requests and files are read by both ends** (`workSql` for `tasks`, `site_visits`, `approvals`, `documents`): the holder reads the giver's, the giver reads the holder's made since the hand-over. Nothing is copied, so each follow-up is there once: a follow-up stays with who set it (it stays in their own list and is due for them, `liveTaskSql`), the other end reads it on the lead and can finish or move it, and a manager who sees both sees it once. What was written about a visit (rating, feedback, next step) stays with whose visit it is (`visitWordsSql`).
+  - **Added on the giver's part after the hand-over** (by the giver or their manager): a follow-up is for the holder (`createFollowUp`), as on any other lead where it goes to the owner; so it is not in the giver's own list. A visit has the holder as host and owner row `visit`, with a `visit_from` row of the giver: it reads as a visit handed over with the lead, so the giver keeps seeing it and the credit for booking it, and its "Site Visit" follow-up is the holder's. Every line logged on the giver's part gets an `activity_seen` row for the holder (`logActivity`), who reads it under the writer's name. When the lead was handed to someone with a part of their own all along, the visit and follow-up stay the giver's and the admins get "Site visit needs a person".
+  - **Passed on by someone who does not stay** (`carryWork`): their follow-ups (finished ones too), requests for approval, files and past visits become the receiver's (owner rows `approval`, `document`, `visit` with a `visit_from` row of theirs; `tasks.owner_id`). Visits still ahead are handed over as before. `requested_by`, `uploaded_by` and `created_by` stay.
+  - **Names.** Each end reads the other by name (`knownSql`: `part_from`, `presales`, `handed_to` rows, anyone whose line they were shown, and anyone who got the lead after they handed it over). "Office" never stands for someone the lead went through.
+  - **Protection and credit.** A follow-up of either end protects the lead for a move of the holder's part (`protectionOf`). A telecaller who is the giver is credited for a visit booked for the holder since the hand-over (`visitCredit`) and for a stage line of the chain (`stageCredit`, section 14), as the pre-sales of any other lead is.
+- **Giving back:** when the chosen person handed the lead over, or had it taken by their manager (their part is `closed`, `handed_over`, and its `handed_to` row names the holder), the holder's part moves back to them: their old part opens again with the holder's stage, project, heat and tags, they read "Assigned to <name>" and get the usual alert, and the holder's part is `removed`. The same for an admin's assign, who then also makes them the main person; because the holder loses the lead, the admin is asked for a reason when the holder's part is protected, and "Protected lead moved by a manager" is logged for the holder's part and shown to the returning person, as on any other lead. Never ok with nothing moved in this case.
+- **What comes back with it** (`returnWork`): everything done on the lead since the returning person handed it over, by everyone who had it in between: the last holder, whoever that one got it from (`part_from`), and so on back to the returning person. Nothing from before a holder had the lead, which may be a part of the holder's own (then only what is strictly later than the hand-over, and nobody further back).
+  - Their timeline lines (notes, calls, results, requests, "Assigned to") get an `activity_seen` row for the returning person, who reads them under the writers' names. They stay those people's lines for the admins.
+  - Their approval requests and files get the owner row `approval` / `document` of the returning person, so a pending request is on their page and their manager's. `requested_by` stays, and is named to them.
+  - Visits: one that came from the returning person (`visit_from` row of theirs) is theirs again with the `visit_from` rows of everyone in between removed, so it counts as booked by them whoever checked the customer in. One a holder booked gets the owner row `visit` of the returning person and a `visit_from` row of that holder: host-based numbers stay the holder's, and a telecaller's visit target also counts a visit that is theirs now and was booked by someone who is no telecaller (`visitCredit`), as the owner of any other lead is credited. An open visit gets them as host.
+  - Follow-ups: those set while the lead was away become the returning person's (`tasks.owner_id`; whoever set them is off the lead). Their own never left them. Each is there once.
+- **A do-not-contact mark of the holder goes back with the lead:** a holder whose part is `closed` with `do_not_contact` or `wrong_number` can still give the lead back, and so can an admin or the first person's manager. The returning part is then `closed` with that reason and `do_not_contact = 1`, the holder's part `removed`, and where the holder was the main person the returning person is. Such a part moves to nobody else (422 "This contact is marked do not contact.", also when the giver or their manager asks).
+- **A do-not-contact mark of the giver** on their handed-over part is their own (`do_not_contact = 1`, the part stays `handed_over`): the holder does not read it. With the mark on they can still take the lead back (their part is then `closed`, `do_not_contact`, and they are the main person where the holder was) or give it to someone else (the mark stays on their part, the receiver gets the holder's part as it is). So can their manager. Never ok with nothing moved, never 403.
+- **A manager whose own person handed the lead outside the team** (the only part they see is `closed`, `handed_over`; the holder is not theirs to see) assigns it as that person could (`passOnAgain`): back to that person, to themself or to someone else of their team. The holder's part moves when the two are one chain, however many people had the lead in between; when the holder had a part of their own all along, the admins are told. Never ok with nothing moved, never 403 "This lead is not assigned to you."
+- **Lines of someone who gets a part later** (`activity_kept`): whatever the people on the lead could read of that person stays readable to them under the same name. Only what the person writes from then on is their own.
+- **Roles in `flags.callers` and the call warning** for anyone but an admin: first the owner and pre-sales of the viewer's own view of the lead (so the person a lead was handed to, or who took it, is "owner" as the page header says), then `partRole`: owner or pre-sales for a person whose part the viewer may read, by person or (site head) by project. Anyone else has no role.
+- **A note or call with no person named**, by someone who has no part and reads exactly one part (the owner's manager, a site head): it is logged for that part, and a call moves that part's stage and last result, as on any other lead. With several parts in sight, or for an admin, it stays the writer's own.
 
 ### 8.6 New leads by rule
 
@@ -673,11 +703,11 @@ On a shared lead, for everyone but an admin. All in the server; the screens then
 
 - **Per-person lead numbers** (leads held, new leads, open leads, response time, hot, stage counts per person) read `LEAD_PEOPLE_SQL` in place of `leads.owner_id`. A shared lead counts once for each person on it. New = `given_at` in the period.
 - **Company numbers** (funnel, sources, campaigns, cost per lead, new leads, revenue) read the lead row for an admin: one customer, one lead. For anyone else they read `leadView`.
-- **Visits** count for the person who booked it: `COALESCE(owner row 'visit', created_by, host_id)` on a shared lead. Today's `host_id` rule stays on other leads. Because `host_id` is set to the booker on shared leads, most queries need no change.
+- **Visits** count for the person who booked it (a telecaller's own target also counts visits on a lead they handed over, section 8.5): `COALESCE(owner row 'visit', created_by, host_id)` on a shared lead. Today's `host_id` rule stays on other leads. Because `host_id` is set to the booker on shared leads, most queries need no change.
 - **Bookings** count for `BOOKING_PERSON_SQL`:
   `CASE WHEN <shared> THEN (SELECT wo.user_id FROM lead_work_owner wo WHERE wo.kind = 'booking' AND wo.ref_id = b.id LIMIT 1) ELSE l.owner_id END`.
   The person credited is the requester when they are on the lead. When a manager who is not on the lead asked for it, it is the person they asked for. A direct booking by an admin: `person_id`, else the main person.
-- `TELE_LEAD` (owner or pre-sales) stays for other leads. On shared leads use the credited person, and for "qualified" the person behind the stage row.
+- `TELE_LEAD` (owner or pre-sales) stays for other leads. On shared leads use the credited person, and for "qualified" (`stageCredit`) the person behind the stage row or anyone the row was shown to with the lead (`activity_seen`: the other end of a hand-off chain, the person a part moved to), as long as they still have a part on the lead: any other lead credits its owner and pre-sales, and nobody who no longer has it.
 - Calls, talk time, messages and follow-ups are already counted by the person who did them. Follow-ups add `liveTaskSql`.
 - `TOUCHES` (management.ts) joined to leads for a non-admin adds `workOn(user, 't.lead_id', 't.user_id')`.
 - Call lists: "interested", "untouched" and people counts use the view for a non-admin. Shared leads leave a list's re-split and idle moves alone.
@@ -992,6 +1022,7 @@ Codes for "what a member gets":
 6. Off switch: sharing refused, old shared leads still private.
 7. Rule modes on and off. Limits: order only, never a refusal.
 8. Every existing test passes unchanged.
+9. **Hand-off chain** (`tests/shared-handoff.test.ts`). The same steps on a lead with one owner, a shared lead where the telecaller is the main person and one where she is not: handed over, passed on by one or two holders, given back by the holder, her manager or an admin; her own do-not-contact mark; follow-ups finished or moved on either side; a visit, follow-up or note added after the hand-over. The pages of the giver, the holder and her manager must be equal line for line, in the same order, and the pages of a colleague with a part of his own must not change by a word at any step.
 
 Run one file at a time: `npx tsx --test tests/<file>`. Types: `npx tsc --noEmit`.
 
@@ -1013,6 +1044,8 @@ Run one file at a time: `npx tsx --test tests/<file>`. Types: `npx tsc --noEmit`
 - WhatsApp is "not available for this lead" for everyone but the main person (decision 8).
 - The customer may say "someone from your office already called", or answer the main person's chat about a visit another person booked. An automatic visit message has to go out, because it carries the visit code.
 - The customer's name or main number may change when someone corrects it. They are shared by all, as the brief says.
+- A follow-up set by someone who then passes the lead on, or gives it back, becomes the next person's own (their name on it, in their own list, due for them). On a lead with one owner it keeps the name of who set it, who can no longer open the lead.
+- A part marked do not contact by its person cannot be handed off or moved to a third person (422); a lead with one owner can. The giver's own mark on a lead they handed over is not shown to the holder.
 
 **Choices the owner did not state, easy to change:**
 - 60 minutes between callers and 3 calls a day per customer.

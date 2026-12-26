@@ -134,17 +134,20 @@ test('at the first share the owner who stays keeps the lines of their manager an
   await ok('POST', '/visits', 'boss', { lead_id: id, project_id: k.p1, scheduled_at: at(2) });
   // Someone who will have no part either: a site head adds a note.
   k.db.run(`INSERT INTO activities(lead_id, type, title, body, actor_id) VALUES(?, 'note', 'Note added', 'site head saw them', ?)`, id, k.ids.sh1);
-  // And a colleague who will get a part: their old note stays their own.
+  // And a colleague who will get a part: the owner read their old note, so it stays on her page under the same name. Only what
+  // that colleague writes from then on is out of her sight.
   k.db.run(`INSERT INTO activities(lead_id, type, title, body, actor_id) VALUES(?, 'note', 'Note added', 'bob wrote this before', ?)`, id, k.ids.bob);
 
   const was = await see('ann', id);
   await k.share(id, ['ann', 'bob']);
   const now = await see('ann', id);
-  const gone = lines(was).filter((l: string) => !lines(now).includes(l) && !l.includes('bob wrote this before'));
+  const gone = lines(was).filter((l: string) => !lines(now).includes(l));
   assert.deepEqual(gone, [], 'nothing the owner read yesterday is gone');
   assert.ok(lines(now).some((l: string) => l.startsWith('Lead created <boss>')));
   assert.ok(lines(now).some((l: string) => l.includes('site head saw them')));
-  assert.ok(!lines(now).some((l: string) => l.includes('bob wrote this before')), 'a colleague with a part keeps their own note');
+  assert.ok(lines(now).some((l: string) => l.startsWith('Note added <bob>') && l.includes('bob wrote this before')), 'a line she read does not vanish or lose its name');
+  await ok('POST', `/leads/${id}/note`, 'bob', { body: 'bob works it now' });
+  assert.ok(!JSON.stringify(await see('ann', id)).includes('bob works it now'), 'what the colleague writes now is their own');
   assert.deepEqual([now.tasks.length, now.visits.length], [was.tasks.length, was.visits.length]);
 
   const bob = JSON.stringify(await see('bob', id));
@@ -296,13 +299,15 @@ test('a new main person reads no message that names a colleague, by any word of 
   } finally { k.db.run(`UPDATE users SET name = 'cat' WHERE id = ?`, k.ids.cat); }
 });
 
-test('once the old main person has called or noted, the next person starts with an empty chat and the office is told', async () => {
+test('once the old main person has worked the lead, the next person starts with an empty chat and the office is told', async () => {
   try {
     k.db.run('UPDATE users SET name = ? WHERE id = ?', 'Priya Nair', k.ids.cat);
-    for (const work of ['note', 'call']) {
+    for (const work of ['note', 'call', 'stage', 'task']) {
       const id = await k.shared(['cat', 'bob']);
       if (work === 'note') await ok('POST', `/leads/${id}/note`, 'cat', { body: 'spoke to her' });
-      else await ok('POST', `/leads/${id}/call`, 'cat', { disposition: 'Interested' });
+      else if (work === 'call') await ok('POST', `/leads/${id}/call`, 'cat', { disposition: 'Interested' });
+      else if (work === 'stage') await ok('POST', `/leads/${id}/stage`, 'cat', { stage: 'Qualified' });
+      else await ok('POST', `/leads/${id}/tasks`, 'cat', { type: 'Call back', due_at: new Date(Date.now() + 86400000).toISOString() });
       await says(id, 'प्रिया जी ने मुझे कॉल किया था');
       k.db.run('DELETE FROM notifications WHERE user_id = ?', k.ids.admin);
       await ok('PATCH', `/leads/${id}/people/${k.ids.bob}`, 'admin', { main: true });

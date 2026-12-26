@@ -5,7 +5,7 @@
  * Two filters, always both: the lead comes from `leadView` or `viewLead`, and every child row also passes `workSql`.
  * A caller must never be able to tell that a colleague works the same customer. isManager() is not a privacy test.
  *
- * Do not use sm, vm, wo, wr, wl, wn, wu, lt, ap, wb, pm, bm or cb as table aliases around these fragments.
+ * Do not use sm, vm, wo, wr, wl, wn, wu, wk, lt, ap, wb, pm, bm, cb, cg or cq as table aliases around these fragments.
  * This file imports only small modules, so its SQL constants are ready whichever file loads first.
  */
 import { DEFAULT_SCOPE, SHARED_DEFAULTS, SOURCES, isViewOnly, type Role } from '../../shared/domain.ts';
@@ -48,12 +48,18 @@ export type ClosedReason = 'do_not_contact' | 'wrong_number' | 'booked' | 'stopp
 const OWN_REASONS = `('do_not_contact','wrong_number','handed_over')`;
 /**
  * May new work go on this part? Someone who handed their lead over can still note, call and plan, as on any other lead, until the
- * customer books or everyone is stopped. The same rule as do_not_contact in the view below.
+ * customer books with a colleague or everyone is stopped. The same rule as do_not_contact in the view below.
  */
-export const takesWork = (m: Pick<Member, 'lead_id' | 'status' | 'closed_reason' | 'do_not_contact'>) => !m.do_not_contact && (m.status === 'active'
+export const takesWork = (m: Pick<Member, 'id' | 'lead_id' | 'status' | 'closed_reason' | 'do_not_contact'>) => !m.do_not_contact && (m.status === 'active'
   || (m.status === 'closed' && m.closed_reason === 'handed_over'
-    && !get(`SELECT 1 AS x FROM leads l WHERE l.id = ? AND (l.do_not_contact = 1 OR ${SOLD_SQL})`, m.lead_id)));
-const SOLD_SQL = `EXISTS (SELECT 1 FROM bookings bm WHERE bm.lead_id = l.id AND bm.status = 'active')`;
+    && !get(`SELECT 1 AS x FROM leads l JOIN lead_members m ON m.lead_id = l.id AND m.id = ? WHERE l.id = ? AND (l.do_not_contact = 1 OR ${SOLD_ELSEWHERE_SQL})`, m.id, m.lead_id)));
+/**
+ * The customer booked with a colleague. For a part `m` that was handed over (leads `l`): a booking of their own, or of whoever has the
+ * lead they handed over, is the same deal going on, and stops nothing for them on any other lead.
+ */
+const SOLD_ELSEWHERE_SQL = `EXISTS (SELECT 1 FROM bookings bm WHERE bm.lead_id = l.id AND bm.status = 'active'
+  AND COALESCE((SELECT wo.user_id FROM lead_work_owner wo WHERE wo.kind = 'booking' AND wo.ref_id = bm.id LIMIT 1), -1)
+    NOT IN (m.user_id, COALESCE((SELECT wo.user_id FROM lead_work_owner wo WHERE wo.kind = 'handed_to' AND wo.ref_id = m.id LIMIT 1), m.user_id)))`;
 
 /** One person's part of a lead: a row of lead_members. */
 export interface Member {
@@ -110,6 +116,12 @@ export function workPeople(v: Viewer): WorkPeople {
   return { users, projects };
 }
 
+/** True when the viewer may read this part: its person is one of theirs, or (a site head) its project is. */
+export function seesPart(viewer: Viewer, m: Pick<Member, 'user_id' | 'project_id'>) {
+  const p = workPeople(viewer);
+  return p === 'all' || p.users.includes(m.user_id) || (m.project_id != null && p.projects.includes(m.project_id));
+}
+
 /** True when this person's work on a shared lead is visible to the viewer as a person (not only through a project). */
 export function seesPerson(viewer: Viewer, userId: number) {
   const p = workPeople(viewer);
@@ -131,6 +143,41 @@ export type WorkTable = 'activities' | 'tasks' | 'site_visits' | 'calls' | 'phon
 /** The person set in lead_work_owner for this row. It replaces the row's own person column, it does not add to it. */
 const adminSql = (person: string) => `(SELECT wu.role FROM users wu WHERE wu.id = ${person}) = 'admin'`;
 const ownerRow = (kind: string, ref: string) => `(SELECT wo.user_id FROM lead_work_owner wo WHERE wo.kind = '${kind}' AND wo.ref_id = ${ref} LIMIT 1)`;
+
+/**
+ * A hand-off chain: part `g` was handed over and still reads the lead as its pre-sales, part `h` has the lead now and got it through
+ * that hand-over (from `g`, or from whoever had it in between). The two read as the pre-sales and the owner of a lead with one owner.
+ * Someone `g` handed the lead to who had a part of their own all along is not in a chain: those two parts stay apart.
+ */
+export const chainLinkSql = (g: string, h: string) => `${h}.lead_id = ${g}.lead_id AND ${g}.closed_reason = 'handed_over' AND ${h}.status != 'removed'
+  AND ${h}.user_id = ${ownerRow('handed_to', `${g}.id`)} AND ${h}.added_at >= ${g}.closed_at
+  AND EXISTS (SELECT 1 FROM lead_work_owner wo WHERE wo.kind = 'part_from' AND wo.ref_id = ${h}.id)`;
+/**
+ * The hand-off chain this person's part is in, or nothing. `giver` handed the lead over and still reads it as its pre-sales; `holder`
+ * has it now. From the hand-over until the lead goes back the two are ONE part going on, as the pre-sales and the owner of a lead with
+ * one owner are: a stage, a follow-up, a visit, a request or a line on either end is on the other end too.
+ */
+export function chainOf(leadId: number, userId: number | null | undefined): { giver?: Member; holder?: Member } {
+  if (userId == null) return {};
+  const link = get<{ giver: number; holder: number }>(
+    `SELECT cg.user_id AS giver, cq.user_id AS holder FROM lead_members cg JOIN lead_members cq ON ${chainLinkSql('cg', 'cq')}
+     WHERE cg.lead_id = ? AND ? IN (cg.user_id, cq.user_id) ORDER BY cg.closed_at DESC, cg.id DESC LIMIT 1`, leadId, userId,
+  );
+  return link ? { giver: memberOf(leadId, link.giver), holder: memberOf(leadId, link.holder) } : {};
+}
+/** Who has the lead this person handed over, when the two are one chain. */
+export const holderFor = (leadId: number, giverUserId: number): Member | undefined => {
+  const { giver, holder } = chainOf(leadId, giverUserId);
+  return giver?.user_id === giverUserId ? holder : undefined;
+};
+/**
+ * The row of `person`, made at `madeAt`, is on the same chain as one of `users`: who has the lead reads what the pre-sales has on it
+ * (follow-ups, visits, requests, files), and the pre-sales reads what was added since the hand-over, as both do on any other lead.
+ */
+const chainSql = (users: string, lead: string, person: string, madeAt: string) => `EXISTS (SELECT 1 FROM lead_members cg JOIN lead_members cq ON ${chainLinkSql('cg', 'cq')}
+  WHERE cg.lead_id = ${lead} AND ((cq.user_id IN (${users}) AND cg.user_id = ${person}) OR (cg.user_id IN (${users}) AND cq.user_id = ${person} AND ${madeAt} >= cg.closed_at)))`;
+/** Tables whose rows both ends of a hand-off chain read. Timeline lines are shown to the other end one by one: see logActivity and returnWork. */
+const CHAIN_TABLES: readonly WorkTable[] = ['tasks', 'site_visits', 'approvals', 'documents'];
 
 /** Whose work a row is, as SQL. For wa_messages and lead_phones the rule is more than one person: see workSql. */
 export function personOf(table: Exclude<WorkTable, 'wa_messages' | 'lead_phones'>, a: string): string {
@@ -177,11 +224,16 @@ export function workSql(viewer: Viewer, table: WorkTable, alias: string): string
   const person = personOf(table, alias);
   let more = '';
   // 'activity_seen': the lines about what came with a part that was handed over (its stage, its open visits and follow-ups).
+  // 'activity_kept': what these people could read of someone before that person got a part of their own.
   if (table === 'activities') more = ` OR (${alias}.type IN ('created','enquiry') AND (${person} IS NULL OR ${adminSql(person)}))
-    OR EXISTS (SELECT 1 FROM lead_work_owner wo WHERE wo.kind = 'activity_seen' AND wo.ref_id = ${alias}.id AND wo.user_id IN (${U}))${fromManagerSql(viewer, U, alias, person)}`;
+    OR EXISTS (SELECT 1 FROM lead_work_owner wo WHERE wo.kind IN ('activity_seen','activity_kept') AND wo.ref_id = ${alias}.id AND wo.user_id IN (${U}))${fromManagerSql(viewer, U, alias, person)}`;
   if (table === 'units') more = ` OR (${alias}.status = 'Hold' AND ${adminSql(person)})`;
+  // A request is on the page of whoever's deal it is about (the owner at the first share, the person a lead went back to). Whoever
+  // asked keeps reading their own request, as on any other lead.
+  if (table === 'approvals') more = ` OR ${alias}.requested_by IN (${U})`;
   // A visit handed over with the lead: the person who handed it over still sees it, as on any other lead. What the receiver wrote about it stays out: see visitWordsSql.
   if (table === 'site_visits') more = ` OR ${handedVisitSql(alias, U)}`;
+  if (CHAIN_TABLES.includes(table)) more += ` OR ${chainSql(U, lead, person, `${alias}.created_at`)}`;
   // Payment Follow-up works by project, not by person: the bookings of their own projects, as on any other lead.
   if (scopeOf(viewer) === 'bookings' && (table === 'bookings' || table === 'units')) {
     more += table === 'bookings'
@@ -237,6 +289,8 @@ export const mayName = (userId: number, other: number) =>
  * So does anyone who has, and had, no part of their own on the lead (a site head who checked the customer in, a reviewer, the manager
  * of whoever handed it over): the row is one the viewer may read, so that person acted on the viewer's side, and is no colleague
  * calling the customer. 'Office' is only ever someone who has or had a part.
+ * Someone the viewer read by name on this lead before that person got a part keeps the name ('activity_kept'): the only lines of theirs
+ * the viewer can read are those old ones, and a name turning into 'Office' would say that the person works the customer now.
  */
 export function personSql(viewer: Viewer, userAlias: string, leadExpr: string) {
   const people = workPeople(viewer);
@@ -245,11 +299,23 @@ export function personSql(viewer: Viewer, userAlias: string, leadExpr: string) {
   return `CASE WHEN ${u} IS NULL THEN NULL WHEN ${userAlias}.role = 'admin' OR ${u} IN (${ints(managerChain(viewer.id))})
       OR ${workOn(viewer, leadExpr, u)}
       OR NOT EXISTS (SELECT 1 FROM lead_members vm WHERE vm.lead_id = ${leadExpr} AND vm.user_id = ${u})
-      OR EXISTS (SELECT 1 FROM lead_members vm WHERE vm.lead_id = ${leadExpr} AND vm.user_id IN (${ints(people.users)})
-        AND ((vm.added_by = ${u} AND vm.added_via IN ('handoff','handover','admin'))
-          OR EXISTS (SELECT 1 FROM lead_work_owner wo WHERE wo.kind IN ('part_from','presales') AND wo.ref_id = vm.id AND wo.user_id = ${u})))
+      OR ${knownSql(ints(people.users), leadExpr, u)}
       THEN ${userAlias}.name ELSE 'Office' END`;
 }
+/**
+ * Person `u` handed the lead to one of `users` or gave it to them, has the lead one of them handed over, or they read `u` by name on it
+ * before `u` got a part. Also anyone whose line was shown to them with a lead that moved ('activity_seen': whoever had it in between,
+ * however many people that was), and anyone who got the lead after one of them handed it over, while it is away: any other lead names
+ * them, and 'Office' there would mark the lead as shared.
+ */
+const knownSql = (users: string, leadExpr: string, u: string) => `(EXISTS (SELECT 1 FROM lead_members vm WHERE vm.lead_id = ${leadExpr} AND vm.user_id IN (${users})
+        AND ((vm.added_by = ${u} AND vm.added_via IN ('handoff','handover','admin'))
+          OR EXISTS (SELECT 1 FROM lead_work_owner wo WHERE wo.kind IN ('part_from','presales','handed_to') AND wo.ref_id = vm.id AND wo.user_id = ${u})))
+      OR EXISTS (SELECT 1 FROM lead_work_owner wo JOIN activities wk ON wk.id = wo.ref_id
+        WHERE wo.kind IN ('activity_kept','activity_seen') AND wo.lead_id = ${leadExpr} AND wo.user_id IN (${users}) AND wk.actor_id = ${u})
+      OR EXISTS (SELECT 1 FROM lead_members cg JOIN lead_members cq ON cq.lead_id = cg.lead_id AND cq.added_at >= cg.closed_at
+        WHERE cg.lead_id = ${leadExpr} AND cg.user_id IN (${users}) AND cg.closed_reason = 'handed_over' AND cq.user_id = ${u}
+          AND EXISTS (SELECT 1 FROM lead_work_owner wo WHERE wo.kind = 'part_from' AND wo.ref_id = cq.id)))`;
 
 /**
  * An approval as this person may read it: an id would name the colleague who asked, or the manager of the colleague whose booking
@@ -261,7 +327,10 @@ export function shownApproval<T extends { lead_id: number; requested_by: number 
   // because a colleague booked: whoever approved that booking stays unnamed.
   const closedByBooking = (a as { note?: string }).note === CLOSED_NOTE;
   const known = (id: number | null, outsider: boolean) => (id != null && (seesPerson(viewer, id) || mayName(viewer.id, id) || (outsider && !memberOf(a.lead_id, id))) ? id : null);
-  return { ...a, requested_by: known(a.requested_by, true), reviewed_by: known(a.reviewed_by, !closedByBooking) };
+  // Whoever asked is also named when their lines on this lead are: they gave the lead to the viewer, or were read by name before they got a part.
+  const people = workPeople(viewer) as Exclude<WorkPeople, 'all'>;
+  const asked = a.requested_by != null && Boolean(get(`SELECT 1 AS x WHERE ${knownSql(ints(people.users), ints([a.lead_id]), ints([a.requested_by]))}`));
+  return { ...a, requested_by: asked ? a.requested_by : known(a.requested_by, true), reviewed_by: known(a.reviewed_by, !closedByBooking) };
 }
 
 /** The note on a request that was turned down because the lead closed for this person. See turnDownOthers. */
@@ -296,7 +365,7 @@ export const WORKED_COLUMNS: Record<string, string> = {
   owner_id: `CASE WHEN m.closed_reason = 'handed_over' THEN COALESCE(${ownerRow('handed_to', 'm.id')}, m.user_id) ELSE m.user_id END`,
   presales_id: `CASE WHEN m.closed_reason = 'handed_over' OR (SELECT wu.role FROM users wu WHERE wu.id = m.user_id) = 'telecaller' THEN m.user_id
     ELSE ${ownerRow('presales', 'm.id')} END`,
-  do_not_contact: `CASE WHEN l.do_not_contact = 1 OR m.do_not_contact = 1 OR (m.status != 'active' AND (m.closed_reason != 'handed_over' OR ${SOLD_SQL})) THEN 1 ELSE 0 END`,
+  do_not_contact: `CASE WHEN l.do_not_contact = 1 OR m.do_not_contact = 1 OR (m.status != 'active' AND (m.closed_reason != 'handed_over' OR ${SOLD_ELSEWHERE_SQL})) THEN 1 ELSE 0 END`,
   // A yes typed in by a colleague is not shown, and does not count for this person: they read what the lead said before it.
   ...Object.fromEntries(['wa_opt_in', 'wa_opt_in_at', 'wa_opted_out_at'].map((c) => [c, consentSql(c)])),
   // Anything else was typed by someone, who may be a colleague.
@@ -439,9 +508,13 @@ export const LEAD_PEOPLE_SQL = `(SELECT l.id AS lead_id, l.owner_id AS user_id, 
 /** Who a booking counts for. Needs bookings `b` and leads `l` (raw). */
 export const BOOKING_PERSON_SQL = `CAST(CASE WHEN ${sharedSql('b.lead_id')} THEN ${ownerRow('booking', 'b.id')} ELSE l.owner_id END AS INTEGER)`;
 
-/** Leaves out follow-ups of a closed or removed part. For jobs, counts per person and admins. Needs a tasks alias. */
+/**
+ * Leaves out follow-ups of a closed or removed part. For jobs, counts per person and admins. Needs a tasks alias.
+ * A follow-up stays with who set it when the lead is handed over, as on any other lead, so those are still due: once, for that person.
+ */
 export const liveTaskSql = (alias: string) =>
-  `NOT EXISTS (SELECT 1 FROM lead_members lt WHERE lt.lead_id = ${alias}.lead_id AND lt.user_id = ${alias}.owner_id AND lt.status != 'active')`;
+  `NOT EXISTS (SELECT 1 FROM lead_members lt WHERE lt.lead_id = ${alias}.lead_id AND lt.user_id = ${alias}.owner_id AND lt.status != 'active'
+    AND NOT (lt.status = 'closed' AND lt.closed_reason = 'handed_over' AND lt.do_not_contact = 0))`;
 
 /**
  * The follow-ups a person's own screens list. Marking a lead do not contact, or handing it over, leaves its follow-ups in the lists
@@ -489,6 +562,43 @@ export function heldUntil(leadId: number, userId: number): string | null {
   if (rules.daily_limit && callsToday(leadId) >= rules.daily_limit) until.push(indiaDayStart() + DAY_MS);
   const latest = Math.max(0, ...until.filter(Number.isFinite));
   return latest > Date.now() ? stamp(latest) : null;
+}
+
+export interface ClockCall { user_id: number | null; at: string; kind: 'call' | 'phone' | 'line'; listed: number; pending: number }
+/**
+ * heldUntil for many parts in one pass of a job: the calls of all these shared leads are read in one go and the rules once, so a pass
+ * over hundreds of parts does not ask the database about each of them. Gives the same answers as heldUntil. `calls`: every call on a
+ * lead, from the three places calls are kept; `listed` marks the ones the daily limit counts.
+ */
+export function callClocks(leadIds: readonly number[]) {
+  const rules = sharedRules();
+  const ids = JSON.stringify([...new Set(leadIds)]);
+  const these = '(SELECT value FROM json_each(?))';
+  const byLead = new Map<number, ClockCall[]>();
+  if (leadIds.length) {
+    for (const { lead_id, ...c } of all<ClockCall & { lead_id: number }>(
+      `SELECT c.lead_id, c.user_id, c.created_at AS at, 'call' AS kind, NOT EXISTS (SELECT 1 FROM phone_calls p WHERE p.call_id = c.id) AS listed, c.pending FROM calls c WHERE c.lead_id IN ${these}
+       UNION ALL SELECT lead_id, user_id, datetime(started_at), 'phone', 1, 0 FROM phone_calls WHERE lead_id IN ${these} AND deleted_at IS NULL AND (type = 'outgoing' OR answered = 1)
+       UNION ALL SELECT lead_id, actor_id, created_at, 'line', 0, 0 FROM activities WHERE lead_id IN ${these} AND type = 'call' AND hidden_at IS NULL AND actor_id IS NOT NULL`, ids, ids, ids,
+    )) (byLead.get(lead_id) ?? byLead.set(lead_id, []).get(lead_id)!).push(c);
+  }
+  const calls = (leadId: number) => byLead.get(leadId) ?? [];
+  const held = (leadId: number, userId: number): string | null => {
+    const rows = calls(leadId);
+    if (!rows.length) return null;
+    const until: number[] = [];
+    const openSince = minutesFromNow(-OPEN_CALL_MINUTES);
+    const others = rows.filter((c) => c.user_id !== userId);
+    const ongoing = others.filter((c) => c.kind === 'call' && c.pending === 1 && c.at >= openSince).map((c) => c.at).sort().at(-1);
+    if (ongoing) until.push(msOf(ongoing) + OPEN_CALL_MINUTES * 60_000);
+    const last = rules.gap_minutes ? others.map((c) => c.at).sort().at(-1) : undefined;
+    if (last) until.push(msOf(last) + rules.gap_minutes * 60_000);
+    const today = stamp(indiaDayStart());
+    if (rules.daily_limit && rows.filter((c) => c.listed && c.kind !== 'line' && c.at >= today).length >= rules.daily_limit) until.push(indiaDayStart() + DAY_MS);
+    const latest = Math.max(0, ...until.filter(Number.isFinite));
+    return latest > Date.now() ? stamp(latest) : null;
+  };
+  return { rules, calls, heldUntil: held };
 }
 
 /** 1 when the lead should wait at the end of this person's queue. Needs a leadView `l`. No parameters. */

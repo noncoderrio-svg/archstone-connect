@@ -3,7 +3,7 @@ import { GOALS, ROLE_GOALS, targetMet, type GoalKey, type Role } from '../../sha
 import { all, get } from '../db.ts';
 import { teamOf } from './hierarchy.ts';
 import { partnerOfPeopleSql } from './partnerClaims.ts';
-import { BOOKING_PERSON_SQL, anyShared, ints, personOf, sharedSql, visitBookerSql } from './sharedLeads.ts';
+import { BOOKING_PERSON_SQL, anyShared, chainLinkSql, ints, personOf, sharedSql, visitBookerSql } from './sharedLeads.ts';
 
 export const currentMonth = () => new Date(Date.now() + 5.5 * 3600000).toISOString().slice(0, 7);
 /** Midnight on the 1st of a month in India, written as the matching stored UTC time (the evening before, 18:30). */
@@ -25,8 +25,30 @@ export function creditSql(userId: number, person: string) {
   const own = `(l.owner_id = ${id} OR l.presales_id = ${id})`;
   return anyShared() ? `(CASE WHEN ${sharedSql('l.id')} THEN ${person} = ${id} ELSE ${own} END)` : own;
 }
-export const stageCredit = (userId: number) => creditSql(userId, personOf('activities', 'a'));
-export const visitCredit = (userId: number) => creditSql(userId, visitBookerSql('v'));
+/**
+ * A stage line (`a`, leads `l`). On a shared lead also a line that reached them with a lead that moved to them, or that is on the
+ * other end of their hand-off chain ('activity_seen'), while they still have the lead: any other lead credits its owner and its
+ * pre-sales for every such line on it, and nobody who no longer has it.
+ */
+export const stageCredit = (userId: number) => {
+  const id = ints([userId]);
+  const theirs = `(${personOf('activities', 'a')} = ${id} OR EXISTS (SELECT 1 FROM lead_work_owner so WHERE so.kind = 'activity_seen' AND so.ref_id = a.id AND so.user_id = ${id}))
+    AND EXISTS (SELECT 1 FROM lead_members sp WHERE sp.lead_id = l.id AND sp.user_id = ${id} AND sp.status != 'removed')`;
+  return anyShared() ? `(CASE WHEN ${sharedSql('l.id')} THEN ${theirs} ELSE (l.owner_id = ${id} OR l.presales_id = ${id}) END)` : creditSql(userId, 'a.actor_id');
+};
+/**
+ * A telecaller's credit for a visit (`v`, leads `l`). On a shared lead: they booked it, or it is theirs now and whoever booked it was
+ * no telecaller (their manager, while holding the lead before giving it back): any other lead credits its owner for that visit too.
+ * Or it was booked on the lead they handed over, for whoever has it now: any other lead credits its pre-sales for that visit.
+ */
+export const visitCredit = (userId: number) => {
+  const id = ints([userId]);
+  const booker = visitBookerSql('v');
+  const handedOn = `EXISTS (SELECT 1 FROM lead_members cg JOIN lead_members cq ON ${chainLinkSql('cg', 'cq')}
+    WHERE cg.lead_id = v.lead_id AND cg.user_id = ${id} AND cq.user_id = ${personOf('site_visits', 'v')} AND v.created_at >= cg.closed_at)`;
+  const theirs = `(${booker} = ${id} OR (${personOf('site_visits', 'v')} = ${id} AND (SELECT bu.role FROM users bu WHERE bu.id = ${booker}) != 'telecaller') OR ${handedOn})`;
+  return anyShared() ? `(CASE WHEN ${sharedSql('l.id')} THEN ${theirs} ELSE (l.owner_id = ${id} OR l.presales_id = ${id}) END)` : creditSql(userId, booker);
+};
 export const bookingCredit = (userId: number) => creditSql(userId, BOOKING_PERSON_SQL);
 
 /** Who a visit (`v`) counts for: its host, and on a shared lead the person who booked it. */
@@ -36,11 +58,15 @@ export const visitPersonSql = () => (anyShared() ? `CASE WHEN ${sharedSql('v.lea
  * the partner pages: a number that moves there for someone else's work would tell of it. Needs leads `l`.
  */
 const partnerCredit = (userId: number, person: string) => (anyShared() ? `AND (NOT ${sharedSql('l.id')} OR ${person} IN (${ints([userId, ...teamOf(userId)])}))` : '');
-/** Visits (`v`) this person hosted or booked. On a shared lead only the ones that are theirs. */
+/**
+ * Visits (`v`) this person hosted or booked. On a shared lead only the ones that are theirs, and the ones they booked themself for
+ * someone else's part (a manager on a lead of their team): the credit any other lead gives them. Nobody gets credit for a visit a
+ * colleague booked.
+ */
 export const ownVisitSql = (userId: number) => {
   const id = ints([userId]);
   const own = `(v.host_id = ${id} OR v.created_by = ${id})`;
-  return anyShared() ? `(CASE WHEN ${sharedSql('v.lead_id')} THEN ${visitBookerSql('v')} = ${id} ELSE ${own} END)` : own;
+  return anyShared() ? `(CASE WHEN ${sharedSql('v.lead_id')} THEN (${visitBookerSql('v')} = ${id} OR v.created_by = ${id}) ELSE ${own} END)` : own;
 };
 /** The project of a lead (`l`) as `person` has it: their own on a shared lead. */
 export const projectOfSql = (person: string) => (anyShared()

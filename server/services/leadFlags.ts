@@ -14,7 +14,7 @@ import { all, get, getSetting, minutesFromNow } from '../db.ts';
 import type { Clause } from './filters.ts';
 import { maskPhone, phoneMasked } from './core.ts';
 import { livePeople } from './leadPresence.ts';
-import { isShared, leadView, memberOf, workOn, workSql } from './sharedLeads.ts';
+import { isShared, leadView, memberOf, personSql, seesPart, workOn, workSql } from './sharedLeads.ts';
 
 export const TEAM_WINDOW_DAYS = 7;
 export const RECENT_CALL_MINUTES = 30;
@@ -50,12 +50,17 @@ export const CALL_ANYWAY_TITLE = 'Called despite warning';
 const COMMENT_SQL = `a.hidden_at IS NULL AND a.actor_id IS NOT NULL AND a.body != ''
   AND ((a.type = 'note' AND a.title IN (${HAND_WRITTEN_NOTE_TITLES.map((t) => `'${t}'`).join(',')})) OR a.type = 'call')`;
 
-/** Every (lead, person, what, when) in the window, from the three places calls are kept plus comments. */
-function peopleSql(leadFilter: string) {
-  return `SELECT c.lead_id, c.user_id, c.created_at AS at, 'called' AS kind FROM calls c WHERE ${leadFilter.replace(/\$/g, 'c')} AND c.created_at >= ?
-    UNION ALL SELECT p.lead_id, p.user_id, datetime(p.started_at), 'called' FROM phone_calls p WHERE ${leadFilter.replace(/\$/g, 'p')} AND p.deleted_at IS NULL AND datetime(p.started_at) >= ?
-    UNION ALL SELECT a.lead_id, a.actor_id, a.created_at, 'called' FROM activities a WHERE ${leadFilter.replace(/\$/g, 'a')} AND a.type = 'call' AND a.hidden_at IS NULL AND a.actor_id IS NOT NULL AND a.created_at >= ?
-    UNION ALL SELECT a.lead_id, a.actor_id, a.created_at, 'commented' FROM activities a WHERE ${leadFilter.replace(/\$/g, 'a')} AND ${COMMENT_SQL} AND a.created_at >= ?`;
+/**
+ * Every (lead, person, what, when) in the window, from the three places calls are kept plus comments. On a shared lead only what the
+ * viewer may read: a call or comment is counted when its line is on their timeline under the person's name, by the timeline's own rule.
+ * So the manager, site head or earlier owner whose line they read is counted, as on any other lead, and a colleague never is.
+ */
+function peopleSql(leadFilter: string, viewer: SessionUser) {
+  const line = (a: string) => `${workSql(viewer, 'activities', a)} AND ${personSql(viewer, 'pu', `${a}.lead_id`)} != 'Office'`;
+  return `SELECT c.lead_id, c.user_id, c.created_at AS at, 'called' AS kind FROM calls c WHERE ${leadFilter.replace(/\$/g, 'c')} AND c.created_at >= ? AND ${workOn(viewer, 'c.lead_id', 'c.user_id')}
+    UNION ALL SELECT p.lead_id, p.user_id, datetime(p.started_at), 'called' FROM phone_calls p WHERE ${leadFilter.replace(/\$/g, 'p')} AND p.deleted_at IS NULL AND datetime(p.started_at) >= ? AND ${workOn(viewer, 'p.lead_id', 'p.user_id')}
+    UNION ALL SELECT a.lead_id, a.actor_id, a.created_at, 'called' FROM activities a JOIN users pu ON pu.id = a.actor_id WHERE ${leadFilter.replace(/\$/g, 'a')} AND a.type = 'call' AND a.hidden_at IS NULL AND a.actor_id IS NOT NULL AND a.created_at >= ? AND ${line('a')}
+    UNION ALL SELECT a.lead_id, a.actor_id, a.created_at, 'commented' FROM activities a JOIN users pu ON pu.id = a.actor_id WHERE ${leadFilter.replace(/\$/g, 'a')} AND ${COMMENT_SQL} AND a.created_at >= ? AND ${line('a')}`;
 }
 
 // ---------- Possible duplicates: ONE rule, used by the tag, the `flag=duplicate` filter and the Duplicates page ----------
@@ -296,10 +301,15 @@ const duplicateIds = (viewer: SessionUser) => cachedDuplicates(viewer).ids;
 /** How many duplicate groups this viewer can see (at most a minute old), for the "Duplicates (N)" button. */
 export const duplicateGroupCount = (viewer: SessionUser) => cachedDuplicates(viewer).groups;
 
-/** What a person is on a shared lead, for anyone but an admin: the owner of their own part, or the pre-sales once they handed it over. */
-function partRole(leadId: number, userId: number | null): TeamPerson['role'] {
-  const part = memberOf(leadId, userId);
-  if (!part || part.status === 'removed') return '';
+/**
+ * What a person is on a shared lead, for anyone but an admin: the owner of their own part, or the pre-sales once they handed it over.
+ * Only for people whose part the viewer may read (a site head reads by project). Anyone else whose line they read (their manager, an
+ * earlier owner) has no role in their eyes, with or without a part of their own. Whoever the viewer's own view of the lead names as
+ * its owner or pre-sales (the person they handed it to) has that role first: see the callers of this function.
+ */
+function partRole(viewer: SessionUser, leadId: number, userId: number | null): TeamPerson['role'] {
+  const part = userId != null ? memberOf(leadId, userId) : undefined;
+  if (!part || part.status === 'removed' || !seesPart(viewer, part)) return '';
   return part.closed_reason === 'handed_over' ? 'pre-sales' : 'owner';
 }
 
@@ -320,18 +330,25 @@ export function leadFlags(leadIds: number[], viewer: SessionUser, options: { ski
   ).map((l) => [l.id, l]));
   const since = minutesFromNow(-TEAM_WINDOW_DAYS * 1440);
   const rows = all<{ lead_id: number; user_id: number; kind: string; at: string; name: string }>(
-    `SELECT x.lead_id, x.user_id, x.kind, MAX(x.at) AS at, u.name FROM (${peopleSql(`$.lead_id IN ${IN_IDS}`)}) x
-     JOIN users u ON u.id = x.user_id WHERE ${workOn(viewer, 'x.lead_id', 'x.user_id')} GROUP BY x.lead_id, x.user_id, x.kind`,
+    `SELECT x.lead_id, x.user_id, x.kind, MAX(x.at) AS at, u.name FROM (${peopleSql(`$.lead_id IN ${IN_IDS}`, viewer)}) x
+     JOIN users u ON u.id = x.user_id GROUP BY x.lead_id, x.user_id, x.kind`,
     json(leadIds), since, json(leadIds), since, json(leadIds), since, json(leadIds), since,
   );
   const people = new Map<string, TeamPerson>();
   // Whoever has a part of a shared lead is its owner as far as anyone but an admin can tell. Someone with no part, such as a
   // manager who wrote a note, has no role, as on any other lead.
   const parted = viewer.role === 'admin' ? new Set<number>() : new Set(all<{ lead_id: number }>(`SELECT DISTINCT lead_id FROM lead_members WHERE lead_id IN ${IN_IDS}`, json(leadIds)).map((r) => r.lead_id));
+  // On those the owner and pre-sales are the ones the viewer's own view of the lead names, as its page header does.
+  if (parted.size) {
+    for (const id of parted) holders.delete(id);
+    const v = leadView(viewer);
+    for (const l of all<{ id: number; owner_id: number | null; presales_id: number | null }>(`SELECT l.id, l.owner_id, l.presales_id FROM ${v.from} l WHERE l.id IN ${IN_IDS} AND l.shared = 1`, json(leadIds))) holders.set(l.id, l);
+  }
+  const roleOf = (lead: { owner_id: number | null; presales_id: number | null } | undefined, userId: number) => (lead?.owner_id === userId ? 'owner' : lead?.presales_id === userId ? 'pre-sales' : '');
   for (const r of rows) {
     const key = `${r.lead_id}:${r.user_id}`;
     const lead = holders.get(r.lead_id);
-    const role = parted.has(r.lead_id) ? partRole(r.lead_id, r.user_id) : lead?.owner_id === r.user_id ? 'owner' : lead?.presales_id === r.user_id ? 'pre-sales' : '';
+    const role = roleOf(lead, r.user_id) || (parted.has(r.lead_id) ? partRole(viewer, r.lead_id, r.user_id) : '');
     const p = people.get(key) ?? { id: r.user_id, name: r.name, last_at: r.at, is_owner: Boolean(role), role, called_at: null, commented_at: null };
     if (r.kind === 'called') p.called_at = r.at; else p.commented_at = r.at;
     if (r.at > p.last_at) p.last_at = r.at;
@@ -362,7 +379,7 @@ export function flagFilter(flag: unknown, viewer: SessionUser): Clause {
   if (flag === 'callers') {
     const since = minutesFromNow(-TEAM_WINDOW_DAYS * 1440);
     return {
-      where: [`l.id IN (SELECT x.lead_id FROM (${peopleSql('$.lead_id IS NOT NULL')}) x WHERE ${workOn(viewer, 'x.lead_id', 'x.user_id')} GROUP BY x.lead_id HAVING COUNT(DISTINCT x.user_id) >= 2)`],
+      where: [`l.id IN (SELECT x.lead_id FROM (${peopleSql('$.lead_id IS NOT NULL', viewer)}) x GROUP BY x.lead_id HAVING COUNT(DISTINCT x.user_id) >= 2)`],
       params: [since, since, since, since],
     };
   }
@@ -379,21 +396,22 @@ const label = (p: { name: string; role: string }) => (p.role ? `${p.name} (${p.r
  * Before someone calls: who else called in the last 30 minutes, who is on a call with it now, and whether the lead
  * belongs to someone else. `dialer` is for calling lists that already hand each number to one person.
  * Returns the warning to show, or null when there is nothing to warn about. `lead` is the viewer's own view. On a shared lead only
- * people whose work the viewer may see are in it: a caller reads nothing about colleagues, and a manager reads about their own team
- * what any other lead says.
+ * people whose work the viewer may see are in it, and those whose call is a line on the viewer's timeline (their manager, a site head):
+ * a caller reads nothing about colleagues, and everyone reads what any other lead says.
  */
 export function callWarning(lead: { id: number; owner_id: number | null; presales_id: number | null }, viewer: SessionUser, options: { dialer?: boolean } = {}) {
   const hidden = viewer.role !== 'admin' && isShared(lead.id);
   const since = minutesFromNow(-RECENT_CALL_MINUTES);
   const rows = all<{ user_id: number; at: string; name: string }>(
     `SELECT x.user_id, MAX(x.at) AS at, u.name FROM (
-       SELECT c.user_id, c.created_at AS at FROM calls c WHERE c.lead_id = ? AND c.created_at >= ?
-       UNION ALL SELECT p.user_id, datetime(p.started_at) FROM phone_calls p WHERE p.lead_id = ? AND p.deleted_at IS NULL AND datetime(p.started_at) >= ?
-       UNION ALL SELECT a.actor_id, a.created_at FROM activities a WHERE a.lead_id = ? AND a.type = 'call' AND a.hidden_at IS NULL AND a.actor_id IS NOT NULL AND a.created_at >= ?
-     ) x JOIN users u ON u.id = x.user_id WHERE x.user_id != ? AND ${workOn(viewer, String(Number(lead.id)), 'x.user_id')} GROUP BY x.user_id ORDER BY at DESC`,
+       SELECT c.user_id, c.created_at AS at FROM calls c WHERE c.lead_id = ? AND c.created_at >= ? AND ${workOn(viewer, 'c.lead_id', 'c.user_id')}
+       UNION ALL SELECT p.user_id, datetime(p.started_at) FROM phone_calls p WHERE p.lead_id = ? AND p.deleted_at IS NULL AND datetime(p.started_at) >= ? AND ${workOn(viewer, 'p.lead_id', 'p.user_id')}
+       UNION ALL SELECT a.actor_id, a.created_at FROM activities a JOIN users pu ON pu.id = a.actor_id WHERE a.lead_id = ? AND a.type = 'call' AND a.hidden_at IS NULL AND a.actor_id IS NOT NULL AND a.created_at >= ?
+         AND ${workSql(viewer, 'activities', 'a')} AND ${personSql(viewer, 'pu', 'a.lead_id')} != 'Office'
+     ) x JOIN users u ON u.id = x.user_id WHERE x.user_id != ? GROUP BY x.user_id ORDER BY at DESC`,
     lead.id, since, lead.id, since, lead.id, since, viewer.id,
   );
-  const roleOf = (userId: number | null) => (userId != null && userId === lead.owner_id ? 'owner' : userId != null && userId === lead.presales_id ? 'pre-sales' : hidden ? partRole(lead.id, userId) : '');
+  const roleOf = (userId: number | null) => (userId != null && userId === lead.owner_id ? 'owner' : userId != null && userId === lead.presales_id ? 'pre-sales' : hidden ? partRole(viewer, lead.id, userId) : '');
   const recent = rows.map((r) => ({ id: r.user_id, name: r.name, role: roleOf(r.user_id), at: r.at, ago: minutesAgo(r.at) }));
   const live = (livePeople([lead.id], viewer.id, viewer).get(lead.id) ?? []).filter((p) => p.mode === 'calling');
   const holder = viewer.id === lead.owner_id || viewer.id === lead.presales_id;
