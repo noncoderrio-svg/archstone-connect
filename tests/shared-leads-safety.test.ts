@@ -132,12 +132,13 @@ test('a visit handed over with the lead: both see it, each reads their own name,
   await ok('POST', `/visits/${visit}/confirm`, 'ann');
   assert.ok((await see('ann', id)).timeline.some((t: any) => t.title === 'Customer confirmed the site visit' && t.actor === 'ann'));
   await ok('POST', `/visits/${visit}/checkin`, 'cm', { otp: k.db.get('SELECT otp FROM site_visits WHERE id = ?', visit).otp });
-  // The receiver's own words about it stay theirs.
+  // What the receiver writes about it is on the lead she handed over, as its pre-sales reads on any other lead. Never for bob.
   await ok('POST', `/visits/${visit}/complete`, 'cm', { status: 'Completed', rating: 4, feedback: 'cm says yes', next_step: 'negotiation' });
   assert.ok(JSON.stringify(await see('cm', id)).includes('cm says yes'));
   const hers = [await see('ann', id), await visitsOf('ann', id)];
-  assert.ok(!JSON.stringify(hers).includes('cm says yes'));
-  assert.deepEqual(hers[1].map((v: any) => [v.status, v.rating, v.feedback, v.next_step]), [['Completed', null, '', '']]);
+  assert.ok(JSON.stringify(hers[0]).includes('cm says yes'));
+  assert.deepEqual(hers[1].map((v: any) => [v.status, v.rating, v.feedback, v.next_step]), [['Completed', 4, 'cm says yes', 'negotiation']]);
+  assert.ok(!JSON.stringify([await see('bob', id), await visitsOf('bob', id)]).includes('cm says yes'));
   const { visitPersonSql } = await import('../server/services/targets.ts');
   assert.equal(k.db.get(`SELECT ${visitPersonSql()} AS who FROM site_visits v WHERE v.id = ?`, visit).who, k.ids.ann);
   // One stage for the lead that was handed over, as its pre-sales reads on any other lead.

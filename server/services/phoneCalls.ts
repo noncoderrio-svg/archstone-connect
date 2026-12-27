@@ -11,7 +11,7 @@ import { logActivity, markResponded } from './leads.ts';
 import { screenProtection } from './screen.ts';
 import { applyCallLog, deleteParked, deleteRecording, fileParked, knowsNumberSql, matchPhoneCall, unfileRecording } from './recordings.ts';
 import {
-  canSeeWork, isShared, leadView, memberOf, membersOf, partLead, personSql, seesPerson, tagWork, tellAdmins, untagWork, viewLead, workPeople, workSql,
+  canSeeWork, isShared, leadView, memberOf, membersOf, otherEnd, partLead, personSql, seesPerson, tagWork, tellAdmins, untagWork, viewLead, workPeople, workSql,
 } from './sharedLeads.ts';
 
 // ---------- Sync policy ----------
@@ -261,6 +261,9 @@ export function quietRow(leadId: number, type: string, title: string, body: stri
   if (isShared(leadId)) {
     untagWork('activity', id); // An id can be used again after its row was deleted.
     if (forUser != null && forUser !== actorId) tagWork('activity', id, forUser, leadId);
+    // On either end of a hand-off chain the row is on the lead of the other end too, as every line is: see logActivity.
+    const other = otherEnd(leadId, forUser ?? actorId);
+    if (other) tagWork('activity_seen', id, other.user_id, leadId);
   }
   return id;
 }

@@ -3,7 +3,7 @@ import { all, get, getSetting, nowIso, run, tx } from '../db.ts';
 import { alertUser } from './alerts.ts';
 import { broadcast, normalizePhone, notify } from './core.ts';
 import { matchRoute, nextFromRoute, sharePlan } from './routing.ts';
-import { chainOf, holderFor, isShared, memberOf, membersOf, restoreOwnSide, scorePart, settleConsent, shareNewLead, tagWork, tellAdmins, touchPart, typedConsent, untagWork, updatePart, type Member } from './sharedLeads.ts';
+import { isShared, memberOf, membersOf, otherEnd, restoreOwnSide, scorePart, settleConsent, shareNewLead, tagWork, tellAdmins, touchPart, typedConsent, untagWork, updatePart } from './sharedLeads.ts';
 import { assignmentExclusions, featureOn } from './workplace.ts';
 import { runWorkflows } from './workflows.ts';
 import { rescore } from './scoring.ts';
@@ -54,9 +54,10 @@ export function logActivity(leadId: number, type: string, title: string, body = 
       run('UPDATE leads SET last_activity_at = ?, updated_at = ? WHERE id = ?', nowIso(), nowIso(), leadId);
     }
   }
-  // A line on a part that was handed over is on the lead of who has it now, as on any other lead.
-  const holder = whose != null ? holderFor(leadId, whose) : undefined;
-  if (holder) tagWork('activity_seen', id, holder.user_id, leadId);
+  // A line on either end of a hand-off chain is on the lead of the other end too, as the pre-sales and the owner of any other lead
+  // both read every line: whoever has the lead reads what is done on the part that was handed over, and the other way round.
+  const other = whose != null ? otherEnd(leadId, whose) : undefined;
+  if (other) tagWork('activity_seen', id, other.user_id, leadId);
   return id;
 }
 
@@ -229,14 +230,12 @@ function changePartStage(lead: any, stage: string, actorId: number | null, lostR
   if (!part || part.status === 'removed') throw new HttpError(400, 'Choose whose part to change.');
   if (stage === part.stage || (part.stage === 'Booked' && !opts.byHand)) return;
   if (stage === 'Lost' && !lostReason) throw new HttpError(400, 'Please choose a lost reason.');
-  // A lead that was handed over has one stage, for its pre-sales and for who has it now, and both read the line: see chainOf.
-  const chain = chainOf(lead.id, part.user_id);
-  const others = [chain.giver, chain.holder].filter((m): m is Member => m != null && m.user_id !== part.user_id);
+  // A lead that was handed over has one stage, for its pre-sales and for who has it now, and both read the line and are scored again:
+  // see chainOf. updatePart, logActivity and rescore each see to the other end.
   tx(() => {
-    for (const m of [part, ...others]) updatePart(lead.id, m.user_id, { stage, lost_reason: stage === 'Lost' ? lostReason : '' });
-    const line = logActivity(lead.id, 'stage', viaTitle(`Stage: ${part.stage} → ${stage}`, opts.via), lostReason, actorId, { for: part.user_id });
-    for (const m of others) tagWork('activity_seen', line, m.user_id, lead.id);
-    for (const m of [part, ...others]) scorePart(lead.id, m.user_id);
+    updatePart(lead.id, part.user_id, { stage, lost_reason: stage === 'Lost' ? lostReason : '' });
+    logActivity(lead.id, 'stage', viaTitle(`Stage: ${part.stage} → ${stage}`, opts.via), lostReason, actorId, { for: part.user_id });
+    scorePart(lead.id, part.user_id);
   });
   broadcast('leads');
   // The rules run on this person's own part.

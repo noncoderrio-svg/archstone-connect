@@ -24,7 +24,7 @@ import { dismissDuplicates, duplicatesPage } from '../services/duplicates.ts';
 import { leavePresence, livePeople, touchPresence, type LivePerson } from '../services/leadPresence.ts';
 import {
   NOT_A_COPY_SQL, addPeople, anyShared, assertSharingOn, canSeeWork, canShare, changePerson, closePart, deleteOwnSide, eraseSharedLead, giveOpenWork, isShared,
-  holderFor, leadView, listedTaskSql, mayOpenPeople, memberOf, membersOf, mergeSharedLeads, movePart, onlyPartSeen, partFor, partLead, peopleOn, peopleOptions, peoplePage, personSql,
+  holderFor, leadView, listedTaskSql, mayOpenPeople, memberOf, membersOf, mergeSharedLeads, movePart, onlyPartSeen, otherEnd, partFor, partLead, peopleOn, peopleOptions, peoplePage, personSql,
   removeOwnMark, removePerson, restoreOwnSide, scorePart, shareLeads, sharedRules, shownApproval, stopEveryone, syncSharedLead, takesWork, tellAdmins, updatePart, viewLead, visitWordsSql,
   workLead, workPeople, workRows, workSql,
   type Member, type PartFields,
@@ -428,10 +428,12 @@ function editSharedLead(req: Request, lead: any, input: SharedEdit, person: numb
   tx(() => {
     const part = !admin || person != null || Object.keys(written).length ? partFor(req.user, lead, person) : null;
     if (input.name !== undefined || input.phone !== undefined) run('UPDATE leads SET name = ?, phone = ? WHERE id = ?', input.name ?? lead.name, input.phone ?? lead.phone, lead.id);
-    const main = part?.user_id === get<any>('SELECT owner_id FROM leads WHERE id = ?', lead.id)?.owner_id;
+    // The pre-sales of a lead the main person holds edits that very lead: see chainOf.
+    const mainId = get<any>('SELECT owner_id FROM leads WHERE id = ?', lead.id)?.owner_id;
+    const main = part != null && (part.user_id === mainId || otherEnd(lead.id, part.user_id)?.user_id === mainId);
     const toLead: PartFields = admin || main ? { ...needs } : {};
-    if (main && written.notes !== undefined) toLead.notes = written.notes;
-    if (main && written.profile !== undefined) toLead.profile = written.profile;
+    if (part?.user_id === mainId && written.notes !== undefined) toLead.notes = written.notes;
+    if (part?.user_id === mainId && written.profile !== undefined) toLead.profile = written.profile;
     if (admin) {
       if (Object.keys(needs).length) for (const m of membersOf(lead.id, 'on_lead')) updatePart(lead.id, m.user_id, needs);
       if (project !== undefined) (part ? written : toLead).project_id = project;

@@ -80,11 +80,12 @@ async function bobs(id: number) {
   return out;
 }
 
-type Go = <T>(what: string, act: () => Promise<T>, opts?: { byAdmin?: boolean }) => Promise<T>;
+type Go = <T>(what: string, act: () => Promise<T>, opts?: { byAdmin?: boolean; sold?: boolean }) => Promise<T>;
 /**
  * The same steps on a lead with one owner, a shared lead where ann is the main person, and one where she is not. Each step goes through
- * `go`: on the shared leads bob's pages are read before and after it and must not differ by a word. An admin who gives the lead back
- * also makes that person the main person, which is the admin's own doing: where bob was the main person that step is not compared.
+ * `go`: on the shared leads bob's pages are read before and after it and must not differ by a word. That holds for an admin who gives
+ * the lead back too: the returning person takes the place the holder had, and bob stays the main person where he was.
+ * `sold`: the booking is approved. A sale closes every other part of a shared lead (spec section 7), so bob's pages are not compared.
  */
 async function twins(play: (id: number, go: Go) => Promise<unknown>) {
   const make = () => k.lead({ owner_id: k.ids.ann, presales_id: k.ids.ann, stage: 'Contacted' });
@@ -95,7 +96,7 @@ async function twins(play: (id: number, go: Go) => Promise<unknown>) {
   for (const [id, kind] of [[one, 'one owner'], [main, 'shared, ann is the main person'], [second, 'shared, bob is the main person']] as const) {
     age(id);
     const go: Go = async (what, act, opts = {}) => {
-      const watch = id !== one && !(opts.byAdmin && id === second);
+      const watch = id !== one && !opts.sold;
       const was = watch ? await bobs(id) : {};
       const answer = await act();
       if (watch) assert.deepEqual(await bobs(id), was, `${kind}: bob's pages after "${what}"`);
@@ -118,7 +119,7 @@ before(async () => {
   await k.addUser('sm', 'closing_manager', [k.p1]);
   k.db.run('UPDATE users SET manager_id = ? WHERE id = ?', k.ids.boss, k.ids.dee);
   k.db.run('UPDATE users SET manager_id = ? WHERE id = ?', k.ids.sm, k.ids.cm2);
-  for (const who of ['ann', 'boss', 'cm2', 'sm', 'dee']) for (const action of ['lead.reassign', 'reports.view', 'visit.checkin']) k.db.run('INSERT OR REPLACE INTO user_permissions(user_id, action, allowed) VALUES(?, ?, 1)', k.ids[who], action);
+  for (const who of ['ann', 'boss', 'cm2', 'sm', 'dee']) for (const action of ['lead.reassign', 'reports.view', 'visit.checkin', 'unit.hold', 'unit.book']) k.db.run('INSERT OR REPLACE INTO user_permissions(user_id, action, allowed) VALUES(?, ?, 1)', k.ids[who], action);
   names = Object.fromEntries(Object.entries(k.ids).map(([name, id]) => [id, name]));
 });
 after(() => k.stop());
@@ -151,7 +152,8 @@ test('given back after two holders: the owner reads what every holder did, by na
     // The follow-up a holder set is hers now: whoever set it is off the lead, and somebody has to be reminded of it.
     assert.deepEqual([await upcoming(id, 'ann'), await owners(id, 'ann')], [[`Call back ${at(3)} CM2 TASK`], ['ann']]);
     assert.deepEqual(['ann', 'cm2', 'sm', 'bob'].map((who) => k.part(id, who).status), ['active', 'removed', 'removed', 'active']);
-    assert.equal(k.raw(id).owner_id, k.ids.ann);
+    // She took the place the last holder had: the main person where she was it before, and bob stays it where he was.
+    assert.equal(k.raw(id).owner_id, id === t.main ? k.ids.ann : k.ids.bob);
   }
 });
 
@@ -328,4 +330,184 @@ test('a stage set by either while the lead is away is the stage of the lead for 
   });
   assert.deepEqual(t.answer.first, [['cm2', 'ann', 'Qualified'], ['cm2', 'ann', 'Qualified'], ['cm2', 'ann', 'Qualified']]);
   assert.deepEqual([t.answer.then, t.answer.line], [['Working Deal', 'Working Deal'], ['Stage: Qualified → Working Deal |  <cm2>']]);
+});
+
+// ---------------------------------------------------------------- 6. one part going on: the deal, the flat, the visit, the edits
+
+const newFlat = () => k.db.run(`INSERT INTO units(project_id, tower, floor, number, price_lakhs) VALUES(?, 'H', 1, ?, 90)`, k.p1, `H${flats += 1}`).id as number;
+const hold = (id: number, who: string, unit: number) => does('POST', `/units/${unit}/hold`, who, { lead_id: id });
+const ask = (id: number, who: string, type: 'booking' | 'discount', unit: number) =>
+  does('POST', '/approvals', who, { type, lead_id: id, unit_id: unit, amount_lakhs: 80, discount_percent: type === 'discount' ? 5 : 0, note: `${who} asks` });
+const approve = (id: number) => does('POST', `/approvals/${k.db.get('SELECT id FROM approvals WHERE lead_id = ? ORDER BY id DESC LIMIT 1', id).id}/review`, 'admin', { approve: true });
+const moveVisit = (id: number, who: string, days: number) =>
+  does('POST', `/visits/${k.db.get('SELECT id FROM site_visits WHERE lead_id = ? ORDER BY id DESC LIMIT 1', id).id}/reschedule`, who, { scheduled_at: at(days) });
+const endVisit = (id: number, who: string, status: string) =>
+  does('POST', `/visits/${k.db.get('SELECT id FROM site_visits WHERE lead_id = ? ORDER BY id DESC LIMIT 1', id).id}/complete`, who, { status });
+const setStage = (id: number, who: string, stage: string) => does('POST', `/leads/${id}/stage`, who, { stage, ...(stage === 'Lost' ? { lost_reason: 'Budget' } : {}) });
+const cancelBooking = (id: number, who: string) =>
+  does('POST', `/bookings/${k.db.get('SELECT id FROM bookings WHERE lead_id = ? ORDER BY id DESC LIMIT 1', id).id}/cancel`, who, { reason: 'changed their mind' });
+const edit = (id: number, who: string, body: unknown) => does('PATCH', `/leads/${id}`, who, body);
+const tag = (id: number, who: string, labels: string[]) => does('POST', `/leads/${id}/labels`, who, { labels });
+const result = (id: number, who: string, disposition: string) => does('POST', `/leads/${id}/call`, who, { disposition, notes: `${who} called` });
+/** What the lead itself says to one person: the deal, the customer's wishes, the visit and its follow-up. */
+async function facts(id: number, who: string) {
+  const r = await call('GET', `/leads/${id}`, who);
+  if (r.status !== 200) return r.status;
+  const d = r.data;
+  const list = ((await call('GET', '/leads?pageSize=200', who)).data.leads as any[]).find((l) => l.id === id);
+  return {
+    owner: d.lead.owner_name, stage: d.lead.stage, stopped: d.lead.do_not_contact, booked: Boolean(d.booking), budget: d.lead.budget_lakhs, wants: d.lead.configuration,
+    tags: JSON.stringify(d.lead.labels), last: d.lead.last_disposition, score: d.lead.score, heat: d.lead.temperature,
+    open: (d.tasks as any[]).filter((t) => !t.completed_at).map((t) => `${t.type} ${t.due_at}`), visits: (d.visits as any[]).map((v) => `${v.status} ${v.scheduled_at}`),
+    listed: list ? [list.stage, list.score, list.next_task_at ?? null] : null,
+  };
+}
+const three = async (id: number, ...who: string[]) => Object.fromEntries(await Promise.all(who.map(async (w) => [w, await facts(id, w)] as const)));
+
+test('handed over, flat held, visit booked and moved, booking asked and approved: sold for the telecaller and her manager too, and neither can undo it', async () => {
+  const t = await twins(async (id, go) => {
+    const flat = newFlat();
+    const steps = [await go('ann holds a flat', () => hold(id, 'ann', flat)), await go('ann hands to cm2', () => hand(id, 'ann', 'cm2')), await go('cm2 books a visit', () => visit(id, 'cm2')),
+      await go('cm2 moves the visit', () => moveVisit(id, 'cm2', 3)), await go('cm2 asks for the booking', () => ask(id, 'cm2', 'booking', flat))];
+    const asked = await three(id, 'ann', 'boss', 'cm2');
+    steps.push(await go('the admin approves', () => approve(id), { sold: true }));
+    const sold = await three(id, 'ann', 'boss', 'cm2');
+    const pages = { ann: await page(id, 'ann'), boss: await page(id, 'boss'), cm2: await held(id, 'cm2') };
+    const tries = [await go('ann sets a stage', () => setStage(id, 'ann', 'Contacted')), await go('boss marks it lost', () => setStage(id, 'boss', 'Lost')), await go('cm2 sets a stage', () => setStage(id, 'cm2', 'Working Deal')),
+      await go('ann cancels the booking', () => cancelBooking(id, 'ann')), await go('boss cancels the booking', () => cancelBooking(id, 'boss'))];
+    const still = await three(id, 'ann', 'boss', 'cm2');
+    const undone = await go('the admin cancels the booking', () => cancelBooking(id, 'admin'));
+    return { steps, asked, sold, pages, tries, still, undone, after: await three(id, 'ann', 'boss', 'cm2'), lines: await newest(id, 'ann', 2) };
+  });
+  const a = t.answer;
+  assert.deepEqual(a.steps, [200, 200, 201, 200, 201, 200]);
+  for (const who of ['ann', 'boss', 'cm2']) {
+    assert.deepEqual([a.asked[who].visits, a.asked[who].open], [[`Scheduled ${at(3)}`], [`Site Visit ${at(3)}`]], `${who}: the follow-up moved with the visit`);
+    assert.deepEqual([a.sold[who].owner, a.sold[who].stage, a.sold[who].booked, a.sold[who].stopped, a.sold[who].listed[0]], ['cm2', 'Booked', true, 0, 'Booked'], `${who} reads the sale`);
+    assert.deepEqual(a.still[who], a.sold[who], `${who}: nothing changed`);
+    assert.deepEqual([a.after[who].stage, a.after[who].booked], ['Working Deal', false]);
+  }
+  assert.deepEqual([a.sold.ann, a.sold.boss], [a.sold.cm2, a.sold.cm2], 'the three read one lead');
+  assert.deepEqual(a.pages.boss, a.pages.ann);
+  for (const line of ['Booking approved |  <Administrator>', 'Stage: Site Visit Scheduled → Booked | ₹80 Lakhs <Administrator>', 'Booking approval requested | cm2 asks <cm2>', 'Site visit scheduled']) {
+    assert.ok(a.pages.ann.lines.some((l: string) => l.startsWith(line)), line);
+  }
+  const no = '403 Only an admin or site head can change a booked lead.';
+  assert.deepEqual(a.tries.slice(0, 3), [no, no, no]);
+  assert.ok(a.tries.slice(3).every((x: unknown) => String(x).startsWith('403')), JSON.stringify(a.tries));
+  assert.deepEqual([a.undone, a.lines], [200, ['Booking cancelled | changed their mind <Administrator>', 'Stage: Booked → Working Deal |  <Administrator>']]);
+  for (const id of [t.main, t.second]) {
+    assert.deepEqual(['ann', 'cm2', 'bob'].map((who) => [k.part(id, who).status, k.part(id, who).closed_reason, k.part(id, who).stage]),
+      [['closed', 'handed_over', 'Working Deal'], ['active', '', 'Working Deal'], ['closed', 'booked', 'Not Contacted']]);
+    assert.equal(k.raw(id).owner_id, k.ids.cm2, 'the sale is credited to who has the lead');
+  }
+});
+
+test('a visit booked before the hand-off: its follow-up moves with it, whoever moves it and wherever the lead goes', async () => {
+  const t = await twins(async (id, go) => {
+    const seen: unknown[] = [];
+    const read = async (...who: string[]) => { const f = await three(id, ...who); seen.push(Object.fromEntries(who.map((w) => [w, typeof f[w] === 'number' ? f[w] : [f[w]!.visits, f[w]!.open, f[w]!.listed![2]]]))); };
+    const steps = [await go('ann books a visit', () => visit(id, 'ann', 2)), await go('ann hands to cm2', () => hand(id, 'ann', 'cm2')), await go('cm2 moves it', () => moveVisit(id, 'cm2', 3))];
+    await read('ann', 'cm2', 'boss');
+    steps.push(await go('ann moves it', () => moveVisit(id, 'ann', 4)));
+    await read('ann', 'cm2');
+    steps.push(await go('cm2 hands to sm', () => hand(id, 'cm2', 'sm')), await go('sm moves it', () => moveVisit(id, 'sm', 5)));
+    await read('ann', 'sm');
+    steps.push(await go('the admin gives it back', () => assign(id, 'admin', 'ann')), await go('ann moves it again', () => moveVisit(id, 'ann', 6)));
+    await read('ann', 'boss');
+    return { steps, seen, list: await upcoming(id, 'ann') };
+  });
+  assert.deepEqual(t.answer.steps, [201, 200, 200, 200, 200, 200, 200, 200]);
+  const both = (days: number) => [[`Scheduled ${at(days)}`], [`Site Visit ${at(days)}`], at(days)];
+  assert.deepEqual(t.answer.seen, [{ ann: both(3), cm2: both(3), boss: both(3) }, { ann: both(4), cm2: both(4) }, { ann: both(5), sm: both(5) }, { ann: both(6), boss: both(6) }]);
+  assert.deepEqual(t.answer.list, [`Site Visit ${at(6)} `]);
+  for (const id of [t.main, t.second]) assert.equal(k.db.all(`SELECT id FROM tasks WHERE lead_id = ? AND type = 'Site Visit'`, id).length, 1, 'one follow-up, never a copy');
+});
+
+test('a flat held for the customer is held for the lead: for who gets it, and for who gets it back', async () => {
+  const flats = new Map<number, number>();
+  const forward = await twins(async (id, go) => {
+    const flat = newFlat(); flats.set(id, flat);
+    return [await go('ann holds', () => hold(id, 'ann', flat)), await go('ann hands to cm2', () => hand(id, 'ann', 'cm2')), await go('cm2 asks for a discount', () => ask(id, 'cm2', 'discount', flat)),
+      await go('cm2 asks to book it', () => ask(id, 'cm2', 'booking', flat)), (await newest(id, 'cm2', 20) as string[]).filter((l) => l.startsWith('Unit held'))];
+  });
+  assert.deepEqual(forward.answer, [200, 200, 201, 201, ['Unit held for 24 hours |  <ann>']]);
+  // Someone who works the same customer on a part of their own still reads the flat as held for another lead.
+  for (const id of [forward.main, forward.second]) assert.equal(await ask(id, 'bob', 'discount', flats.get(id)!), '409 This unit is on hold for another lead.');
+
+  const back = await twins(async (id, go) => [await go('ann hands to cm2', () => hand(id, 'ann', 'cm2')), await go('cm2 holds', async () => hold(id, 'cm2', (flats.set(id, newFlat()), flats.get(id)!))),
+    await go('the admin gives it back', () => assign(id, 'admin', 'ann')), await go('ann asks to book it', () => ask(id, 'ann', 'booking', flats.get(id)!))]);
+  assert.deepEqual(back.answer, [200, 200, 200, 201]);
+
+  const asked = await twins(async (id, go) => {
+    const steps = [await go('ann hands to cm2', () => hand(id, 'ann', 'cm2')), await go('cm2 holds', async () => hold(id, 'cm2', (flats.set(id, newFlat()), flats.get(id)!))),
+      await go('cm2 asks to book it', () => ask(id, 'cm2', 'booking', flats.get(id)!)), await go('the admin gives it back', () => assign(id, 'admin', 'ann')), await go('the admin approves', () => approve(id), { sold: true })];
+    return { steps, ann: await facts(id, 'ann'), cm2: await facts(id, 'cm2') };
+  });
+  assert.deepEqual([asked.answer.steps, asked.answer.ann.owner, asked.answer.ann.stage, asked.answer.ann.booked, asked.answer.cm2], [[200, 200, 201, 200, 200], 'ann', 'Booked', true, 404]);
+});
+
+test('a booking asked for before the hand-off, or by the telecaller after it, is booked for who has the lead', async () => {
+  for (const when of ['before', 'after'] as const) {
+    const t = await twins(async (id, go) => {
+      const flat = newFlat();
+      const steps = when === 'before' ? [await go('boss asks for ann', () => ask(id, 'boss', 'booking', flat)), await go('ann hands to cm2', () => hand(id, 'ann', 'cm2'))]
+        : [await go('ann hands to cm2', () => hand(id, 'ann', 'cm2')), await go('ann asks', () => ask(id, 'ann', 'booking', flat))];
+      steps.push(await go('the admin approves', () => approve(id), { sold: true }));
+      return { steps, read: await three(id, 'ann', 'boss', 'cm2') };
+    });
+    assert.deepEqual(t.answer.steps, when === 'before' ? [201, 200, 200] : [200, 201, 200], when);
+    for (const who of ['ann', 'boss', 'cm2']) assert.deepEqual([t.answer.read[who].owner, t.answer.read[who].stage, t.answer.read[who].booked, t.answer.read[who].stopped], ['cm2', 'Booked', true, 0], `${when}: ${who}`);
+    for (const id of [t.main, t.second]) {
+      const booking = k.db.get('SELECT id FROM bookings WHERE lead_id = ?', id).id;
+      assert.deepEqual([k.raw(id).owner_id, k.db.get(`SELECT user_id FROM lead_work_owner WHERE kind = 'booking' AND ref_id = ?`, booking).user_id, k.part(id, 'ann').status, k.part(id, 'cm2').status],
+        [k.ids.cm2, k.ids.cm2, 'closed', 'active'], `${when}: the sale is the holder's, and nobody on the deal is closed as a colleague`);
+    }
+  }
+});
+
+test('what either of them corrects, tags or notes down as a call result after the hand-off is on the lead for both, and stays when it comes back', async () => {
+  const t = await twins(async (id, go) => {
+    const steps = [await go('ann fills in', () => edit(id, 'ann', { budget_lakhs: 80, configuration: '2 BHK' })), await go('ann hands to cm2', () => hand(id, 'ann', 'cm2')),
+      await go('ann corrects it', () => edit(id, 'ann', { budget_lakhs: 120, configuration: '3 BHK' })), await go('ann tags it', () => tag(id, 'ann', ['NRI']))];
+    const hers = await three(id, 'ann', 'cm2', 'boss');
+    steps.push(await go('cm2 corrects it', () => edit(id, 'cm2', { budget_lakhs: 95 })), await go('cm2 tags it', () => tag(id, 'cm2', ['NRI', 'VIP'])), await go('ann calls', () => result(id, 'ann', 'Call Back')));
+    const his = await three(id, 'ann', 'cm2', 'boss');
+    steps.push(await go('the admin gives it back', () => assign(id, 'admin', 'ann')), await go('ann tags it again', () => tag(id, 'ann', ['VIP'])));
+    return { steps, hers, his, back: await facts(id, 'ann') };
+  });
+  const a = t.answer;
+  assert.deepEqual(a.steps, [200, 200, 200, 200, 200, 200, 200, 200, 200]);
+  const wishes = (f: any) => [f.budget, f.wants, f.tags, f.last];
+  for (const who of ['ann', 'cm2', 'boss']) {
+    assert.deepEqual(wishes(a.hers[who]), [120, '3 BHK', '["NRI"]', a.hers.ann.last], who);
+    assert.deepEqual(wishes(a.his[who]), [95, '3 BHK', '["NRI","VIP"]', 'Call Back'], who);
+    assert.deepEqual(a.his[who], a.his.ann, `${who} reads the lead as she does, score and all`);
+  }
+  assert.deepEqual(wishes(a.back), [95, '3 BHK', '["VIP"]', 'Call Back']);
+});
+
+test('after the hand-off she reads every line the holder adds, by name, and her score follows what happens to the visit', async () => {
+  const t = await twins(async (id, go) => {
+    const steps = [await go('ann books a visit', () => visit(id, 'ann')), await go('ann hands to cm2', () => hand(id, 'ann', 'cm2')), await go('cm2 notes', () => note(id, 'cm2', 'CM2 NOTE')),
+      await go('cm2 plans', () => task(id, 'cm2', 'CM2 TASK')), await go('cm2 finishes it', async () => does('POST', `/tasks/${await openTask(id, 'cm2')}/complete`, 'cm2')),
+      await go('cm2 calls', () => result(id, 'cm2', 'Interested'))];
+    const before = await three(id, 'ann', 'cm2');
+    steps.push(await go('cm2 cancels the visit', () => endVisit(id, 'cm2', 'Cancelled')));
+    return { steps, before, after: await three(id, 'ann', 'cm2'), ann: await page(id, 'ann'), boss: await page(id, 'boss') };
+  });
+  const a = t.answer;
+  assert.deepEqual(a.steps, [201, 200, 200, 201, 200, 200, 200]);
+  assert.deepEqual(a.ann.lines.slice(0, 5), ['Site visit cancelled |  <cm2>', 'Call: Interested | cm2 called <cm2>', 'Completed: Call back |  <cm2>', 'Follow-up set: Call back | CM2 TASK <cm2>', 'Note added | CM2 NOTE <cm2>']);
+  assert.deepEqual(a.boss, a.ann);
+  assert.deepEqual([a.before.ann, a.after.ann], [a.before.cm2, a.after.cm2], 'one lead, one score, one last result');
+  assert.ok(a.after.ann.score < a.before.ann.score, 'the cancelled visit no longer counts for her either');
+});
+
+test('an admin gives a handed-over lead back: the main person stays who it was, and their chat stays theirs', async () => {
+  const t = await twins(async (id, go) => [await go('ann hands to cm2', () => hand(id, 'ann', 'cm2')), await go('cm2 notes', () => note(id, 'cm2', 'mine for now')),
+    await go('the admin gives it back', () => assign(id, 'admin', 'ann')), (await page(id, 'ann') as any).owner, await page(id, 'cm2')]);
+  assert.deepEqual(t.answer, [200, 200, 200, 'ann', 404]);
+  assert.deepEqual([k.raw(t.main).owner_id, k.raw(t.second).owner_id], [k.ids.ann, k.ids.bob], 'she is the main person only where the holder was');
+  assert.deepEqual((await call('GET', `/inbox/${t.second}`, 'bob')).data.blockers, []);
 });

@@ -155,7 +155,10 @@ export const chainLinkSql = (g: string, h: string) => `${h}.lead_id = ${g}.lead_
 /**
  * The hand-off chain this person's part is in, or nothing. `giver` handed the lead over and still reads it as its pre-sales; `holder`
  * has it now. From the hand-over until the lead goes back the two are ONE part going on, as the pre-sales and the owner of a lead with
- * one owner are: a stage, a follow-up, a visit, a request or a line on either end is on the other end too.
+ * one owner are. Whatever is on one end is on the other end too: the stage (Booked as well), the customer's requirements, tags, last
+ * result, score and temperature (setPart, rescore), follow-ups, visits, requests, files, flats on hold and the booking (workSql), and
+ * every timeline line made since the hand-over (logActivity). Notes typed on the lead, and what was there before the hand-over and did
+ * not come with it (section 8.4), stay with who wrote them.
  */
 export function chainOf(leadId: number, userId: number | null | undefined): { giver?: Member; holder?: Member } {
   if (userId == null) return {};
@@ -170,14 +173,24 @@ export const holderFor = (leadId: number, giverUserId: number): Member | undefin
   const { giver, holder } = chainOf(leadId, giverUserId);
   return giver?.user_id === giverUserId ? holder : undefined;
 };
+/** The other end of the hand-off chain this person's part is in: who has the lead they handed over, or who handed it to them. */
+export const otherEnd = (leadId: number, userId: number | null | undefined): Member | undefined => {
+  const { giver, holder } = chainOf(leadId, userId);
+  return giver?.user_id === userId ? holder : holder?.user_id === userId ? giver : undefined;
+};
+/** What a part and the other end of its chain always have in common: written to one, it is written to both (setPart). */
+export const CHAIN_COLUMNS = ['stage', 'lost_reason', 'project_id', 'labels', 'last_disposition', 'email', 'configuration', 'budget_lakhs', 'preferred_location', 'timeline'] as const;
 /**
  * The row of `person`, made at `madeAt`, is on the same chain as one of `users`: who has the lead reads what the pre-sales has on it
  * (follow-ups, visits, requests, files), and the pre-sales reads what was added since the hand-over, as both do on any other lead.
  */
 const chainSql = (users: string, lead: string, person: string, madeAt: string) => `EXISTS (SELECT 1 FROM lead_members cg JOIN lead_members cq ON ${chainLinkSql('cg', 'cq')}
   WHERE cg.lead_id = ${lead} AND ((cq.user_id IN (${users}) AND cg.user_id = ${person}) OR (cg.user_id IN (${users}) AND cq.user_id = ${person} AND ${madeAt} >= cg.closed_at)))`;
-/** Tables whose rows both ends of a hand-off chain read. Timeline lines are shown to the other end one by one: see logActivity and returnWork. */
-const CHAIN_TABLES: readonly WorkTable[] = ['tasks', 'site_visits', 'approvals', 'documents'];
+/**
+ * Tables whose rows both ends of a hand-off chain read. Timeline lines are shown to the other end one by one: see logActivity and returnWork.
+ * A flat has no time of its own: one on hold or booked for either end is the lead's (a hold lasts a day, and a booking is made once).
+ */
+const CHAIN_TABLES: readonly WorkTable[] = ['tasks', 'site_visits', 'approvals', 'documents', 'bookings', 'units'];
 
 /** Whose work a row is, as SQL. For wa_messages and lead_phones the rule is more than one person: see workSql. */
 export function personOf(table: Exclude<WorkTable, 'wa_messages' | 'lead_phones'>, a: string): string {
@@ -233,7 +246,7 @@ export function workSql(viewer: Viewer, table: WorkTable, alias: string): string
   if (table === 'approvals') more = ` OR ${alias}.requested_by IN (${U})`;
   // A visit handed over with the lead: the person who handed it over still sees it, as on any other lead. What the receiver wrote about it stays out: see visitWordsSql.
   if (table === 'site_visits') more = ` OR ${handedVisitSql(alias, U)}`;
-  if (CHAIN_TABLES.includes(table)) more += ` OR ${chainSql(U, lead, person, `${alias}.created_at`)}`;
+  if (CHAIN_TABLES.includes(table)) more += ` OR ${chainSql(U, lead, person, table === 'units' ? 'cg.closed_at' : `${alias}.created_at`)}`;
   // Payment Follow-up works by project, not by person: the bookings of their own projects, as on any other lead.
   if (scopeOf(viewer) === 'bookings' && (table === 'bookings' || table === 'units')) {
     more += table === 'bookings'
@@ -268,7 +281,13 @@ const handedVisitSql = (a: string, users: string) => `EXISTS (SELECT 1 FROM lead
   WHERE wo.kind = 'visit_from' AND wo.ref_id = ${a}.id AND wo.user_id IN (${users}) AND vm.closed_reason = 'handed_over')`;
 
 /** True when the viewer may read what was written about visit `a` (rating, feedback, next step), not only that it is there. */
-export const visitWordsSql = (viewer: Viewer, a: string) => `(${workOn(viewer, `${a}.lead_id`, personOf('site_visits', a))})`;
+export const visitWordsSql = (viewer: Viewer, a: string) => {
+  const p = workPeople(viewer);
+  const own = workOn(viewer, `${a}.lead_id`, personOf('site_visits', a));
+  // Whoever handed the lead over reads what the holder wrote about a visit since then, as the pre-sales of any other lead does.
+  return p === 'all' ? `(${own})` : `(${own} OR EXISTS (SELECT 1 FROM lead_members cg JOIN lead_members cq ON ${chainLinkSql('cg', 'cq')}
+    WHERE cg.lead_id = ${a}.lead_id AND cg.user_id IN (${ints(p.users)}) AND cq.user_id = ${personOf('site_visits', a)} AND COALESCE(${a}.closed_at, ${a}.created_at) >= cg.closed_at))`;
+};
 
 /** Who booked a visit, for credit: the first person it was handed over from, else whose visit it is. For visits of shared leads. */
 export const visitBookerSql = (a: string) => `COALESCE((SELECT wo.user_id FROM lead_work_owner wo WHERE wo.kind = 'visit_from' AND wo.ref_id = ${a}.id

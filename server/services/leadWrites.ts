@@ -11,7 +11,7 @@ import { teamOf } from './hierarchy.ts';
 import { assignLead, changeStage, logActivity, nextTelecaller, viaTitle } from './leads.ts';
 import { protectionOf } from './protection.ts';
 import { KEPT_FROM_EARLIER, setTemperature, temperatureFor, type Temperature } from './scoring.ts';
-import { addPeople, changePerson, holderFor, isShared, leadView, memberOf, movePart, partFor, partLead, passOnAgain, seesPerson, sharedRules, syncSharedLead, tagWork, takesWork, viewLead, workLead, workOwnerOf, type Member } from './sharedLeads.ts';
+import { addPeople, changePerson, holderFor, isShared, leadView, memberOf, movePart, otherEnd, partFor, partLead, passOnAgain, seesPerson, sharedRules, syncSharedLead, tagWork, takesWork, viewLead, workLead, workOwnerOf, type Member } from './sharedLeads.ts';
 
 export type { Actor } from './core.ts';
 
@@ -129,6 +129,8 @@ export function assignLeads(actor: Actor, input: AssignInput, opts: { quiet?: bo
 
 /**
  * Assigning a lead that several people work. An admin adds the person if needed and makes them the main person; the others stay.
+ * Given back inside a hand-off chain, the lead only returns to who handed it over: they take the place the holder had, and are the
+ * main person only where the holder was (movePart). Whoever else is the main person is not touched, and their chat stays theirs.
  * Anyone else moves the part they see. When the receiver is on it already and is one of their own people, nothing changes.
  * Returns true when the person is new on the lead.
  */
@@ -145,7 +147,7 @@ function assignShared(actor: Actor, lead: any, ownerId: number, quiet = false): 
     const holder = there ? handedTo(lead.id, there) : null;
     const back = holder != null && movePart(actor, lead.id, holder, ownerId, 'admin', 'Reassigned', { quiet });
     // Given back with the holder's do-not-contact mark, their part is not being worked: the main person stays who it is.
-    if (rawOwner(lead.id) !== ownerId && memberOf(lead.id, ownerId)?.status === 'active') changePerson(actor, lead.id, ownerId, { main: true });
+    if (!back && rawOwner(lead.id) !== ownerId && memberOf(lead.id, ownerId)?.status === 'active') changePerson(actor, lead.id, ownerId, { main: true });
     return !onLead || back;
   }
   // They handed it over themselves before: on any other lead they can still give it to someone else, or take it back, also after
@@ -254,7 +256,9 @@ export function checkLeadStage(actor: Actor, leadId: number, input: unknown) {
   const part = partFor(actor.user, found, personIn(input));
   const lead = part ? partLead(leadId, part.user_id) : found;
   if (![...STAGES, ...getSetting<string[]>('custom_stages', [])].includes(body.stage)) throw new HttpError(400, 'Unknown stage.');
-  if (lead.stage === 'Booked' && !['admin', 'site_head'].includes(actor.user.role)) {
+  // Booked for whoever has the lead is booked for its pre-sales too: one part going on (see chainOf).
+  const booked = lead.stage === 'Booked' || (part != null && otherEnd(leadId, part.user_id)?.stage === 'Booked');
+  if (booked && !['admin', 'site_head'].includes(actor.user.role)) {
     throw new HttpError(403, 'Only an admin or site head can change a booked lead.');
   }
   if (body.stage === 'Booked') throw new HttpError(400, 'Bookings are created through an approved booking request.');

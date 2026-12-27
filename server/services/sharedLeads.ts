@@ -7,7 +7,7 @@
  * whatever names people goes to `tellAdmins` or to a timeline row with no owner row, which only admins can read.
  */
 import {
-  BOOKING_PERSON_SQL, CLOSED_NOTE, PART_COLUMNS, holderFor, heldUntil, ints, isShared, listedTaskSql, memberOf, membersOf, personOf, personSql, safetyOf, sharedRules, workOn, workPeople, workSql,
+  BOOKING_PERSON_SQL, CHAIN_COLUMNS, CLOSED_NOTE, PART_COLUMNS, holderFor, otherEnd, heldUntil, ints, isShared, listedTaskSql, memberOf, membersOf, personOf, personSql, safetyOf, sharedRules, workOn, workPeople, workSql,
   type ClosedReason, type Member,
 } from './sharedView.ts';
 import { SHARED_LEAD_ROLES, SHARED_STAGE_ORDER } from '../../shared/domain.ts';
@@ -59,13 +59,20 @@ export const workOwnerOf = (kind: string, refId: number): number | null =>
 export type PartFields = Partial<Omit<Member, 'id' | 'lead_id' | 'user_id'>>;
 const WRITABLE = new Set<string>([...PART_COLUMNS, 'status', 'closed_reason', 'closed_at', 'closed_by', 'added_via', 'added_by', 'added_at', 'do_not_contact']);
 
-/** Writes to one part and leaves the summary alone, for changes made of several steps. */
+/**
+ * Writes to one part and leaves the summary alone, for changes made of several steps.
+ * A part in a hand-off chain is one part going on with the other end (see chainOf): its stage, the customer's requirements, tags and
+ * last result are written to both, so the pre-sales and whoever has the lead always read the same, as on a lead with one owner.
+ */
 function setPart(leadId: number, userId: number, fields: PartFields) {
   const values = { updated_at: nowIso(), ...fields } as Record<string, string | number | null>;
   const keys = Object.keys(values).filter((k) => values[k] !== undefined);
   const wrong = keys.find((k) => !WRITABLE.has(k));
   if (wrong) throw new Error(`Not a field of a part: ${wrong}`);
   run(`UPDATE lead_members SET ${keys.map((k) => `${k} = ?`).join(', ')} WHERE lead_id = ? AND user_id = ?`, ...keys.map((k) => values[k]), leadId, userId);
+  const both = keys.filter((k) => (CHAIN_COLUMNS as readonly string[]).includes(k));
+  const other = both.length ? otherEnd(leadId, userId) : undefined;
+  if (other) run(`UPDATE lead_members SET ${[...both, 'updated_at'].map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...[...both, 'updated_at'].map((k) => values[k]), other.id);
 }
 
 /** Writes to one part, sets its updated_at, then works the summary out again. Never write to lead_members anywhere else. */
@@ -791,6 +798,12 @@ function carryWork(leadId: number, fromUserId: number, toUserId: number) {
     tagWork('visit', v.id, toUserId, leadId);
   }
   run('UPDATE tasks SET owner_id = ? WHERE lead_id = ? AND owner_id = ?', toUserId, leadId, fromUserId);
+  carryHolds(leadId, fromUserId, toUserId);
+}
+
+/** A flat held for the customer by, or for, someone who no longer has the lead is held for whoever has it now. The hold itself stays as it is. */
+function carryHolds(leadId: number, fromUserId: number, toUserId: number) {
+  for (const u of all<{ id: number }>(`SELECT x.id FROM units x WHERE x.lead_id = ? AND x.status = 'Hold' AND ${personOf('units', 'x')} = ?`, leadId, fromUserId)) tagWork('unit', u.id, toUserId, leadId);
 }
 
 /**
@@ -828,6 +841,8 @@ function returnWork(leadId: number, from: Member, to: Member) {
     }
     // Follow-ups set while the lead was away are the returning person's now. Their own never left them.
     run(`UPDATE tasks SET owner_id = ? WHERE lead_id = ? AND owner_id = ? AND created_at ${since}`, to.user_id, leadId, holder.user_id, at);
+    // A flat a holder has on hold for the customer is held for the returning person now: they, and whoever approves, can book it.
+    carryHolds(leadId, holder.user_id, to.user_id);
   }
 }
 
@@ -861,6 +876,10 @@ function showLines(leadId: number, fromUserId: number, toUserId: number, visits:
     ? /^(Site visit scheduled|Revisit scheduled|Customer confirmed the site visit|Site visit rescheduled)$/.test(l.title) && times.some((t) => l.body === t || l.body.endsWith(`→ ${t}`))
     : tasks.some((t) => l.title.startsWith(`Follow-up set: ${t.type}`) && [t.notes, formatIst(t.due_at)].includes(l.body)));
   for (const l of lines) if (l.type === 'stage' || planned(l)) tagWork('activity_seen', l.id, toUserId, leadId);
+  // A flat on hold for the customer is read by the receiver (workSql), so the line that it was held is too: the newest one for each.
+  const holds = get<{ n: number }>(`SELECT COUNT(*) AS n FROM units x WHERE x.lead_id = ? AND x.status = 'Hold' AND ${personOf('units', 'x')} = ?`, leadId, fromUserId)!.n;
+  for (const l of all<{ id: number }>(`SELECT a.id FROM activities a WHERE a.lead_id = ? AND a.hidden_at IS NULL AND a.type = 'inventory' AND a.title LIKE 'Unit held for %'
+      AND ${personOf('activities', 'a')} = ? ORDER BY a.id DESC LIMIT ?`, leadId, fromUserId, holds)) tagWork('activity_seen', l.id, toUserId, leadId);
 }
 
 /**
@@ -976,9 +995,11 @@ export function stopEveryone(actor: Actor, leadId: number, on: boolean, reason =
 // ---------- Bookings ----------
 /** Requests still waiting from people whose part a booking closed are turned down, in words that name nothing. */
 function turnDownOthers(lead: any, approvalId: number, sold: number[], byUserId: number | null) {
+  // The pre-sales of the lead that was sold is on the same deal: their requests stay, as on any other lead.
+  const same = [...sold, ...sold.map((who) => otherEnd(lead.id, who)?.user_id)];
   const waiting = all<{ id: number; requested_by: number; who: number }>(
     `SELECT a.id, a.requested_by, ${personOf('approvals', 'a')} AS who FROM approvals a WHERE a.lead_id = ? AND a.status = 'pending' AND a.id != ?`, lead.id, approvalId,
-  ).filter((a) => !sold.includes(a.who));
+  ).filter((a) => !same.includes(a.who));
   for (const a of waiting) {
     run(`UPDATE approvals SET status = 'rejected', reviewed_by = ?, reviewed_at = ?, note = ? WHERE id = ?`, byUserId, nowIso(), CLOSED_NOTE, a.id);
     notify(a.requested_by, 'Booking request closed', `${lead.name}: this lead is closed.`, `/leads/${lead.id}`);
@@ -988,10 +1009,13 @@ function turnDownOthers(lead: any, approvalId: number, sold: number[], byUserId:
 /**
  * After an approved or direct booking: call it inside the booking's transaction, once the bookings row is there.
  * The credited person's part is Booked and they become the main person; every other active part closes.
+ * A booking for someone who handed the lead over is booked for whoever has it now, as on any other lead (see bookingPerson). The part
+ * of the pre-sales reads Booked with it (setPart) and stays as it is: the same deal going on, not a colleague's.
  */
-export function bookPart(leadId: number, bookingId: number, creditUserId: number, byUserId: number) {
+export function bookPart(leadId: number, bookingId: number, forUserId: number, byUserId: number) {
   if (!isShared(leadId)) return;
   const lead = rawLead(leadId);
+  const creditUserId = bookingPerson(leadId, forUserId);
   tx(() => {
     tagWork('booking', bookingId, creditUserId, leadId);
     const open: PartFields = { status: 'active', closed_reason: '', closed_at: null, closed_by: null, do_not_contact: 0, stage: 'Booked', lost_reason: '' };
@@ -1006,6 +1030,9 @@ export function bookPart(leadId: number, bookingId: number, creditUserId: number
     tellAdmins(leadId, 'Shared lead booked', `${lead.name}: booked by ${nameOf(creditUserId)}. The other parts are closed.`);
   });
 }
+
+/** Who a booking asked for this person counts for: whoever has the lead now when they handed it over, as on a lead with one owner. */
+export const bookingPerson = (leadId: number, userId: number) => holderFor(leadId, userId)?.user_id ?? userId;
 
 /** After a booking is cancelled or erased: call it once the bookings row says so. The other parts stay closed until an admin opens them. */
 export function unbookPart(leadId: number, bookingId: number, byUserId: number, stage: string) {

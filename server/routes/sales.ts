@@ -9,7 +9,7 @@ import { addVisitToCalendar, isConnected, removeVisitFromCalendar } from '../ser
 import { managerChain } from '../services/hierarchy.ts';
 import { changeStage, logActivity, rescore } from '../services/leads.ts';
 import {
-  anyShared, bookPart, canSeeWork, holderFor, isShared, leadView, memberOf, partFor, partLead, personOf, personSql, shownApproval, tagWork, takesWork, tellAdmins, untagWork, viewLead, visitHostSql, visitWordsSql,
+  anyShared, bookPart, bookingPerson, canSeeWork, holderFor, isShared, leadView, memberOf, otherEnd, partFor, partLead, personOf, personSql, shownApproval, tagWork, takesWork, tellAdmins, untagWork, viewLead, visitHostSql, visitWordsSql,
   workLead, workOwnerOf, workSql,
   type Member,
 } from '../services/sharedLeads.ts';
@@ -412,8 +412,10 @@ function requestApproval(user: SessionUser, type: 'booking' | 'discount', lead: 
  * Marks the flat booked, moves the customer to Booked and records the booking and any partner commission.
  * `personId`: on a shared lead, who the booking counts for. Their part is booked and everyone else's closes.
  */
-function createBooking(lead: any, unitId: number, amount: number, discount: number, approvalId: number | null, actorId: number, personId: number | null = null) {
-  if (personId != null) assertOwnHold(unitId, personId, actorId);
+function createBooking(lead: any, unitId: number, amount: number, discount: number, approvalId: number | null, actorId: number, forId: number | null = null) {
+  // Asked for someone who has handed the lead over since, or by them: it is booked for whoever has the lead, as on any other lead.
+  const personId = forId != null ? bookingPerson(lead.id, forId) : null;
+  if (personId != null) assertOwnHold(lead.id, unitId, personId, actorId);
   const { changes } = run(
     `UPDATE units SET status = 'Booked', lead_id = ?, held_by = NULL, hold_until = NULL
      WHERE id = ? AND (status = 'Available' OR (status = 'Hold' AND lead_id = ?))`,
@@ -449,12 +451,13 @@ function createBooking(lead: any, unitId: number, amount: number, discount: numb
 /**
  * On a shared lead a flat that one person holds cannot be booked for another: a hold that turns into a booking would tell its holder that
  * a colleague sold to the same customer. A reviewer reads what they read about any flat that is gone; an admin reads what to do.
+ * A hold of the pre-sales who handed the lead over, or of whoever has it now, is a hold for this very deal.
  */
-function assertOwnHold(unitId: number, personId: number, actorId: number) {
+function assertOwnHold(leadId: number, unitId: number, personId: number, actorId: number) {
   const hold = get<{ who: number | null; name: string | null; role: string | null }>(
     `SELECT x.who, h.name, h.role FROM (SELECT ${personOf('units', 'u')} AS who FROM units u WHERE u.id = ? AND u.status = 'Hold') x LEFT JOIN users h ON h.id = x.who`, unitId,
   );
-  if (!hold?.who || hold.who === personId || hold.role === 'admin') return;
+  if (!hold?.who || hold.who === personId || hold.role === 'admin' || otherEnd(leadId, personId)?.user_id === hold.who) return;
   throw new HttpError(409, userById(actorId)?.role === 'admin' ? `${hold.name} holds this flat for the customer. Book it for them, or release that hold first.` : 'This unit has already been booked.');
 }
 
@@ -668,6 +671,7 @@ const visitFor = (user: SessionUser, visitId: number) => {
   const forPerson = personId != null ? { for: personId } : {};
   /** The lead as this visit's person has it. */
   const lead = () => (personId != null ? leadOf({ id: v.lead_id }, memberOf(v.lead_id, personId) ?? null) : undefined) ?? get<any>('SELECT * FROM leads WHERE id = ?', v.lead_id)!;
+  // On a lead that was handed over the score of both ends follows the visit: see rescore.
   const score = () => rescore(v.lead_id, personId != null ? { userId: personId } : {});
   // Someone who handed the visit over with the lead can still act on it. They read their own line too, as when the visit is still theirs.
   const mine = personId != null && personId !== user.id && Boolean(get(`SELECT 1 AS x FROM lead_work_owner WHERE kind = 'visit_from' AND ref_id = ? AND user_id = ?`, visitId, user.id));
@@ -724,9 +728,12 @@ sales.post('/visits/:id/reschedule', async (req, res) => {
   if (Date.parse(`${b.scheduled_at.replace(' ', 'T').slice(0, 19)}Z`) < Date.now() - 5 * 60000) throw new HttpError(400, 'Choose a time in the future.');
   tx(() => {
     run(`UPDATE site_visits SET scheduled_at = ?, status = 'Scheduled', confirmed_at = NULL, reminder_sent = 0, reschedules = reschedules + 1 WHERE id = ?`, b.scheduled_at, v.id);
-    // The matching open "Site Visit" follow-up moves too, so reminders follow the new time.
-    run(`UPDATE tasks SET due_at = ?, reminded = 0, overdue_alerts = 0 WHERE lead_id = ? AND type = 'Site Visit' AND completed_at IS NULL AND due_at = ?${personId != null ? ' AND owner_id = ?' : ''}`,
-      b.scheduled_at, v.lead_id, v.scheduled_at, ...(personId != null ? [personId] : []));
+    // The matching open "Site Visit" follow-up moves too, so reminders follow the new time. On a shared lead it is the follow-up of
+    // whose visit it is, of the other end of their hand-off chain, or of whoever the visit came from: it stayed with who booked it.
+    const owners = personId == null ? null : [personId, otherEnd(v.lead_id, personId)?.user_id,
+      ...all<{ user_id: number }>(`SELECT user_id FROM lead_work_owner WHERE kind = 'visit_from' AND ref_id = ?`, v.id).map((w) => w.user_id)].filter((id): id is number => id != null);
+    run(`UPDATE tasks SET due_at = ?, reminded = 0, overdue_alerts = 0 WHERE lead_id = ? AND type = 'Site Visit' AND completed_at IS NULL AND due_at = ?${owners ? ` AND owner_id IN (${owners.map(() => '?').join(',')})` : ''}`,
+      b.scheduled_at, v.lead_id, v.scheduled_at, ...(owners ?? []));
     log('visit', 'Site visit rescheduled', `${formatIst(v.scheduled_at)} → ${formatIst(b.scheduled_at)}${b.reason ? `. ${b.reason}` : ''}`);
   });
   const lead = leadNow();

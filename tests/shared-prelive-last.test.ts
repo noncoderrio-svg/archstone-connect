@@ -108,7 +108,8 @@ test('a hand-off can be given back by the receiver, and by an admin', async () =
     return { handed, back, now: await reads(id, 'ann', 'boss'), newest: (await lines('ann', id))[0] };
   });
   assert.deepEqual(u.answer.back, [200, true]);
-  for (const id of [u.main, u.second]) assert.deepEqual([k.part(id, 'ann').status, k.raw(id).owner_id], ['active', k.ids.ann]);
+  // She takes the place the holder had: the main person where she was it before the hand-off, and bob stays it where he was.
+  for (const id of [u.main, u.second]) assert.deepEqual([k.part(id, 'ann').status, k.raw(id).owner_id], ['active', id === u.main ? k.ids.ann : k.ids.bob]);
 });
 
 test('taken by a manager and given to another telecaller: the first one no longer has the lead', async () => {
@@ -510,8 +511,8 @@ test('her own manager can give back or take a lead she handed outside the team, 
     const t = await twins(async (id) => {
       const handed = await step(id, 'handed over', async () => (await hand(id, holder)).status);
       const marked = await step(id, 'the holder marks do not contact', async () => (await call('PATCH', `/leads/${id}`, holder, { do_not_contact: true })).status);
-      // An admin's assign also makes her the main person, which bob may notice in his chat: that is the admin's own step.
-      const back = by === 'admin' ? await assign(id, by, 'ann') : await step(id, 'given back', () => assign(id, by, 'ann'));
+      // An admin's give-back too: she takes the place the holder had, so bob's pages, his chat with them, stay as they were.
+      const back = await step(id, 'given back', () => assign(id, by, 'ann'));
       return { handed, marked, back, now: await reads(id, 'ann', 'boss'), call: (await call('POST', `/leads/${id}/call`, 'ann', { disposition: 'Interested' })).status };
     });
     assert.deepEqual([t.answer.marked, t.answer.back, t.answer.now.ann.slice(0, 4)], [200, [200, true], ['ann', 'ann', 'Qualified', 1]], `${holder}, back by ${by}`);

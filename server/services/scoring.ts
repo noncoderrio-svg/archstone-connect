@@ -3,7 +3,7 @@
 import { HttpError } from '../auth.ts';
 import { all, get, getSetting, nowIso, run, setSetting, tx } from '../db.ts';
 import { notify } from './core.ts';
-import { isShared, mayName, memberOf, membersOf, partLead, sharedSql, syncSharedLead, tagWork, updatePart, workOwnerOf, workSql, type PartFields, type Viewer } from './sharedLeads.ts';
+import { isShared, mayName, memberOf, membersOf, otherEnd, partLead, sharedSql, syncSharedLead, tagWork, updatePart, workOwnerOf, workSql, type PartFields, type Viewer } from './sharedLeads.ts';
 
 export type Temperature = 'Hot' | 'Warm' | 'Cold';
 
@@ -90,10 +90,12 @@ const sourceOf = (key: string) => (key === 'stage_cap' ? 'Stage' : key === 'max_
  * The temperature follows the score unless a person has set it. A lead that turns Hot is told to its owner,
  * except in bulk passes (`quiet`).
  * On a shared lead each person has their own score: `userId` for one of them, left out for everyone still working it.
+ * The two ends of a hand-off chain are scored together: what moves the score of who has the lead moves it for its pre-sales too.
  */
 export function rescore(leadId: number, opts: RescoreOptions = {}) {
   if (!isShared(leadId)) return rescoreOne(leadId, opts);
-  const people = opts.userId != null ? [opts.userId] : membersOf(leadId, 'active').map((m) => m.user_id);
+  const asked = opts.userId != null ? [opts.userId] : membersOf(leadId, 'active').map((m) => m.user_id);
+  const people = [...new Set(asked.flatMap((id) => [id, otherEnd(leadId, id)?.user_id]).filter((id): id is number => id != null))];
   tx(() => {
     for (const userId of people) rescoreOne(leadId, opts, userId);
     syncSharedLead(leadId);
@@ -278,18 +280,23 @@ function setPartTemperature(leadId: number, temperature: Temperature | null, act
   // The person reads this line, so it names no colleague. An admin or their own manager is named, as on any other lead.
   const by = actor.id === part.user_id || mayName(part.user_id, actor.id) ? actor.name : 'the office';
   const at = nowIso();
+  // A lead that was handed over has one temperature, for its pre-sales and for who has it now: see chainOf in sharedView.ts.
+  const other = otherEnd(leadId, part.user_id);
   tx(() => {
-    if (temperature) {
-      updatePart(leadId, part.user_id, {
-        temperature, temperature_set_by: actor.id, temperature_set_at: at, temperature_note: note, updated_at: part.updated_at,
-        hot_at: temperature === 'Hot' ? (part.temperature === 'Hot' ? part.hot_at ?? at : at) : part.hot_at,
-      });
-      addEvent(leadId, 0, `Set to ${temperature} by ${by}${note ? `: ${note}` : ''}`, 'Person', part.score, temperature, actor.id, at, part.user_id);
-    } else {
-      updatePart(leadId, part.user_id, { temperature_set_by: null, temperature_set_at: null, temperature_note: '', updated_at: part.updated_at });
-      addEvent(leadId, 0, `Temperature handed back to the score by ${by}`, 'Person', part.score, part.temperature, actor.id, at, part.user_id);
-      rescore(leadId, { quiet: true, userId: part.user_id });
+    for (const p of other ? [part, other] : [part]) {
+      const who = p === part ? by : actor.name;
+      if (temperature) {
+        updatePart(leadId, p.user_id, {
+          temperature, temperature_set_by: actor.id, temperature_set_at: at, temperature_note: note, updated_at: p.updated_at,
+          hot_at: temperature === 'Hot' ? (p.temperature === 'Hot' ? p.hot_at ?? at : at) : p.hot_at,
+        });
+        addEvent(leadId, 0, `Set to ${temperature} by ${who}${note ? `: ${note}` : ''}`, 'Person', p.score, temperature, actor.id, at, p.user_id);
+      } else {
+        updatePart(leadId, p.user_id, { temperature_set_by: null, temperature_set_at: null, temperature_note: '', updated_at: p.updated_at });
+        addEvent(leadId, 0, `Temperature handed back to the score by ${who}`, 'Person', p.score, p.temperature, actor.id, at, p.user_id);
+      }
     }
+    if (!temperature) rescore(leadId, { quiet: true, userId: part.user_id });
   });
 }
 
