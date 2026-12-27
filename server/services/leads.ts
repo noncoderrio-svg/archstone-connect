@@ -3,7 +3,7 @@ import { all, get, getSetting, nowIso, run, tx } from '../db.ts';
 import { alertUser } from './alerts.ts';
 import { broadcast, normalizePhone, notify } from './core.ts';
 import { matchRoute, nextFromRoute, sharePlan } from './routing.ts';
-import { isShared, memberOf, membersOf, otherEnd, restoreOwnSide, scorePart, settleConsent, shareNewLead, tagWork, tellAdmins, touchPart, typedConsent, untagWork, updatePart } from './sharedLeads.ts';
+import { RULE_LINE, isShared, memberOf, membersOf, otherEnd, restoreOwnSide, scorePart, settleConsent, shareNewLead, tagWork, tellAdmins, touchPart, typedConsent, untagWork, updatePart } from './sharedLeads.ts';
 import { assignmentExclusions, featureOn } from './workplace.ts';
 import { runWorkflows } from './workflows.ts';
 import { rescore } from './scoring.ts';
@@ -147,9 +147,13 @@ export function ingestLead(input: LeadInput, actorId: number | null = null, opti
     );
     if (ownerId && (telecaller || routed)) run('UPDATE users SET last_assigned_at = ? WHERE id = ?', nowIso(), ownerId);
     logActivity(id, 'created', `Lead created from ${input.source}`, input.notes ?? '', actorId);
-    if (route && routed) logActivity(id, 'assign', `Assigned by mapping: ${route.name}`, '', plan ? null : actorId);
+    if (route && routed && !plan) logActivity(id, 'assign', `${RULE_LINE}${route.name}`, '', actorId);
     if (plan) {
       shareNewLead(id, plan, actorId, { quiet: options.quiet, notes: input.notes ?? '' });
+      // The line every lead from a rule has, once, for everyone on it (workSql), by whoever it is by on any other lead. A member of
+      // staff who typed the lead in is not named: their "Lead created" line reaches the others without a name too (firstRows).
+      const office = actorId == null || get<{ role: string }>('SELECT role FROM users WHERE id = ?', actorId)?.role === 'admin';
+      logActivity(id, 'assign', `${RULE_LINE}${route!.name}`, '', office ? actorId : null);
       if (!options.quiet) broadcast('leads');
       return { id, duplicate: false, created: true };
     }

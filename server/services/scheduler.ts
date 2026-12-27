@@ -12,7 +12,7 @@ import { assignLead, logActivity, nextTelecaller } from './leads.ts';
 import { emailLive, sendMail } from './mail.ts';
 import { buildReport, reportPdf, reportWorkbook, summaryLine } from './reports.ts';
 import { dataDir } from './secrets.ts';
-import { BOOKING_PERSON_SQL, anyShared, callClocks, isShared, liveTaskSql, partLead, personOf, sharedRules, sharedSql, touchPart, updatePart, type PartFields } from './sharedLeads.ts';
+import { BOOKING_HOLDER_SQL, anyShared, callClocks, isShared, liveTaskSql, partLead, personOf, sharedRules, sharedSql, touchPart, updatePart, type PartFields } from './sharedLeads.ts';
 import { formatIst, processQueue, queueCampaign, sendAutomation, sendToStaff } from './whatsapp.ts';
 import { runIdleWorkflows } from './workflows.ts';
 import { marketingTick } from './marketing/pipeline.ts';
@@ -193,7 +193,7 @@ export async function sendPaymentReminders() {
   const today = nowIso().slice(0, 10);
   const soon = minutesFromNow(3 * 1440).slice(0, 10);
   const due = all<any>(
-    `SELECT l.*, p.id AS payment_id, p.label, p.due_date, p.amount_lakhs, p.reminded, ${BOOKING_PERSON_SQL} AS booked_by FROM payments p
+    `SELECT l.*, p.id AS payment_id, p.label, p.due_date, p.amount_lakhs, p.reminded, ${BOOKING_HOLDER_SQL} AS booked_by FROM payments p
      JOIN bookings b ON b.id = p.booking_id JOIN leads l ON l.id = b.lead_id
      WHERE p.paid_at IS NULL AND b.status = 'active' AND p.reminded < 2 AND p.due_date <= ?`,
     soon,

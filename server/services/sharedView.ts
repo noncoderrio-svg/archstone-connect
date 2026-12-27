@@ -140,6 +140,9 @@ export function workOn(viewer: Viewer, lead: string, person: string): string {
 export type WorkTable = 'activities' | 'tasks' | 'site_visits' | 'calls' | 'phone_calls' | 'call_recordings' | 'call_ai'
   | 'documents' | 'approvals' | 'bookings' | 'units' | 'lead_phones' | 'score_events' | 'lead_suggestions' | 'wa_messages';
 
+/** The start of the timeline line of a lead that a routing rule gave out (ingestLead). The rule's name names nobody. */
+export const RULE_LINE = 'Assigned by mapping: ';
+
 /** The person set in lead_work_owner for this row. It replaces the row's own person column, it does not add to it. */
 const adminSql = (person: string) => `(SELECT wu.role FROM users wu WHERE wu.id = ${person}) = 'admin'`;
 const ownerRow = (kind: string, ref: string) => `(SELECT wo.user_id FROM lead_work_owner wo WHERE wo.kind = '${kind}' AND wo.ref_id = ${ref} LIMIT 1)`;
@@ -147,15 +150,17 @@ const ownerRow = (kind: string, ref: string) => `(SELECT wo.user_id FROM lead_wo
 /**
  * A hand-off chain: part `g` was handed over and still reads the lead as its pre-sales, part `h` has the lead now and got it through
  * that hand-over (from `g`, or from whoever had it in between). The two read as the pre-sales and the owner of a lead with one owner.
- * Someone `g` handed the lead to who had a part of their own all along is not in a chain: those two parts stay apart.
+ * Someone `g` handed the lead to who had a part of their own all along is not in a chain: those two parts stay apart. The times alone
+ * cannot say so when both happened in one second, so movePart writes it down ('handed_apart', on the part of `g`, naming that person).
  */
 export const chainLinkSql = (g: string, h: string) => `${h}.lead_id = ${g}.lead_id AND ${g}.closed_reason = 'handed_over' AND ${h}.status != 'removed'
   AND ${h}.user_id = ${ownerRow('handed_to', `${g}.id`)} AND ${h}.added_at >= ${g}.closed_at
-  AND EXISTS (SELECT 1 FROM lead_work_owner wo WHERE wo.kind = 'part_from' AND wo.ref_id = ${h}.id)`;
+  AND EXISTS (SELECT 1 FROM lead_work_owner wo WHERE wo.kind = 'part_from' AND wo.ref_id = ${h}.id)
+  AND NOT EXISTS (SELECT 1 FROM lead_work_owner wo WHERE wo.kind = 'handed_apart' AND wo.ref_id = ${g}.id AND wo.user_id = ${h}.user_id)`;
 /**
  * The hand-off chain this person's part is in, or nothing. `giver` handed the lead over and still reads it as its pre-sales; `holder`
  * has it now. From the hand-over until the lead goes back the two are ONE part going on, as the pre-sales and the owner of a lead with
- * one owner are. Whatever is on one end is on the other end too: the stage (Booked as well), the customer's requirements, tags, last
+ * one owner are. Whatever is on one end is on the other end too: the stage (Booked as well), the customer's requirements, PAN and Aadhaar numbers, tags, last
  * result, score and temperature (setPart, rescore), follow-ups, visits, requests, files, flats on hold and the booking (workSql), and
  * every timeline line made since the hand-over (logActivity). Notes typed on the lead, and what was there before the hand-over and did
  * not come with it (section 8.4), stay with who wrote them.
@@ -179,7 +184,8 @@ export const otherEnd = (leadId: number, userId: number | null | undefined): Mem
   return giver?.user_id === userId ? holder : holder?.user_id === userId ? giver : undefined;
 };
 /** What a part and the other end of its chain always have in common: written to one, it is written to both (setPart). */
-export const CHAIN_COLUMNS = ['stage', 'lost_reason', 'project_id', 'labels', 'last_disposition', 'email', 'configuration', 'budget_lakhs', 'preferred_location', 'timeline'] as const;
+export const CHAIN_COLUMNS = ['stage', 'lost_reason', 'project_id', 'labels', 'last_disposition', 'email', 'configuration', 'budget_lakhs', 'preferred_location', 'timeline',
+  'kyc_pan_enc', 'kyc_aadhaar_last4', 'kyc_aadhaar_hash'] as const;
 /**
  * The row of `person`, made at `madeAt`, is on the same chain as one of `users`: who has the lead reads what the pre-sales has on it
  * (follow-ups, visits, requests, files), and the pre-sales reads what was added since the hand-over, as both do on any other lead.
@@ -238,7 +244,8 @@ export function workSql(viewer: Viewer, table: WorkTable, alias: string): string
   let more = '';
   // 'activity_seen': the lines about what came with a part that was handed over (its stage, its open visits and follow-ups).
   // 'activity_kept': what these people could read of someone before that person got a part of their own.
-  if (table === 'activities') more = ` OR (${alias}.type IN ('created','enquiry') AND (${person} IS NULL OR ${adminSql(person)}))
+  // 'Assigned by mapping: <rule>' is how the lead was given out, and every lead from a rule has it: the same for everyone on the lead.
+  if (table === 'activities') more = ` OR ((${alias}.type IN ('created','enquiry') OR (${alias}.type = 'assign' AND ${alias}.title LIKE '${RULE_LINE}%')) AND (${person} IS NULL OR ${adminSql(person)}))
     OR EXISTS (SELECT 1 FROM lead_work_owner wo WHERE wo.kind IN ('activity_seen','activity_kept') AND wo.ref_id = ${alias}.id AND wo.user_id IN (${U}))${fromManagerSql(viewer, U, alias, person)}`;
   if (table === 'units') more = ` OR (${alias}.status = 'Hold' AND ${adminSql(person)})`;
   // A request is on the page of whoever's deal it is about (the owner at the first share, the person a lead went back to). Whoever
@@ -252,6 +259,13 @@ export function workSql(viewer: Viewer, table: WorkTable, alias: string): string
     more += table === 'bookings'
       ? ` OR (SELECT pm.project_id FROM units pm WHERE pm.id = ${alias}.unit_id) IN (${ints(viewer.project_ids)})`
       : ` OR (${alias}.status = 'Booked' AND ${alias}.project_id IN (${ints(viewer.project_ids)}))`;
+  }
+  // And the lines of such a booking while it runs: its payments, its approval and the stage, on the lead of whoever has it now or was
+  // credited for it. Nothing else of that person, and nothing of anyone else on the lead.
+  if (scopeOf(viewer) === 'bookings' && table === 'activities') {
+    more += ` OR (${alias}.type IN ('payment','approval','stage') AND EXISTS (SELECT 1 FROM bookings bm JOIN units pm ON pm.id = bm.unit_id
+      WHERE bm.lead_id = ${lead} AND bm.status = 'active' AND pm.project_id IN (${ints(viewer.project_ids)})
+        AND ${person} IN (${personOf('bookings', 'bm')}, ${ownerRow('booking_credit', 'bm.id')})))`;
   }
   return `(${workOn(viewer, lead, person)}${more})`;
 }
@@ -524,8 +538,15 @@ export const LEAD_PEOPLE_SQL = `(SELECT l.id AS lead_id, l.owner_id AS user_id, 
     m.last_activity_at, l.source, l.call_list_id, m.status
   FROM lead_members m JOIN leads l ON l.id = m.lead_id WHERE l.deleted_at IS NULL AND m.status != 'removed')`;
 
-/** Who a booking counts for. Needs bookings `b` and leads `l` (raw). */
-export const BOOKING_PERSON_SQL = `CAST(CASE WHEN ${sharedSql('b.lead_id')} THEN ${ownerRow('booking', 'b.id')} ELSE l.owner_id END AS INTEGER)`;
+/**
+ * Who a booking counts for (sales credit). Needs bookings `b` and leads `l` (raw). On a shared lead that is whoever was credited when
+ * it was approved: a booked lead that moves on inside its chain takes the booking row along ('booking', see carryWork and returnWork),
+ * and the credit stays behind in a row of its own ('booking_credit').
+ */
+export const BOOKING_PERSON_SQL = `CAST(CASE WHEN ${sharedSql('b.lead_id')} THEN COALESCE(${ownerRow('booking_credit', 'b.id')}, ${ownerRow('booking', 'b.id')}) ELSE l.owner_id END AS INTEGER)`;
+/** Who has the booked lead now: the buyer's contact, and who hears about its payments. Needs bookings `b` and leads `l` (raw). */
+export const BOOKING_HOLDER_SQL = `CAST(CASE WHEN ${sharedSql('b.lead_id')} THEN COALESCE((SELECT hh.user_id FROM lead_members hg JOIN lead_members hh ON ${chainLinkSql('hg', 'hh')}
+  WHERE hg.lead_id = b.lead_id AND hg.user_id = ${ownerRow('booking', 'b.id')} LIMIT 1), ${ownerRow('booking', 'b.id')}) ELSE l.owner_id END AS INTEGER)`;
 
 /**
  * Leaves out follow-ups of a closed or removed part. For jobs, counts per person and admins. Needs a tasks alias.

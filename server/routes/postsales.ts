@@ -12,7 +12,7 @@ import { uploadToDrive } from '../services/google.ts';
 import { changeStage, logActivity } from '../services/leads.ts';
 import { dataDir, decrypt, encrypt } from '../services/secrets.ts';
 import {
-  BOOKING_PERSON_SQL, canSeeWork, isShared, leadView, memberOf, personOf, syncSharedLead, unbookPart, untagWork, viewLead, workLead, workOwnerOf, workSql,
+  BOOKING_HOLDER_SQL, canSeeWork, isShared, leadView, memberOf, onlyPartSeen, partFor, personOf, syncSharedLead, tagWork, unbookPart, untagWork, viewLead, workLead, workOwnerOf, workSql,
 } from '../services/sharedLeads.ts';
 import { assertFeature, featureOn } from '../services/workplace.ts';
 
@@ -26,7 +26,7 @@ publicBuyer.get('/buyer/:token', (req, res) => {
   assertFeature('bookings');
   const b = get<any>(
     `SELECT b.id, b.amount_lakhs, b.handover_status, l.name AS buyer, u.tower, u.number AS unit, u.configuration, p.name AS project, p.location, p.rera_number, o.name AS contact
-     FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id LEFT JOIN users o ON o.id = ${BOOKING_PERSON_SQL}
+     FROM bookings b JOIN leads l ON l.id = b.lead_id JOIN units u ON u.id = b.unit_id JOIN projects p ON p.id = u.project_id LEFT JOIN users o ON o.id = ${BOOKING_HOLDER_SQL}
      WHERE b.portal_hash = ? AND b.portal_hash != '' AND b.status = 'active'`,
     portalHash(String(req.params.token)),
   );
@@ -263,7 +263,10 @@ const documentFor = (user: SessionUser, id: number) => {
 
 postsales.post('/leads/:id/documents', express.raw({ type: () => true, limit: MAX_FILE }), (req, res) => {
   const lead = workLead(req.user, Number(req.params.id));
-  const q = z.object({ type: z.enum(DOCUMENT_TYPES), name: z.string().min(1).max(160) }).parse(req.query);
+  const q = z.object({ type: z.enum(DOCUMENT_TYPES), name: z.string().min(1).max(160), person_id: z.coerce.number().int().positive().optional() }).parse(req.query);
+  // A file is the uploader's own, unless they name the person it is for. Someone with no part who reads one deal (their manager, a
+  // site head) put it on that person's lead, as on any other lead. With several people in sight nobody is guessed, and for an admin never.
+  const part = q.person_id != null ? partFor(req.user, lead, q.person_id) : onlyPartSeen(req.user, lead);
   const data = req.body as Buffer;
   if (!Buffer.isBuffer(data) || !data.length) throw new HttpError(400, 'The file is empty.');
   const mime = sniff(data);
@@ -277,7 +280,8 @@ postsales.post('/leads/:id/documents', express.raw({ type: () => true, limit: MA
     lead.id, q.type, filename, mime, data.length, storageName, req.user.id,
   );
   untagWork('document', r.id); // An id can be used again after its row was deleted.
-  logActivity(lead.id, 'document', `Document uploaded: ${q.type}`, '', req.user.id);
+  if (part && part.user_id !== req.user.id) tagWork('document', r.id, part.user_id, lead.id);
+  logActivity(lead.id, 'document', `Document uploaded: ${q.type}`, '', req.user.id, part ? { for: part.user_id } : {});
   audit(req, 'document.upload', 'lead', lead.id, q.type);
   broadcast('leads');
   res.status(201).json({ id: r.id });

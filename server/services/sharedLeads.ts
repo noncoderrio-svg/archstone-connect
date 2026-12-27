@@ -38,7 +38,9 @@ const parseList = (text: string): string[] => { try { const v = JSON.parse(text)
 const SEVERAL = ['lead_phone', 'visit_from', 'activity_seen', 'activity_kept', 'consent', 'chat_end'];
 /**
  * Says whose work a row is when its own person column does not. One person for each row, except the kinds above.
- * About a part (its id): 'handed_to' says who the lead was handed to, 'part_from' who it came from, 'presales' who reads as its pre-sales.
+ * About a part (its id): 'handed_to' says who the lead was handed to, 'part_from' who it came from, 'presales' who reads as its pre-sales,
+ * 'handed_apart' that the person it was handed to had a part of their own, so the two are no chain (chainLinkSql).
+ * About a booking: 'booking' is whose it is now, 'booking_credit' who it counts for once it has moved on (BOOKING_PERSON_SQL).
  */
 export function tagWork(kind: string, refId: number, userId: number, leadId: number) {
   if (!SEVERAL.includes(kind)) run('DELETE FROM lead_work_owner WHERE kind = ? AND ref_id = ? AND user_id != ?', kind, refId, userId);
@@ -47,11 +49,11 @@ export function tagWork(kind: string, refId: number, userId: number, leadId: num
 /** Forgets who a row belonged to. Call it when the row itself is deleted: SQLite can give the same id to a new row. */
 export function untagWork(kind: string, refId: number, userId?: number) {
   run(`DELETE FROM lead_work_owner WHERE kind = ? AND ref_id = ?${userId == null ? '' : ' AND user_id = ?'}`, kind, refId, ...(userId == null ? [] : [userId]));
-  const beside = userId == null ? { visit: ['visit_from'], activity: ['activity_seen', 'activity_kept'], message: ['chat'] }[kind] : undefined;
+  const beside = userId == null ? { visit: ['visit_from'], activity: ['activity_seen', 'activity_kept'], message: ['chat'], booking: ['booking_credit'] }[kind] : undefined;
   for (const other of beside ?? []) run('DELETE FROM lead_work_owner WHERE kind = ? AND ref_id = ?', other, refId);
 }
 /** Forgets what was said about a part itself, before its id can be used again. */
-const untagPart = (partId: number) => { for (const kind of ['handed_to', 'part_from', 'presales']) untagWork(kind, partId); };
+const untagPart = (partId: number) => { for (const kind of ['handed_to', 'handed_apart', 'part_from', 'presales']) untagWork(kind, partId); };
 export const workOwnerOf = (kind: string, refId: number): number | null =>
   get<{ user_id: number }>('SELECT user_id FROM lead_work_owner WHERE kind = ? AND ref_id = ? LIMIT 1', kind, refId)?.user_id ?? null;
 
@@ -229,7 +231,7 @@ function firstRows(leadId: number, userId: number, body: string, byId: number | 
 /** Leaves out the copies of the "Lead created" line that firstRows makes, for an admin's timeline. Needs activities `a`. */
 export const NOT_A_COPY_SQL = `NOT (a.type = 'created' AND EXISTS (SELECT 1 FROM lead_work_owner wo WHERE wo.kind = 'activity' AND wo.ref_id = a.id))`;
 
-/** Facts about the customer that a new person starts with. Nothing a colleague did or wrote. */
+/** Facts about the customer that a new person starts with. Nothing a colleague did or wrote: PAN and Aadhaar numbers only go along with the lead itself (movePart). */
 const customerFacts = (from: any): PartFields => ({
   email: from.email, configuration: from.configuration, budget_lakhs: from.budget_lakhs, preferred_location: from.preferred_location, timeline: from.timeline,
 });
@@ -689,6 +691,8 @@ export function movePart(actor: Actor, leadId: number, fromUserId: number, toUse
   const before = memberOf(leadId, toUserId);
   // The lead goes back to whoever handed it to this person, or had it taken from them: their old part opens again, as on any other lead.
   const returns = Boolean(before && before.status === 'closed' && before.closed_reason === 'handed_over' && workOwnerOf('handed_to', before.id) === fromUserId);
+  // Handed to someone who had a part of their own: what is on that part was never this person's, so they get their own details back.
+  const apart = returns && workOwnerOf('handed_apart', before!.id) === fromUserId;
   // Marked do not contact by the holder: it still goes back, with the mark, as on any other lead. Nobody new gets such a customer.
   const carried = returns && from.status === 'closed' && (from.closed_reason === 'do_not_contact' || from.closed_reason === 'wrong_number');
   if (from.closed_reason === 'handed_over') throw new HttpError(403, 'This lead is not assigned to you.');
@@ -710,7 +714,10 @@ export function movePart(actor: Actor, leadId: number, fromUserId: number, toUse
     let given = line;
     if (!already) {
       const fields: PartFields = {
-        ...customerFacts(from), project_id: from.project_id, stage: from.stage, lost_reason: from.lost_reason, labels: from.labels,
+        ...customerFacts(apart ? before! : from), project_id: from.project_id, stage: from.stage, lost_reason: from.lost_reason, labels: apart ? before!.labels : from.labels,
+        // The PAN and Aadhaar numbers are the lead's: they go with it, and come back with what the holder added. An empty one never
+        // replaces a number: a part handed over before the numbers went along has none.
+        ...kycNumbers(apart ? null : from, returns ? before! : null),
         temperature: from.temperature, temperature_set_by: from.temperature_set_by, temperature_set_at: from.temperature_set_at, hot_at: from.hot_at,
       };
       // What the others on the lead could read of this person stays readable to them, under the same name.
@@ -746,11 +753,15 @@ export function movePart(actor: Actor, leadId: number, fromUserId: number, toUse
       status: keeps ? 'closed' : 'removed', closed_reason: keeps ? 'handed_over' : 'admin', closed_at: now, closed_by: actorId,
     });
     if (keeps) tagWork('handed_to', from.id, toUserId, leadId);
+    // Handed to someone with a part of their own: the two stay apart, whatever the clock says (two hand-overs in one second).
+    if (keeps && already) tagWork('handed_apart', from.id, toUserId, leadId); else untagWork('handed_apart', from.id);
     releaseCalls(leadId, fromUserId);
     // Whoever handed the lead to this person before, or had it taken from them: on any other lead a new telecaller is the pre-sales
     // from now on and the first one no longer has the lead; with anyone else as the owner they stay its pre-sales and read the new owner.
     if (!already) {
-      for (const first of membersOf(leadId, 'on_lead').filter((m) => m.user_id !== toUserId && m.user_id !== fromUserId && m.closed_reason === 'handed_over' && workOwnerOf('handed_to', m.id) === fromUserId)) {
+      // Not someone who handed their lead to this person while they had a part of their own: nothing of that part moved, so nothing changes for them.
+      for (const first of membersOf(leadId, 'on_lead').filter((m) => m.user_id !== toUserId && m.user_id !== fromUserId && m.closed_reason === 'handed_over' && workOwnerOf('handed_to', m.id) === fromUserId
+        && workOwnerOf('handed_apart', m.id) !== fromUserId)) {
         if (to.role === 'telecaller') {
           setPart(leadId, first.user_id, { status: 'removed', closed_reason: 'admin', closed_at: now, closed_by: actorId });
           untagWork('handed_to', first.id);
@@ -788,8 +799,10 @@ export function movePart(actor: Actor, leadId: number, fromUserId: number, toUse
  * A part moves on and its person is off the lead. What they had on it goes along, as on any other lead: their follow-ups, requests for
  * approval, files and past visits are the receiver's now (visits still ahead are handed over one by one, see handVisit). They stay the
  * one who asked, and who booked. Their notes, calls and results stay their own.
+ * A booking goes along too, a cancelled one as well: its payments, handover and cancellation are on the lead of whoever has it.
  */
 function carryWork(leadId: number, fromUserId: number, toUserId: number) {
+  for (const b of all<{ id: number }>(`SELECT x.id FROM bookings x WHERE x.lead_id = ? AND ${personOf('bookings', 'x')} = ?`, leadId, fromUserId)) carryBooking(leadId, b.id, toUserId);
   for (const [kind, table] of [['approval', 'approvals'], ['document', 'documents']] as const) {
     for (const x of all<{ id: number }>(`SELECT x.id FROM ${table} x WHERE x.lead_id = ? AND ${personOf(table, 'x')} = ?`, leadId, fromUserId)) tagWork(kind, x.id, toUserId, leadId);
   }
@@ -799,6 +812,19 @@ function carryWork(leadId: number, fromUserId: number, toUserId: number) {
   }
   run('UPDATE tasks SET owner_id = ? WHERE lead_id = ? AND owner_id = ?', toUserId, leadId, fromUserId);
   carryHolds(leadId, fromUserId, toUserId);
+}
+
+/** The numbers of the first, and what it lacks from the second. */
+function kycNumbers(first: Member | null, second: Member | null) {
+  const aadhaar = first?.kyc_aadhaar_last4 ? first : second;
+  return { kyc_pan_enc: first?.kyc_pan_enc || second?.kyc_pan_enc || '', kyc_aadhaar_last4: aadhaar?.kyc_aadhaar_last4 ?? '', kyc_aadhaar_hash: aadhaar?.kyc_aadhaar_hash ?? '' };
+}
+
+/** The booking is on the lead of whoever has it now. The sale still counts for the person it counted for when it was approved. */
+function carryBooking(leadId: number, bookingId: number, toUserId: number) {
+  const credited = workOwnerOf('booking_credit', bookingId) ?? workOwnerOf('booking', bookingId);
+  if (credited != null) tagWork('booking_credit', bookingId, credited, leadId);
+  tagWork('booking', bookingId, toUserId, leadId);
 }
 
 /** A flat held for the customer by, or for, someone who no longer has the lead is held for whoever has it now. The hold itself stays as it is. */
@@ -820,7 +846,7 @@ function returnWork(leadId: number, from: Member, to: Member) {
     // A part they had before the hand-over did not come through it, so nobody further back belongs to this chain.
     if (h.added_at < at) break;
   }
-  const theirs = (table: 'activities' | 'approvals' | 'documents' | 'site_visits') => `x.lead_id = ? AND ${personOf(table, 'x')} = ?`;
+  const theirs = (table: 'activities' | 'approvals' | 'documents' | 'site_visits' | 'bookings') => `x.lead_id = ? AND ${personOf(table, 'x')} = ?`;
   const cameFrom = `EXISTS (SELECT 1 FROM lead_work_owner w WHERE w.kind = 'visit_from' AND w.ref_id = x.id AND w.user_id = ?)`;
   const chain = ints([to.user_id, ...holders.map((h) => h.user_id)]);
   for (const holder of holders) {
@@ -839,6 +865,8 @@ function returnWork(leadId: number, from: Member, to: Member) {
       if (v.open) run('UPDATE site_visits SET host_id = ? WHERE id = ?', to.user_id, v.id);
       tagWork('visit', v.id, to.user_id, leadId);
     }
+    // A booking made while the lead was away comes back with it: the returning person reads it, its payments and its cancellation.
+    for (const b of all<{ id: number }>(`SELECT x.id FROM bookings x WHERE ${theirs('bookings')} AND x.created_at ${since}`, leadId, holder.user_id, at)) carryBooking(leadId, b.id, to.user_id);
     // Follow-ups set while the lead was away are the returning person's now. Their own never left them.
     run(`UPDATE tasks SET owner_id = ? WHERE lead_id = ? AND owner_id = ? AND created_at ${since}`, to.user_id, leadId, holder.user_id, at);
     // A flat a holder has on hold for the customer is held for the returning person now: they, and whoever approves, can book it.
@@ -903,7 +931,7 @@ export function passOnAgain(actor: Actor, leadId: number, userId: number, toUser
       return added;
     }
     if (toUserId === userId) setPart(leadId, userId, { status: 'active', closed_reason: '', closed_at: null, closed_by: null });
-    else tagWork('handed_to', from.id, toUserId, leadId);
+    else { tagWork('handed_to', from.id, toUserId, leadId); tagWork('handed_apart', from.id, toUserId, leadId); }
     logActivity(leadId, 'assign', `Assigned to ${to.name}`, 'Reassigned', actor.user.id, { for: userId });
     syncSharedLead(leadId);
     const lead = rawLead(leadId);
@@ -1038,7 +1066,10 @@ export const bookingPerson = (leadId: number, userId: number) => holderFor(leadI
 export function unbookPart(leadId: number, bookingId: number, byUserId: number, stage: string) {
   if (!isShared(leadId)) return;
   tx(() => {
-    const person = workOwnerOf('booking', bookingId) ?? membersOf(leadId, 'on_lead').find((m) => m.stage === 'Booked')?.user_id;
+    // Whoever has the booked lead now (the booking moved on with it), else whoever still reads Booked.
+    const on = membersOf(leadId, 'on_lead');
+    const whose = workOwnerOf('booking', bookingId);
+    const person = on.some((m) => m.user_id === whose) ? whose : on.find((m) => m.stage === 'Booked')?.user_id;
     if (person != null && memberOf(leadId, person)) {
       setPart(leadId, person, { stage });
       syncSharedLead(leadId);

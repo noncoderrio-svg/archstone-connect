@@ -11,7 +11,7 @@ import { teamOf } from './hierarchy.ts';
 import { assignLead, changeStage, logActivity, nextTelecaller, viaTitle } from './leads.ts';
 import { protectionOf } from './protection.ts';
 import { KEPT_FROM_EARLIER, setTemperature, temperatureFor, type Temperature } from './scoring.ts';
-import { addPeople, changePerson, holderFor, isShared, leadView, memberOf, movePart, otherEnd, partFor, partLead, passOnAgain, seesPerson, sharedRules, syncSharedLead, tagWork, takesWork, viewLead, workLead, workOwnerOf, type Member } from './sharedLeads.ts';
+import { addPeople, changePerson, holderFor, isShared, leadView, memberOf, membersOf, movePart, otherEnd, partFor, partLead, passOnAgain, seesPerson, sharedRules, syncSharedLead, tagWork, takesWork, viewLead, workLead, workOwnerOf, type Member } from './sharedLeads.ts';
 
 export type { Actor } from './core.ts';
 
@@ -109,6 +109,8 @@ export function assignLeads(actor: Actor, input: AssignInput, opts: { quiet?: bo
   const changed = unique(leads.filter((l) => l.owner_id !== input.ownerId).map((l) => l.id));
   // Leads the person really got. The one they were on already must not be counted to them, and is not mentioned to the one assigning.
   const given = new Set(changed);
+  // On a shared lead: whoever has each protected lead, as their part stood before the move.
+  const held = new Map(guarded.filter((g) => isShared(g.lead.id) && g.lead.part_id != null).map((g) => [g.lead.id as number, memberOf(g.lead.id, g.lead.owner_id)]));
   tx(() => {
     for (const lead of leads) {
       if (isShared(lead.id)) { if (!assignShared(actor, lead, input.ownerId, opts.quiet)) given.delete(lead.id); }
@@ -119,9 +121,19 @@ export function assignLeads(actor: Actor, input: AssignInput, opts: { quiet?: bo
   for (const g of guarded) {
     audit(auditBy(actor), 'lead.protection_override', 'lead', g.lead.id, aiDetail(actor, `${g.why}; from user ${g.lead.owner_id} to ${input.ownerId}; reason: ${reason}`));
     // On a shared lead the line is about the part that moved: whoever had it and whoever has it now both read it, as on any other lead.
-    const moved = isShared(g.lead.id) && g.lead.part_id != null ? g.lead.owner_id as number : null;
+    // That is the part of whoever has the lead only when it did move. Handed to someone with a part of their own, nothing of that
+    // person's moved: the line is on the lead of who handed it over, the part the manager acted on, and never on the colleague's.
+    const holder = held.get(g.lead.id);
+    const after = holder ? memberOf(g.lead.id, holder.user_id) : undefined;
+    const acted = membersOf(g.lead.id).find((m) => m.id === g.lead.part_id)?.user_id ?? null;
+    const moved = !held.has(g.lead.id) ? null : holder && (after?.status !== holder.status || after?.closed_reason !== holder.closed_reason) ? holder.user_id : acted;
     const line = logActivity(g.lead.id, 'assign', viaTitle('Protected lead moved by a manager', actor.via), `${g.why}. Reason: ${reason}`, actor.user.id, moved != null ? { for: moved } : {});
-    if (moved != null && given.has(g.lead.id)) tagWork('activity_seen', line, input.ownerId, g.lead.id);
+    if (moved != null && moved !== input.ownerId && given.has(g.lead.id)) {
+      tagWork('activity_seen', line, input.ownerId, g.lead.id);
+      // Its pre-sales reads the line too, as on any other lead, when whoever had the lead is off it now.
+      const pre = otherEnd(g.lead.id, input.ownerId);
+      if (pre && pre.user_id !== moved) tagWork('activity_seen', line, pre.user_id, g.lead.id);
+    }
   }
   audit(auditBy(actor), 'lead.reassign', 'lead', input.leadIds.join(','), aiDetail(actor, `to user ${input.ownerId}`));
   return { ok: true as const, overridden: guarded.length, changed };
